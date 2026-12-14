@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 76"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <path d="M14 62 H106 L98 26 L74 44 L60 14 L46 44 L22 26 Z" fill="url(#metalv)"/>
+    <path d="M18 68 H102" stroke="#FFF8E4" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+    <circle cx="60" cy="10" r="5" fill="#FFF8E4"/>
+    <circle cx="24" cy="24" r="3.4" fill="#F7E3AE"/><circle cx="96" cy="24" r="3.4" fill="#F7E3AE"/></svg>

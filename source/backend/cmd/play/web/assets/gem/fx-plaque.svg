@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 84"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <path d="M30 10 H290 C 302 10 306 18 300 26 L286 42 L300 58 C 306 66 302 74 290 74 H30 C 18 74 14 66 20 58 L34 42 L20 26 C 14 18 18 10 30 10 Z" fill="url(#metalv)"/>
+    <path d="M30 10 H290 C 302 10 306 18 300 26 L286 42 L300 58 C 306 66 302 74 290 74 H30 C 18 74 14 66 20 58 L34 42 L20 26 C 14 18 18 10 30 10 Z" fill="url(#green)" transform="translate(0 0) scale(1 1)"
+          style="transform-origin:center" transform-origin="160 42"/>
+    <g transform="translate(160 42) scale(.94) translate(-160 -42)">
+      <path d="M30 10 H290 C 302 10 306 18 300 26 L286 42 L300 58 C 306 66 302 74 290 74 H30 C 18 74 14 66 20 58 L34 42 L20 26 C 14 18 18 10 30 10 Z" fill="url(#green)"/>
+      <path d="M30 10 H290 C 302 10 306 18 300 26 L286 42 L300 58 C 306 66 302 74 290 74 H30 C 18 74 14 66 20 58 L34 42 L20 26 C 14 18 18 10 30 10 Z" fill="none" stroke="#FFF8E4" stroke-width="1" opacity=".4"/>
+      <path d="M56 42 H264" stroke="#E0B863" stroke-width=".7" opacity=".28"/>
+    </g>
+    <path d="M62 22 H258" stroke="#FFF8E4" stroke-width=".9" opacity=".22"/>
+    <g transform="translate(24 42)" fill="#FFF8E4">
+    <circle r="3.6"/>
+    <path d="M0 -7.5600000000000005 C 3.24 -4.32 3.24 -1.8 0 -1.26 C -3.24 -1.8 -3.24 -4.32 0 -7.5600000000000005 Z"/>
+    <path d="M0 7.5600000000000005 C 3.24 4.32 3.24 1.8 0 1.26 C -3.24 1.8 -3.24 4.32 0 7.5600000000000005 Z"/>
+    <path d="M-7.5600000000000005 0 C -4.32 -3.24 -1.8 -3.24 -1.26 0 C -1.8 3.24 -4.32 3.24 -7.5600000000000005 0 Z"/>
+    <path d="M7.5600000000000005 0 C 4.32 -3.24 1.8 -3.24 1.26 0 C 1.8 3.24 4.32 3.24 7.5600000000000005 0 Z"/>
+  </g>
+    <g transform="translate(296 42)" fill="#FFF8E4">
+    <circle r="3.6"/>
+    <path d="M0 -7.5600000000000005 C 3.24 -4.32 3.24 -1.8 0 -1.26 C -3.24 -1.8 -3.24 -4.32 0 -7.5600000000000005 Z"/>
+    <path d="M0 7.5600000000000005 C 3.24 4.32 3.24 1.8 0 1.26 C -3.24 1.8 -3.24 4.32 0 7.5600000000000005 Z"/>
+    <path d="M-7.5600000000000005 0 C -4.32 -3.24 -1.8 -3.24 -1.26 0 C -1.8 3.24 -4.32 3.24 -7.5600000000000005 0 Z"/>
+    <path d="M7.5600000000000005 0 C 4.32 -3.24 1.8 -3.24 1.26 0 C 1.8 3.24 4.32 3.24 7.5600000000000005 0 Z"/>
+  </g></svg>

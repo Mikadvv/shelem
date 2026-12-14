@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <circle cx="120" cy="120" r="118" fill="url(#greend)"/>
+    <circle cx="120" cy="120" r="118" fill="none" stroke="url(#metalv)" stroke-width="3"/>
+    <circle cx="120" cy="120" r="108" fill="none" stroke="#E0B863" stroke-width="1" opacity=".7"/>
+    <g opacity=".85"><g transform="rotate(0 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(22.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(45 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(67.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(90 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(112.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(135 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(157.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(180 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(202.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(225 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(247.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(270 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(292.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(315 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g><g transform="rotate(337.5 120 120)">
+      <path d="M120 34 C 136 66 136 96 120 112 C 104 96 104 66 120 34 Z"
+            fill="url(#metalv)" opacity=".92"/></g></g>
+    <circle cx="120" cy="120" r="74" fill="none" stroke="url(#metalv)" stroke-width="1.6" opacity=".9"/>
+    <circle cx="120" cy="120" r="46" fill="url(#green)" stroke="#E0B863" stroke-width="1.4"/>
+    <g opacity=".8"><circle cx="120.0" cy="16.0" r="2.2" fill="#F7E3AE"/><circle cx="140.3" cy="18.0" r="2.2" fill="#F7E3AE"/><circle cx="159.8" cy="23.9" r="2.2" fill="#F7E3AE"/><circle cx="177.8" cy="33.5" r="2.2" fill="#F7E3AE"/><circle cx="193.5" cy="46.5" r="2.2" fill="#F7E3AE"/><circle cx="206.5" cy="62.2" r="2.2" fill="#F7E3AE"/><circle cx="216.1" cy="80.2" r="2.2" fill="#F7E3AE"/><circle cx="222.0" cy="99.7" r="2.2" fill="#F7E3AE"/><circle cx="224.0" cy="120.0" r="2.2" fill="#F7E3AE"/><circle cx="222.0" cy="140.3" r="2.2" fill="#F7E3AE"/><circle cx="216.1" cy="159.8" r="2.2" fill="#F7E3AE"/><circle cx="206.5" cy="177.8" r="2.2" fill="#F7E3AE"/><circle cx="193.5" cy="193.5" r="2.2" fill="#F7E3AE"/><circle cx="177.8" cy="206.5" r="2.2" fill="#F7E3AE"/><circle cx="159.8" cy="216.1" r="2.2" fill="#F7E3AE"/><circle cx="140.3" cy="222.0" r="2.2" fill="#F7E3AE"/><circle cx="120.0" cy="224.0" r="2.2" fill="#F7E3AE"/><circle cx="99.7" cy="222.0" r="2.2" fill="#F7E3AE"/><circle cx="80.2" cy="216.1" r="2.2" fill="#F7E3AE"/><circle cx="62.2" cy="206.5" r="2.2" fill="#F7E3AE"/><circle cx="46.5" cy="193.5" r="2.2" fill="#F7E3AE"/><circle cx="33.5" cy="177.8" r="2.2" fill="#F7E3AE"/><circle cx="23.9" cy="159.8" r="2.2" fill="#F7E3AE"/><circle cx="18.0" cy="140.3" r="2.2" fill="#F7E3AE"/><circle cx="16.0" cy="120.0" r="2.2" fill="#F7E3AE"/><circle cx="18.0" cy="99.7" r="2.2" fill="#F7E3AE"/><circle cx="23.9" cy="80.2" r="2.2" fill="#F7E3AE"/><circle cx="33.5" cy="62.2" r="2.2" fill="#F7E3AE"/><circle cx="46.5" cy="46.5" r="2.2" fill="#F7E3AE"/><circle cx="62.2" cy="33.5" r="2.2" fill="#F7E3AE"/><circle cx="80.2" cy="23.9" r="2.2" fill="#F7E3AE"/><circle cx="99.7" cy="18.0" r="2.2" fill="#F7E3AE"/></g>
+    <circle cx="120" cy="120" r="16" fill="url(#metalv)"/>
+    <circle cx="120" cy="120" r="7" fill="#0A2C22"/></svg>

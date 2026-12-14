@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 34"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <path d="M8 17 H132 M188 17 H312" stroke="url(#metalx)" stroke-width="1.5"/>
+    <path d="M8 20 H126 M194 20 H312" stroke="url(#metalx)" stroke-width=".7" opacity=".55"/>
+    <path d="M136 17 C 142 6 152 6 158 17 C 164 28 176 28 182 17 C 176 6 166 6 160 17
+             C 154 28 142 28 136 17 Z" fill="none" stroke="url(#metalv)" stroke-width="1.6"/>
+    <circle cx="159" cy="17" r="2.6" fill="#F7E3AE"/></svg>

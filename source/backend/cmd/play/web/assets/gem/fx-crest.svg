@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 280"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <circle cx="120" cy="96" r="112" fill="url(#greend)"/>
+    <circle cx="120" cy="96" r="112" fill="none" stroke="url(#metalv)" stroke-width="4.5"/>
+    <circle cx="120" cy="96" r="102" fill="none" stroke="#E0B863" stroke-width="1" opacity=".6"/>
+    <g opacity=".95"><g transform="rotate(-34 120 196)">
+      <rect x="94" y="96" width="52" height="82" rx="7" fill="#F7E3AE" stroke="#8A6224" stroke-width="1.6"/>
+      <rect x="99" y="101" width="42" height="72" rx="4" fill="#FFF8E4" opacity=".9"/>
+      <path d="M120 118 c -9 12 -14 18 -14 25 c 0 6 4 8 7 6 v6 h14 v-6 c 3 2 7 0 7 -6 c 0 -7 -5 -13 -14 -25 z"
+            fill="#0A2C22"/>
+    </g><g transform="rotate(-17 120 196)">
+      <rect x="94" y="96" width="52" height="82" rx="7" fill="#F7E3AE" stroke="#8A6224" stroke-width="1.6"/>
+      <rect x="99" y="101" width="42" height="72" rx="4" fill="#FFF8E4" opacity=".9"/>
+      <path d="M120 118 c -9 12 -14 18 -14 25 c 0 6 4 8 7 6 v6 h14 v-6 c 3 2 7 0 7 -6 c 0 -7 -5 -13 -14 -25 z"
+            fill="#0A2C22"/>
+    </g><g transform="rotate(0 120 196)">
+      <rect x="94" y="96" width="52" height="82" rx="7" fill="#F7E3AE" stroke="#8A6224" stroke-width="1.6"/>
+      <rect x="99" y="101" width="42" height="72" rx="4" fill="#FFF8E4" opacity=".9"/>
+      <path d="M120 118 c -9 12 -14 18 -14 25 c 0 6 4 8 7 6 v6 h14 v-6 c 3 2 7 0 7 -6 c 0 -7 -5 -13 -14 -25 z"
+            fill="#0A2C22"/>
+    </g><g transform="rotate(17 120 196)">
+      <rect x="94" y="96" width="52" height="82" rx="7" fill="#F7E3AE" stroke="#8A6224" stroke-width="1.6"/>
+      <rect x="99" y="101" width="42" height="72" rx="4" fill="#FFF8E4" opacity=".9"/>
+      <path d="M120 118 c -9 12 -14 18 -14 25 c 0 6 4 8 7 6 v6 h14 v-6 c 3 2 7 0 7 -6 c 0 -7 -5 -13 -14 -25 z"
+            fill="#0A2C22"/>
+    </g><g transform="rotate(34 120 196)">
+      <rect x="94" y="96" width="52" height="82" rx="7" fill="#F7E3AE" stroke="#8A6224" stroke-width="1.6"/>
+      <rect x="99" y="101" width="42" height="72" rx="4" fill="#FFF8E4" opacity=".9"/>
+      <path d="M120 118 c -9 12 -14 18 -14 25 c 0 6 4 8 7 6 v6 h14 v-6 c 3 2 7 0 7 -6 c 0 -7 -5 -13 -14 -25 z"
+            fill="#0A2C22"/>
+    </g></g>
+    <g transform="translate(60 64) scale(1.0)"><path d="M14 62 H106 L98 26 L74 44 L60 14 L46 44 L22 26 Z" fill="url(#metalv)" stroke="#7A5216" stroke-width="1.2"/></g>
+    <circle cx="120" cy="186" r="15" fill="#0A2C22" stroke="#E0B863" stroke-width="1.6"/>
+    <path d="M115 186 l4 4 l7 -8" fill="none" stroke="#F7E3AE" stroke-width="2.4" stroke-linecap="round"/>
+    <g transform="translate(28 40)" fill="url(#metalv)">
+    <circle r="4"/>
+    <path d="M0 -8.4 C 3.6 -4.8 3.6 -2 0 -1.4 C -3.6 -2 -3.6 -4.8 0 -8.4 Z"/>
+    <path d="M0 8.4 C 3.6 4.8 3.6 2 0 1.4 C -3.6 2 -3.6 4.8 0 8.4 Z"/>
+    <path d="M-8.4 0 C -4.8 -3.6 -2 -3.6 -1.4 0 C -2 3.6 -4.8 3.6 -8.4 0 Z"/>
+    <path d="M8.4 0 C 4.8 -3.6 2 -3.6 1.4 0 C 2 3.6 4.8 3.6 8.4 0 Z"/>
+  </g><g transform="translate(212 40)" fill="url(#metalv)">
+    <circle r="4"/>
+    <path d="M0 -8.4 C 3.6 -4.8 3.6 -2 0 -1.4 C -3.6 -2 -3.6 -4.8 0 -8.4 Z"/>
+    <path d="M0 8.4 C 3.6 4.8 3.6 2 0 1.4 C -3.6 2 -3.6 4.8 0 8.4 Z"/>
+    <path d="M-8.4 0 C -4.8 -3.6 -2 -3.6 -1.4 0 C -2 3.6 -4.8 3.6 -8.4 0 Z"/>
+    <path d="M8.4 0 C 4.8 -3.6 2 -3.6 1.4 0 C 2 3.6 4.8 3.6 8.4 0 Z"/>
+  </g>
+    <g transform="translate(28 196)" fill="url(#metalv)">
+    <circle r="3"/>
+    <path d="M0 -6.300000000000001 C 2.7 -3.5999999999999996 2.7 -1.5 0 -1.0499999999999998 C -2.7 -1.5 -2.7 -3.5999999999999996 0 -6.300000000000001 Z"/>
+    <path d="M0 6.300000000000001 C 2.7 3.5999999999999996 2.7 1.5 0 1.0499999999999998 C -2.7 1.5 -2.7 3.5999999999999996 0 6.300000000000001 Z"/>
+    <path d="M-6.300000000000001 0 C -3.5999999999999996 -2.7 -1.5 -2.7 -1.0499999999999998 0 C -1.5 2.7 -3.5999999999999996 2.7 -6.300000000000001 0 Z"/>
+    <path d="M6.300000000000001 0 C 3.5999999999999996 -2.7 1.5 -2.7 1.0499999999999998 0 C 1.5 2.7 3.5999999999999996 2.7 6.300000000000001 0 Z"/>
+  </g><g transform="translate(212 196)" fill="url(#metalv)">
+    <circle r="3"/>
+    <path d="M0 -6.300000000000001 C 2.7 -3.5999999999999996 2.7 -1.5 0 -1.0499999999999998 C -2.7 -1.5 -2.7 -3.5999999999999996 0 -6.300000000000001 Z"/>
+    <path d="M0 6.300000000000001 C 2.7 3.5999999999999996 2.7 1.5 0 1.0499999999999998 C -2.7 1.5 -2.7 3.5999999999999996 0 6.300000000000001 Z"/>
+    <path d="M-6.300000000000001 0 C -3.5999999999999996 -2.7 -1.5 -2.7 -1.0499999999999998 0 C -1.5 2.7 -3.5999999999999996 2.7 -6.300000000000001 0 Z"/>
+    <path d="M6.300000000000001 0 C 3.5999999999999996 -2.7 1.5 -2.7 1.0499999999999998 0 C 1.5 2.7 3.5999999999999996 2.7 6.300000000000001 0 Z"/>
+  </g></svg>

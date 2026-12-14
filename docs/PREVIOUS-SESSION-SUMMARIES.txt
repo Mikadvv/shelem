@@ -1,0 +1,231 @@
+########## compaction ab407b59-b32c-478c-9343-f47da0d78136 @ 2026-12-14T14:17:50.824Z
+<compacted-summary>
+
+## Primary Request and Intent
+- Continue the previous session's work on the Shelem card-game app's **profile screen** («صفحه پروفایل»), which must look like the mock `استایل جدید/Gemini_Generated_Image_i7sr0qi7sr0qi7sr (1).jpeg`.
+- User's verbatim instruction: «کارش اصلاح صفحه پروفایل بود که باید شبیه این عکس میشد ... بهش توی فایل پی اس دی پروفایل لایه های باز هم دادم دو قاب برای قاب های اول و برای قاب های پاینی و باقی دسته بندی ها خودت یه قاب ساده بساز شبیه عکس نمونه اون سادس ایجادش طرح خاصی نداره الان اومده قاب ها رو روی هم انداخته به هم ریخته برای دکمه ها و آیکون ها هم از لایه های باز توی فایل پی اس دی استفاده کنه که بدون بکگراند باشن».
+- Concretely: (1) the open (isolated, background-free) layers in `استایل جدید/پروفایل.psd` supply the frames — two frames, one for the top cards and one for the bottom cards; (2) for the remaining categories, build a simple frame resembling the mock (plain gold hairline + small corner filigree, nothing elaborate); (3) fix the current mess where frames/ornaments are stacked on top of one another (crest + tab + side gems all drawn on every card); (4) buttons and icons must use the PSD's open layers so they carry no background.
+- Hard constraint: the session has a **4 MB request limit** — avoid reading large images / large tool outputs; keep batches small (e.g. shrink screenshots before reading).
+
+## Key Technical Concepts
+- Stack: Go backend + single-file HTML/CSS/JS screens served by `backend/cmd/play` (`home.html`, `table.html`), assets under `backend/cmd/play/web/assets/`.
+- Live dev server: `http://127.0.0.1:8099` (PID 11640, `main.go` default `-addr 127.0.0.1:8099`); other listeners: 8080 (stale PID 14260), 8019 (PID 4768).
+- Screen geometry rule (`docs/LIVE-PLAYBOOK.md`): `--P:calc(var(--W)/756)` = one sheet pixel; assets placed with `background-size:100% 100%`, transparent background, fractions of 756 across / 1344 down.
+- Profile kit: `web/assets/ui-p/` cut from "sheet 11 (864x1152 canvas)", documented in `web/assets/ui-p/kit-p.txt` (pf-frame, pf-check, pf-gear, pf-back, pf-crown, pf-flag, pf-cam, pf-bar-coin, pf-bar-usdt, pf-btn-green/gold/copy, pf-cell, pf-medal-1..5, pf-pill-gold, pf-star, pf-bubble, pf-orn-a..e, pf-cta-green, pf-rule-a/b, pf-fr-crest, pf-fr-tab, pf-fr-gem, pf-card-ring, pf-bg.jpg).
+- Cards currently drawn by `pfCard(tone, inner, opts)` via `.pf-card` + `border-image-source:url("/assets/ui-p/pf-card-ring.png")`, with `.pf-fx` overlays `fx-crest`, `fx-tab`, `fx-gem l/r`.
+- Asset rules (playbook §10): every piece must have real transparency, no white under alpha; audit with `tools/asset-alpha-audit.py`; cutter `tools/cut-profile.py`.
+- Tools (python 3.12 with `psd_tools 1.28.0`, PIL, numpy available; run `python tools/<x>.py` from `D:\shelem`).
+- DSH sandbox: file policy is now **danger-full-access**, approvals disabled — do not pass `sandbox_permissions`.
+
+## Files and Code
+- `D:\shelem\backend\cmd\play\home.html` (251 KB, 4661 lines; modified 2026-12-14 17:10) — profile screen markup (line ~195-260), JS render/blocks (~2394-2640), CSS (~4141-4661).
+  - Profile card factory at line 2404: `pfCard(tone, inner, opts)` emitting crest + optional tab + both gems on every card → the reported "stacked/مessed" frames.
+  - `pfMedalsHTML()` (line 2554) passes `{ tab: true }` → stray gold tab above the medals card in the live render.
+  - CSS: `.pfs` (4167) `--P:calc(var(--W)/756)`, background `url("/assets/ui-p/pf-bg.jpg") 100% 100%`; `.pf-top` 4184; `.pf-ic/.pf-back/.pf-gearb` 4195-4204; `.pf-stage` 4215; `.pf-tag` 4224; `.pf-card` 4245; `.pf-card.pf-green::after` 4261; `.pf-fx` 4270-4289; `.pf-ctitle/.pf-fl` 4292-4301; `.pf-hero/.pf-tab` 4304-4312; `.pf-av*` 4322-4344; `.pf-dockin` 4642; `.pf-ghost` 4643.
+  - `pfGameHTML()` (2532) renders **8 cells** (2 rows of 4) and `pfHistoryHTML()` (2592) adds a "تاریخچهٔ بازیها" card — both deviate from the mock (mock has 4 cells and no history card).
+  - `pfWalletHTML()` (2512), `pfFriendsHTML()` (2568), `pfStageHTML()` (2610), `pfDockHTML()` (2617).
+- `D:\shelem\استایل جدید\پروفایل.psd` (9.3 MB, canvas 864x1152, 28 top-level pixel layers named `Layer 1`..`Layer 28`).
+  - Layer table (psd-tools index → name, bbox): 0=Layer 1 (0,0,858,1152 full-canvas flattened composition, no card frames); 1=Layer 25 (635,572,843,726) 208x154 small ornate navy frame; 2=Layer 26 (40,587,864,1045) 824x458 frame with **tab at top-right**, transparent interior; 3=Layer 27 (9,666,864,966) 855x300 wide frame with **emerald gems on side rails**, transparent interior; 4=Layer 28 (16,622,864,1010) 848x388 frame with **crest ornament at top-centre + navy/teal gradient interior**; 5..27 = pieces in the table below.
+  - Piece inventory (index=name, size): 5=L24 89x91 filigree corner; 6=L23 89x90 leafy corner; 7=L22 81x83 thin corner bracket; 8=L21 211x18 ornate rule w/ diamond; 9=L20 225x34 flourish rule; 10=L19 72x77 scroll corner; 11=L18 107x74 cream speech bubble/plaque; 12=L17 317x88 green button w/ gift glyph; 13=L16 264x89 gold pill button; 14=L15 trophy medal; 15=L14 gem medal; 16=L13 shield medal; 17=L12 joker medal; 18=L11 handshake medal; 19=L10 334x73 green wide button (swap glyph) = «خرید و فروش تتر»; 20=L9 334x71 gold wide button (coins glyph) = «انتقال سکه»; 21=L8 97x59 gold copy button; 22=L7 327x84 coin bar; 23=L6 325x85 USDT bar; 24=L5 74x63 crown; 25=L4 30x49 back chevron; 26=L3 81x82 verified check; 27=L2 58x60 gear.
+- Mock geometry (verified with grid overlay, mock px, 756x1344): header y20-80 (back ~x10-30, title centre y~45, gear x~730); **hero card y≈130-455** (tab «Shelem Live - لیو شلم» top-right x570-745, y128-150; level band y400-445); **wallet y≈480-650** (coin bar 530-580, USDT bar, buttons row 600-645); **game card «کارت آماری بازی» y≈675-870** (title 690-720, ONE row of 4 cells 750-820); **medals «افتخارات و مدالها» y≈885-1055** (title 900-930, medals 950-1030); **friends y≈1070-1155** (star/rating, list, «مشاهده دوستان» gold pill x30-170); quote y≈1170-1200; **dock y≈1230-1300** — gold «ویرایش پروفایل» on the LEFT (x20-320), green «دعوت از دوستان و دریافت سکه» on the RIGHT (x340-750).
+  - Mock card frames: thin gold rail + filigree flourishes at the inner corners (plain double rail on the wallet, plain top rail on the hero, no crest/gems visible on any card); hero has the top-right tab; card titles sit between flourishes (game = diamond curls, medals = wheat sprigs).
+  - NOTE: `docs/LIVE-PLAYBOOK.md` band numbers (hero 0/305, wallet 321/194, game 532/319, medals 867/165, friends 1048/105) are WRONG/shifted for this `(1).jpeg` mock — trust the grid overlay instead.
+- `D:\shelem\tools\` — new helpers written this session:
+  - `shrink.py` — `python tools/shrink.py <in> <out.jpg|png> [maxw=430]`, downscales before a vision read.
+  - `pf-mock-crop.py` — tiles mock crops; flags `-v` (vertical), `-z<factor>` (zoom); `python tools/pf-mock-crop.py out.png -v -z2 x0,y0,x1,y1 ...`.
+  - `pf-grid.py` — `python tools/pf-grid.py out.jpg [scale]` labels a 100-px grid on the mock.
+  - `psd-contact.py` — `python tools/psd-contact.py out.png [first] [last]` labelled contact sheet of PSD layers.
+  - `psd-piece.py` — `python tools/psd-piece.py out.png <layerIndex> x0,y0,x1,y1 [zoom]` crops one canvas region of one layer.
+  - `psd-frame-montage.py` — montages given layer indices (default now `[24,25,26,27]`) + small composite.
+  - Pre-existing: `psd-profile.py` (list / `--export <dir>`), `psd-full.py`, `psd-map.py`, `psd-layer-dump.py`, `psd-pieces.py`, `psd-frame.py`, `plate-*.py`, `ring-*.py`, `asset-alpha-audit.py`, `cut-profile.py`.
+- Scratch dir `D:\shelem\.psd-new\`: `_composite-small.png`, `_frames.png`, `_pieces.png` (contact sheet of layers 5-27), `_mock-cards.jpg`, `_mock-rails.jpg`, `_mock-grid.jpg`, `_mock-corners.png`, `_f26/_f27/_f28/_f25.png`, `_fcorner.png` (just generated, 448x1032, 317713 B — top-right corners of frames 26/27/28/25 stacked vertically, **not yet viewed**), `profile-layers/` (00-Layer-1.png … 27-Layer-2.png + `_composite.png`).
+- `D:\shelem\docs\screens\`: `now-profile.png` (fresh live capture, 860x1864, 3.66 MB — too big to read; `now-profile-small.jpg` 430x932 is the readable copy), `fix-profile.png`, `app-profile-01..03.png`, `psd-profile-0.png`.
+
+## Errors and Fixes
+- `write` denied: `[sandbox: file access denied under read-only mode]` → retried once with `sandbox_permissions: workspace-write` + Persian justification; succeeded. Policy has since changed to danger-full-access, so escalate no more.
+- `psd-frame-montage.py` → `IndexError: list index out of range` (default `which=[25,26,27,28]` but indices are 0-27) → changed default to `[24,25,26,27]`.
+- `pf-mock-crop.py` crashed with `ValueError: invalid literal for int() with base 10: '-v'` → parse now skips `-v`/`-z<f>` before splitting boxes.
+- Screenshot `now-profile.png` is 3.66 MB → always downscale via `tools/shrink.py` before `read_image` (4 MB request budget).
+- Live profile render problems observed: coin/USDT amounts truncated («۵ …»), a white/cream plate visible in the wallet card (suspect asset with background), 8 stat cells instead of 4, stray gold tab floating above the medals card, dock area showing a stray "DeepSeek" label and only one button visible.
+
+## Pending Jobs
+- Rebuild the profile card frames so each card carries exactly ONE frame (stop crest+tab+gems stacking).
+- Use the PSD's two frame layers for the top cards and the bottom cards; compose a simple mock-like frame (thin gold rail + corner filigree from PSD corner pieces L24/L23/L22/L19) for the remaining categories.
+- Re-source buttons/icons from the PSD's open (transparent) layers and verify no background/white under alpha.
+- Bring the rest of the profile screen in line with the mock where it deviates (4 stat cells vs 8, the extra history card, dock composition) — user said the page "باید شبیه این عکس میشد".
+- Verify visually against the mock by screenshotting the live screen at `http://127.0.0.1:8099/` (CDP: `Emulation.setDeviceMetricsOverride` 430x932 dsf2, `openProfile()`, `Page.captureScreenshot` clip 0,0,430,932 scale 2) and comparing side by side.
+
+## Current Work
+- Diagnosing which PSD frame layer maps to which mock card before rewriting the CSS/JS.
+- Just generated `D:\shelem\.psd-new\_fcorner.png` (448x1032, 317 KB): vertical stack of the **top-right corners** of Layer 26, 27, 28 (zoomed 1.6x) and Layer 25 (1.4x), on a checkerboard.
+- Established facts: hero card in the mock has a plain thin gold top rail + inner corner filigree + the top-right tab; wallet has a double rail + corner filigree; game/medals have a thin rail + corner filigree with their own title flourishes; nothing in the mock shows a crest or side gems, while PSD Layer 28 has a crest + navy fill, Layer 27 has side gems, Layer 26 has a top-right tab.
+
+## Next Step
+- Read `D:\shelem\.psd-new\_fcorner.png` (≈300 KB, safe alone) to compare each PSD frame's corner design against the mock's cards and fix the frame→card assignment (expected: Layer 26 → hero (tab), Layer 27 → wide cards, Layer 28 → the crest/fill card, Layer 25 → small plaque).
+
+## Critical Context
+- Working dir `D:\shelem`; git repo with prior commits; unrelated modified/untracked files abound — only touch the profile screen.
+- The mock is the authority for the profile screen ("copy the sheets" rule in `docs/LIVE-PLAYBOOK.md`, which supersedes `docs/STYLE.md`); the brand is «لایو شلم / SHELEM LIVE», never «شلم رویال» or «سلطان شلم».
+- Ambiguity to resolve by best judgment (user not yet asked): which of the two PSD frames is "قاب های اول" (top cards) and which is "قاب های پاینی" (bottom cards); the plan is hero+wallet = the PSD frame whose design matches the mock's top cards, game/medals/friends = the other PSD frame, any remaining/extra category (e.g. the history card) = the simple self-made frame composed from the PSD's open corner pieces.
+- Keep every asset cut from `پروفایل.psd` premultiplied/alpha-clean (see `kit-p.txt` header convention and playbook §10).
+- Screenshot/vision discipline: one or two images per turn, always shrink first; the browser tool can evaluate in-page JS (`openProfile()`, `document.querySelector('.home').dataset.screen`) and CDP directly.
+- The playbook already notes: the profile's ground is the owner's own plate `pf-bg.jpg`; header and dock are tinted glass (`rgba(5,26,30,…)`), not opaque plates.
+
+</compacted-summary>
+
+########## compaction 3cd2ca0e-361d-4b30-8fd5-4b2927e3ad3f @ 2026-12-14T15:19:50.717Z
+## Primary Request and Intent
+- Fix the Shelem card-game app's **profile screen** («صفحه پروفایل») so it matches the owner's mock.
+- Earlier instruction (verbatim): «کارش اصلاح صفحه پروفایل بود که باید شبیه این عکس میشد ... بهش توی فایل پی اس دی پروفایل لایه های باز هم دادم دو قاب برای قاب های اول و برای قاب های پاینی و باقی دسته بندی ها خودت یه قاب ساده بساز شبیه عکس نمونه اون سادس ایجادش طرح خاصی نداره الان اومده قاب ها رو روی هم انداخته به هم ریخته برای دکمه ها و آیکون ها هم از لایه های باز توی فایل پی اس دی استفاده کنه که بدون بکگراند باشن» — i.e. two PSD frames (top cards / lower cards), a simple self-made frame for the remaining categories, no stacked/messed frames, and buttons/icons re-cut from the PSD's open (transparent) layers.
+- Latest instruction, with two attached images (my render `296x634` and the target mock `Gemini_Generated_Image_q0khbrq0khbrq0kh.jpeg`, 672x1439): «یک تصویر تصویری است که تو طراحی کردی یکی چیزیه که باید اصلاح بشه و این شکلی بشه خودت بررسی کن ببین چه ایراداتی داری» — compare my render against the mock myself and fix the deviations.
+- Hard constraint: **4 MB per request** — shrink/limit images and tool outputs.
+
+## Key Technical Concepts
+- Go backend + single-file HTML/CSS/JS screens served by `backend/cmd/play` (`home.html`, `table.html`), assets in `backend/cmd/play/web/assets/`.
+- Live dev server `http://127.0.0.1:8099` (returns 200); profile screen is `section#hProfile.pfs`, inside `div#home.home` (`position:fixed`, `overflow:hidden`).
+- Screen geometry: `--W` on `.pfs`, `--P:calc(var(--W)/756)`; app CSS default `--P:calc(min(460px,100vw,calc(100dvh / 2.1674)) / 756)`; assets placed with `background-size:100% 100%`, fractions of 756 across / 1344 down.
+- Frames are now **one stretched background image per card** (no border-image, no overlays), paddings = the frame's measured rail inset.
+- Asset rules (playbook §10): real transparency, no white/grey under alpha; audit with `tools/asset-alpha-audit.py`.
+- Python 3.12 with `psd_tools` 1.28.0, PIL, numpy; run `python tools/<x>.py` from `D:\shelem`. DSH file policy = danger-full-access, approvals disabled (never pass `sandbox_permissions`).
+
+## Files and Code
+- `D:\shelem\backend\cmd\play\home.html` (~4.6k lines) — all profile edits this session:
+  - `pfCard(tone, inner, opts)` now emits exactly one frame, no ornaments:
+    `const fr = o.frame === "hero" ? " fr-hero" : (o.frame === "wide" ? " fr-wide" : "");`
+    `return `<div class="pf-card${fr}${tone ? " pf-" + tone : ""}">${inner}</div>`;`
+  - `pfHeroHTML()` → `<div class="pf-card fr-hero"><span class="pf-tab">لایو شلم — Shelem Live</span>` (old `pf-hero` class + `fx-crest`/`fx-gem l|r` removed).
+  - `pfGameHTML()` → title «کارت آماری بازی», **4 cells only** (بازیها/بردها/باختها/دستهای شلم); 8-cell version and `clean`/`mins`/`rank`/`conduct` cells removed.
+  - `pfMedalsHTML()` → `{ tab: true }` option dropped.
+  - `pfWalletHTML()` → `pfCard("", …, { frame: "wide" })` (no `"green"` tone), RTL order matching the mock: **coin bar first**, then USDT; **gold «انتقال سکه» first**, then green «خرید و فروش تتر»; classes `pf-btn pf-bcoins` / `pf-btn pf-bswap`; bar text `«${money(s.coins,0)} سکه»` and `<b dir="ltr">${usdt(s.usdt)} USDT</b>`.
+  - History card keeps default (simple) frame; `{frame:"plain"}` option removed.
+  - Dock markup: `pf-btn pf-bgift` (invite) + `pf-btn pf-bpill` (edit/save).
+  - CSS: `.pf-card` = `--pad:14; padding:calc(var(--P)*14) calc(var(--P)*var(--pad)); background:url("/assets/ui-p/pf-f-plain.png") center center/100% 100% no-repeat;` plus `position:relative;isolation:isolate`.
+    `.pf-card.fr-wide{--pad:44; padding-top/bottom:calc(var(--P)*30); background-image:url("/assets/ui-p/pf-f-wide.png")}`
+    `.pf-card.fr-hero{--pad:20; padding-top:calc(var(--P)*26); padding-bottom:calc(var(--P)*20); background-image:url("/assets/ui-p/pf-f-hero.png")}`
+    `.pf-card.pf-green::after` wash deleted (comment left in place); `.pf-fx*` rules (crest/tab/gem) deleted.
+  - `.pf-tab` = text-only over the baked tab: `right:0.6%; top:3.2%; width:27.7%; height:10.1%; justify-content:center; overflow:hidden; font-size:calc(var(--P)*15)`.
+  - `.pf-bar{height:calc(var(--P)*80)}`; `.pf-bar b{left:23%;right:10%;text-align:center;font-size:calc(var(--P)*24)}` (old `max-width:46%` truncation gone).
+  - `.pf-btn` base `height:calc(var(--P)*67)` removed (aspect-ratio now governs); new rules `.pf-bswap` (334/73), `.pf-bcoins` (334/71), `.pf-bgift` (317/88, `padding:0 calc(var(--P)*86) 0 calc(var(--P)*20)`), `.pf-bpill` (264/89), `.pf-btn.pf-pill` (264/89); `.pf-dockin .pf-btn.pf-bpill{flex:4.58 1 0}`.
+  - `.pf-cells{grid-template-columns:repeat(4,1fr);gap:calc(var(--P)*12)}`, `.pf-cell{height:calc(var(--P)*100); background:url("/assets/ui-p/pf-f-plain-s.png") …/100% 100%}`.
+  - `.pf-medals{height:calc(var(--P)*76)}`, `.pf-medal i{66x66}`, `.pf-friends{height:calc(var(--P)*62)}`.
+- `D:\shelem\tools\cut-pf-psd.py` — cuts the kit from `استایل جدید/پروفایل.psd`; `tight(a, floor=0.02)` box, `clean()` zeroes RGB under alpha<0.004, `fill_interior(im,rgb,alpha)` flood-fills the frame hole with `BODY_RGB=(20,43,52)`, `BODY_A=0.45` (`BODY={"pf-f-hero.png","pf-f-wide.png"}`), `build_plain(layers, name, size, curl, inset, radius, rail)`.
+  - CUTS (out name → layer index): pf-f-hero 2, pf-f-wide 3, btn-green 12, btn-gold 13, btn-wide-green 19, btn-wide-gold 20, btn-copy 21, bar-coin 22, bar-usdt 23, medal-1..5 14..18, crown 24, back 25, check 26, gear 27.
+  - Built frames: `pf-f-plain.png` (660x210, curl 54x55, inset 10, radius 16, rail 2/1) and `pf-f-plain-s.png` (250x150, curl 34x35, inset 8, radius 12, rail 1.6/0.8) from L24 (index 5) + drawn gold double rail (`GOLD_HI=(250,230,178)`, `GOLD_MID=(206,164,92)`).
+  - Verified sizes: pf-f-hero 795x435, pf-f-wide 822x290, btn-green 317x88, btn-gold 264x89, btn-wide-green 334x73, btn-wide-gold 334x71, btn-copy 97x59, bar-coin 327x84, bar-usdt 325x85, medals 166x154/159x157/135x123/129x131/131x131, crown 74x63, back 30x49, check 81x82, gear 58x60; all "opaque-white 0.00%" except bar-usdt 2.15% / medal-2 1.12% / medal-4 2.22% (permitted, inside the art).
+- `D:\shelem\tools\frames-probe.py`, `frames-probe2.py`, `frames-quad.py` — PSD frame inspection (index→name map: 0=L1 composite, 1=L25 plaque 186x115, 2=L26 hero+tap 792x430, 3=L27 open wide frame 818x285 (transparent interior, emerald inner rail, gem side rails), 4=L28 filled card 790x342).
+- Rail insets measured: hero l/r 12/11px (1.5 %), t/b 27/18 (6.2/4.1 %); wide l/r 50px (6.1 %), t/b 32 (11 %); plain 4px (0.8 %).
+- Existing kit (`web/assets/ui-p/`) still holds legacy files: `pf-card-ring.png`, `pf-fr-crest.png`, `pf-fr-tab.png`, `pf-fr-gem.png`, `pf-cell.png`, `pf-pill-gold.png`, `pf-cta-green.png`, `pf-star.png`, `pf-frame.png` (avatar ring), `pf-flag.png`, `pf-orn-*.png`, `pf-bg.jpg`, `kit-p.txt`.
+- Scratch: `D:\shelem\.psd-new\_live.jpg` (stale stitched render), `_x0.._x3.png` (frozen-state card clips: hero 389x182 at (488,75), wallet 389x123 at (488,266), game 389x109 at (488,398), medals 389x95 at (488,516), friends 389x51 at (488,621), history 389x263 at (488,681), dock 430x81 at (468,552)), `_plain.png` (both simple frames preview), `_f4.png` (2x2 frame montage), `_pieces.png` (labelled contact sheet of PSD pieces).
+
+## Errors and Fixes
+- `save(a,name)` signature changed → older calls: fixed with `save(a, name, body=name in BODY)`.
+- `PIL ImageDraw.rounded_rectangle` `TypeError: 'float' object cannot be interpreted as an integer` with rail 1.6/0.8 → cast with `int(round(...))`.
+- `.pf-card.fr-wide` not found in browser → `pfCard` only knew hero/plain; added the `wide` branch.
+- CDP `Emulation.setDeviceMetricsOverride` unreliable (window stays 500x693 or 1366x633 depending on channel); `bcdp_js` and `bcdp_page_info`/`bcdp_cdp` were reporting different pages; `Browser.getWindowForTarget` → `Error: No web contents in the target`; `page.evaluateHandle is not a function`; `page.screenshot({clip})` beyond the viewport produced blank PNGs; `.pf-scroll.scrollTop` refused to set while the lobby poll repaints.
+  - Working recipe: set `#home.style.width='430px'; height='633px'`, `pfs.style.setProperty('--W','430px')`, then **freeze repaints** via `home.dataset.screen='frozen'` + `pfs.style.display='flex'`, set `.pf-scroll{overflow:auto; scrollTop=0}`, read `getBoundingClientRect()` per `.pf-card`, and take `page.screenshot({path, clip})` clips within the viewport.
+- **Open bug found**: `.pf-bar` buttons render on a white plate — computed `background-color: rgb(240,240,240)` (UA button default) on `.pf-bar` (box 166x46, `background-size:100% 100%`, no border/padding). Asset alpha extents are fine (bar-coin alpha>0.5 spans y 1..76 of 84, x 4..323 of 327), so the plate is the UA background showing around the art.
+
+## Pending Jobs
+- Add `background-color:transparent` (and keep it) to `.pf-bar`, `.pf-btn` (and any other profile button) so no UA plate shows.
+- Hero: give the tab its own band — increase `.fr-hero{padding-top}` (~`calc(var(--P)*40)`) so the name row / verified seal stop overlapping the tab text; ensure «لایو شلم — Shelem Live» fits inside the 27.7 %-wide tab plate.
+- Re-check every card against the mock and fix remaining deltas (friends pill fit, medals/cell text sizes, header icon sizes, history row pill side/tints, hero phone line «شماره همراه … تأیید شده», avatar placeholder look).
+- Re-run `python tools/asset-alpha-audit.py` over the kit after the final cuts; refresh `web/assets/ui-p/kit-p.txt` to document the new `pf-f-*.png` frames and re-cut pieces; decide whether to delete/retire `pf-card-ring.png`, `pf-fr-crest/tab/gem.png`, `pf-cell.png`, `pf-pill-gold.png`, `pf-cta-green.png`.
+- Take a final side-by-side comparison image (render vs mock) and, when done, a fresh `docs/screens/` capture.
+
+## Current Work
+- Verifying the rebuilt profile screen against the mock card by card, frozen-state captures already taken and read: hero (`_x0.png`) and wallet (`_x1.png`).
+- Confirmed good: single frame per card, hero tab now baked in the frame, wallet uses the wide/emerald-gem frame, mock's RTL order of bars («۵۰۰,۰۰۰ سکه» right, «۲۰ USDT» left) and buttons (gold «انتقال سکه» right, green «خرید و فروش تتر» left), bar amounts no longer truncated.
+- Confirmed bad: white UA plate behind both bars; tab text overlapping the hero name/seal.
+
+## Next Step
+- Add `background-color:transparent;` to `.pf-bar` and `.pf-btn` in `home.html`, raise `.pf-card.fr-hero` top padding so the tab band is clear, then re-capture the hero and wallet clips and inspect `_x2.png` (game/medals/friends) and `_x3.png` (dock).
+
+## Critical Context
+- Mock is the authority (`docs/LIVE-PLAYBOOK.md` supersedes `docs/STYLE.md`); brand is «لایو شلم / SHELEM LIVE».
+- Frame assignment decided: hero → PSD L26 (`pf-f-hero.png`, tab baked); wallet → PSD L27 (`pf-f-wide.png`, gold rail + emerald inner rail + gems); **all other cards** (game, medals, friends, history) → the self-built simple frame (`pf-f-plain.png`), cells → `pf-f-plain-s.png`. This matches the mock, where only hero+wallet wear thick ornate frames.
+- `.pf-card.pf-green::after` wash removed — the mock's wallet body is the same teal as other cards.
+- Frames carry a translucent teal body baked in (`rgb(20,43,52)` ~0.45 alpha), so cards need no CSS plate; `.pf-card` no longer uses `border-radius`/border-image.
+- Card boxes at 430-wide render (sheet px = px/0.598): hero 389x182 (≈651x304), wallet 389x123, game 389x109, medals 389x95, friends 389x51, history 389x263.
+- Mock reference layout: header (back left, gold title centre, gear right); hero with top-right tab; wallet (gold coin bar right / green USDT left, gold+green doors); «کارت آماری بازی» with 4 cells; «افتخارات و مدالها» with 5 medals (رفیق باوفا، استاد جوکر، مزایای سکین، قهرمان لیگ، سلطان شلم); friends bar (star right, gold pill «مشاهده دوستان» left); «تاریخچهٔ بازیها» rows with «برد/باخت» pills; dock (gold «ویرایش پروفایل» left, green «دعوت از دوستان و دریافت سکه» right with gift at its right end).
+- Demo state has no avatar photo (placeholder disc) and `s.coins`/`s.usdt` demo values; do not chase data mismatches, only layout/art.
+- Vision discipline: one or two images per read, always shrink first (`python tools/shrink.py in out.jpg maxw`).
+
+########## compaction c0f05624-0cd3-4d27-863c-98eeedaded5b @ 2026-12-14T15:46:33.943Z
+## Primary Request and Intent
+- Fix the Shelem card-game app's **profile screen** («صفحه پروفایل») so it matches the owner's mock image; the owner is now giving item-by-item corrections.
+- Original instruction (verbatim): «کارش اصلاح صفحه پروفایل بود که باید شبیه این عکس میشد ... بهش توی فایل پی اس دی پروفایل لایه های باز هم دادم دو قاب برای قاب های اول و برای قاب های پاینی و باقی دسته بندی ها خودت یه قاب ساده بساز شبیه عکس نمونه اون سادس ایجادش طرح خاصی نداره الان اومده قاب ها رو روی هم انداخته به هم ریخته برای دکمه ها و آیکون ها هم از لایه های باز توی فایل پی اس دی استفاده کنه که بدون بکگراند باشن».
+- Latest feedback (verbatim): «میگم اگه نمیفهمی مشکل چیه بپرس یکی یکی بهت بگم / آیکون ستینگ و بک بالای صفحه زیرش یه بکگراند سفید داره چرا اینجوریه مگه لایه باز بهت ندادم / ترتیب جای قرار گیری بعضی آیتم ها جای درست نیستن مثلا اسم رفته بالا جای درست چیده نشده / قاب ها بر عکس هستن سر جایشون و در ضمن اصلا این قاب ها منظورم همون گوشه ای هاست این ها نیاز نبود استفاده بشه من بهت لایه باز قاب آماده دادم / دکمه ها هم همون بکگراند سفید رو زیرشون دارن اینا هم وقتی تصویر لایه باز دادم میتونی از پی ان جی بدن بکگراند استفاده کنی برای باتن یا اصلا اون باتن ها بعضی هاس ساده هستن میتونی با اچ تی ام ال بنویسی».
+- Hard constraint: **4 MB per request**; shrink images before reading, one or two images per read.
+
+## Key Technical Concepts
+- Go backend `backend/cmd/play`; single-file HTML/CSS/JS screens: `home.html`, `table.html`; assets `backend/cmd/play/web/assets/`.
+- Live dev server `http://127.0.0.1:8099/` (started with `-live`): `main.go` reads `home.html` + `table.html` per request, so a browser **reload** picks up edits with no rebuild; assets served from `web/assets` dir on disk.
+- Profile screen: `section#hProfile.pfs` inside `div#home.home`; opened via global `window.openProfile('view'|'edit')` (needs `H.me.signedIn`, which the dev demo state satisfies).
+- Geometry: `--W` on `.pfs`, `--P:calc(var(--W)/756)`; app default `--P:calc(min(460px,100vw,calc(100dvh / 2.1674)) / 756)`; assets placed `background-size:100% 100%`.
+- Frames are **one stretched background image per card** (no border-image, no overlays); card paddings = the frame's measured rail inset.
+- Asset rule (playbook §10): real transparency, no white/grey under alpha, verified by the cutter's `opaque-white` audit.
+- Python 3.12 + `psd_tools` 1.28.0, PIL, numpy; run `python tools/<x>.py` from `D:\shelem`. DSH policy danger-full-access, approvals disabled (never pass `sandbox_permissions`).
+
+## Files and Code
+- `D:\shelem\backend\cmd\play\home.html` (~4666 lines) — all profile edits:
+  - `.pf-bar{...}` and `.pf-btn{...}` now contain `background-color:transparent;` (fixes the UA light plate behind the coin/USDT bars and the doors).
+  - `.pf-ic{...}` now contains `background-color:transparent;` (fixes the white plate under the header back chevron and gear).
+  - `.pf-tab` CSS rule deleted; `<span class="pf-tab">لایو شلم — Shelem Live</span>` removed from `pfHeroHTML()` (mock writes nothing on the frame's baked tab).
+  - `.pf-card{ --pad:14; padding:calc(var(--P)*14) calc(var(--P)*var(--pad)); background:url("/assets/ui-p/pf-f-card.png") .../100% 100% }`; `.pf-card.fr-wide{--pad:44; padding-block:calc(var(--P)*30); background-image:url("/assets/ui-p/pf-f-wide.png")}`; `.pf-card.fr-hero{--pad:20; padding-top:calc(var(--P)*22); padding-bottom:calc(var(--P)*14); background-image:url("/assets/ui-p/pf-f-hero.png")}`.
+  - Frame comment block above `.pf-card` rewritten to document that every plate is a ready PSD layer (L26 hero, L27 wide, L28 card, L25 box) and that the hand-built corner frame was dropped because its corners came out mirrored.
+  - `.pf-stage{padding:0 calc(var(--P)*49) calc(var(--P)*26); gap:calc(var(--P)*16)}` (was 36 — mock's card margin is 6.5 % of width).
+  - `.pf-av{width:calc(var(--P)*168); aspect-ratio:323/327; margin-inline-start:calc(var(--P)*14)}` (was 209).
+  - `.pf-lvbadge{left:78.8%; top:13.6%; width:26.5%; aspect-ratio:81/82; background:url("/assets/ui-p/pf-lvseal.png")}` + `.pf-lvbadge b{font-size:calc(var(--P)*19); color:#f6e3b4}` (gold seal plate under the level number).
+  - `.pf-vipchip{left:calc(var(--P)*-21); bottom:calc(var(--P)*-25); width:calc(var(--P)*72); aspect-ratio:104/46}`.
+  - `.pf-verified{width:calc(var(--P)*34); aspect-ratio:81/82; background:url("/assets/ui-p/pf-verified.png")}` (blue seal).
+  - `.pf-xp{height/min-height:calc(var(--P)*26)}`; `.pf-crown{width:calc(var(--P)*32)}`.
+  - `.pf-cell{... background:url("/assets/ui-p/pf-f-box.png") .../100% 100%}`.
+  - Friends bar rewritten: `.pf-friends` + `.pf-frows` + `.pf-frow` (two right-aligned label/value lines), `.pf-rate-star` (46 wide, `pf-star.png`), `.pf-face`/`.pf-faces`/`.pf-rate`/`.pf-flist` rules deleted.
+  - `pfFriendsHTML()` now emits `<i class="pf-rate-star">` + `.pf-frows` (line 1 `<b>${nf(c.conduct)}٪ <em>(${word})</em></b><span>امتیاز اخلاق / اعتبار</span>`, line 2 `<b>…دوست / هنوز کسی را اضافه نکردهاید</b><span>لیست دوستان:</span>`) + `.pf-btn.pf-pill` «مشاهده دوستان»; unused `people`/`faces` removed.
+  - Header markup unchanged and correct: `<b class="pf-title" id="pfTitle">پروفایل من</b>` + `.pf-ic.pf-back` + `.pf-ic.pf-gearb`.
+  - `MEDALS` order (right→left in RTL grid) = سلطان شلم، قهرمان لیگ، میزهای سنگین، استاد جوکر، رفیق باوفا — matches the mock.
+  - `.pf-hrow` remains a CSS gradient + 1px gold hairline plate (mock's rows are plain rounded plates, so no frame needed).
+- `D:\shelem\tools\cut-pf-psd.py` — cuts the kit from `استایل جدید\پروفایل.psd`; CUTS now starts `("pf-f-hero.png", 2), ("pf-f-wide.png", 3), ("pf-f-card.png", 4), ("pf-f-box.png", 1), …`; `build_plain()` calls and its `--preview` block removed; docstring updated. Latest run: `pf-f-card.png 795x344`, `pf-f-box.png 188x117`, all `opaque-white 0.00%` OK.
+- `D:\shelem\tools\seal.py` (new) — from `pf-check.png` writes `pf-lvseal.png` (gold cog, check removed: flood from border finds the rim, glyph = unreached bright pixels, disc re-rendered from a 24-ring radial profile + least-squares tilt plane, `rmax=0.375*min`) and `pf-verified.png` (blue ramp remap, `lo,hi = 58,236`, ramp `#183d74 → #2f6db8 → #5fa2e8 → #ffffff`).
+- `D:\shelem\tools\psd-tree.py` (new) — prints the layer tree; canvas 864x1152; `Layer 1` 858x1152 (composite), `Layer 25` 208x154 @635,572, `Layer 26` 824x458 @40,587, `Layer 27` 855x300 @9,666, `Layer 28` 848x388 @16,622, `Layer 24` 98x92 (filigree corner), layers 11–15 medals, 9/10 wallet bars, 6/7 wallet buttons.
+- `D:\shelem\tools\find-mock.py`, `find-mock2.py` (new) — locate the mock in the harness store; mock = `C:\Users\atiye\.dsh\attachments\v1\objects\e1\e1d2f7227aa6f2ac961d323c6ece0db38b7bb5fe4b5ea79c6061be077866fa62` (672x1439 JPEG).
+- `D:\shelem\tools\mock-halves.py` (new) — copies the mock to `.psd-new\mock-profile.jpg` scaled to 460x985 and writes `.psd-new\mock-top.jpg` (460x520) / `mock-bot.jpg` (460x485).
+- `D:\shelem\tools\mock-zoom.py` (new) — `python tools/mock-zoom.py x0 y0 x1 y1 out.jpg [zoom]`, coordinates in the 460-wide frame.
+- `D:\shelem\tools\pf-assets.py` (new) — alpha bbox of kit cuts; `pf-frame.png 323x327` alpha bbox = full box (widest row 323 at y161).
+- `D:\shelem\tools\pf-cmp.py` (new) — stitches `.psd-new\_a0.png` + `_a1.png` into `.psd-new\mine-full.png` (460x985) and builds `.psd-new\cmp-top.png` / `cmp-bot.png` (= mock | mine). Constants `HEAD=68, SHIFT=300, SCROLL=143, OFF=375`; prints overlap mean-abs-diff (last run **17.17** — too high, alignment suspect).
+- Kit (`backend/cmd/play/web/assets/ui-p/`): new `pf-f-card.png`, `pf-f-box.png`, `pf-lvseal.png`, `pf-verified.png`; still present `pf-f-plain.png`, `pf-f-plain-s.png` (now unreferenced), `pf-card-ring.png`, `pf-fr-crest.png`, `pf-fr-tab.png`, `pf-fr-gem.png`, `pf-cell.png`, `pf-pill-gold.png`, `pf-cta-green.png`, `pf-star.png`, `pf-frame.png`, `pf-flag.png`, `pf-orn-*.png`, `pf-bg.jpg`, `kit-p.txt`.
+- Scratch: `.psd-new\_a0.png`, `_a1.png`, `mine-full.png`, `cmp-top.png`, `cmp-bot.png`, `mock-profile.jpg`, `mock-top.jpg`, `mock-bot.jpg`, `mock-hero.jpg`, `mock-badge.jpg`, `mock-name.jpg`, `mock-friends.jpg`, `mock-medals.jpg`, `_x0.._x3.png` (older 389-wide card clips), `_f4.png` (2x2 PSD frame montage).
+
+## Errors and Fixes
+- White plate behind bars/buttons: `.pf-bar`/`.pf-btn` set only `background-*` longhands, so the UA button `background-color` (≈`rgb(240,240,240)`) survived → added `background-color:transparent`. Same bug found and fixed on `.pf-ic` (owner reported it verbatim for the gear/back icons).
+- `GET /home.html failed: HTTP 404` in `bcdp_script` fetch probe → the app is served at `/`, not `/home.html`; reload `http://127.0.0.1:8099/` instead.
+- `probe.text is not a function` on `fetch.browser('/')` → dropped the fetch probe; detect the served file via `document.documentElement.outerHTML.includes('pf-f-card.png')` (returned `true`).
+- `sc.scrollTop = max` returned `now: 0` → `scroll-behavior` was smooth; fixed by `sc.style.scrollBehavior='auto'` then assignment (now `scrollTop:143, max:143`).
+- Clips taller than the 633-px viewport come out blank → capture two 460x630 clips: shot A with `#home` top 0 and scrollTop 0; shot B with `home.style.top='-300px'` and scrollTop at max.
+- `seal.py` first attempt (ring-median fill) left a visible ghost of the check; second attempt (Laplace/Dirichlet fill) still ghosted and produced a black centre dot (`prof[0]=[0,0,0]` from empty-ring fallback) and flattened the gold rim (`rmax` too large) → final version uses a radial profile + tilt-plane rebuild restricted to the brown disc.
+- `write` refused on existing `tools/psd-layers.py` ("file has not been read") → used a new filename `tools/psd-tree.py`.
+- Long comment `edit` failed on `«پروفایل.psd»` block (literal mismatch) → re-read the region and replaced with a shorter ASCII-only block.
+
+## Pending Jobs
+- Compare `_x`/`cmp-*` renders against the mock card by card and fix remaining deltas: verify the new `pf-f-card.png` / `pf-f-box.png` plates look right (game card, medals, friends bar, history) and whether L28 stretched to the slim friends bar looks squashed (fallback: CSS hairline plate for that one).
+- Verify the white plates are gone everywhere (header icons, bars, doors, dock) in the new render.
+- Verify the hero: name row no longer collides with the top rail/tab after `padding-top:22`; level seal + number legible; VIP chip position/size; ring 168.
+- Re-run `python tools/asset-alpha-audit.py` over the kit; refresh `web/assets/ui-p/kit-p.txt`; delete now-unreferenced `pf-f-plain.png`, `pf-f-plain-s.png` and decide on `pf-card-ring.png`, `pf-fr-crest/tab/gem.png`, `pf-cell.png`, `pf-pill-gold.png`, `pf-cta-green.png`.
+- Take a final side-by-side (render vs mock) and, when done, a fresh `docs/screens/` capture.
+- Ask the owner for the remaining items he offered to list one by one.
+
+## Current Work
+- Just produced the first good full-screen comparison at 460x985: `.psd-new\cmp-top.png` (mock | mine, header+hero+wallet+game) read successfully. Already visible and fixed-in-code but unverified deltas in that image: my hero shows the tab area empty (good), the name «سارا محمدی» with the blue seal, the wallet still shows the USDT bar with a **white plate** on its left in the *captured* frame (capture predates the transparent fix? — both bars still show light plates in the right-hand panel), and my cards/hero are visibly larger than the mock's; the mock's wallet sits at y≈258 while mine is at y≈290.
+- `cmp-bot.png` (thin strip from y500 of the mock — the mock's 985 total vs my halves cut at (500,985)) has not been read yet.
+
+## Next Step
+- Read `.psd-new\cmp-bot.png` (and re-read `cmp-top.png` only if needed) to list the remaining deltas, then re-run the capture (`tools/pf-cmp.py` after a fresh `_a0/_a1` shot) to confirm the transparent-plate fixes landed and compare the hero/wallet geometry against the mock.
+
+## Critical Context
+- The mock is authoritative for look; but PSD **open layers** are authoritative for art (owner: use the ready frame layers and transparent PNGs; simple elements may be written in plain HTML/CSS).
+- Frame assignment now: hero → PSD L26 `pf-f-hero.png` (tab baked, empty); wallet → PSD L27 `pf-f-wide.png`; every other card → PSD L28 `pf-f-card.png`; the game card's four cells (and optionally history rows) → PSD L25 `pf-f-box.png`. The hand-built `pf-f-plain*.png` corner frames are retired because their corners came out mirrored (owner complaint «قاب ها بر عکس هستن`).
+- Two crest uses resolved from the mock: level badge «۳۴» on the gold seal (`pf-lvseal.png`, check erased) over the ring's upper right at fractions left 78.8 %/top 13.6 % of the avatar box; name's verified tick = same seal in blue (`pf-verified.png`).
+- Mock measurements on a 460-wide screen (mock is 460x985; app screen renders 460x997): card side margin 30 px; hero card 400x165 at y≈84.5; ring 102 px at x 51..153, y 91..194; level seal 27 px centred 0.84 r right / 0.47 r up from the ring centre; verified mark ≈20.5 px with the name ending ≈8 px inside the card's right edge; name row top ≈6.5 px below the card's top; friend bar ≈55 tall; medals all lit, labels ~9.3 px, discs ~37 px.
+- Data-state differences vs the mock (demo account: unverified phone «تأیید نشده», rank 0 and 0 friends so 2 medals stay dim, placeholder avatar) are intentional, not layout bugs.
+- Mock blue verified tick is «(عالی)» green inside parentheses in the friends bar; mock history rows carry «بُرد/باخت» pills at the right.
+- Working browser recipe: reload `/`, `window.openProfile('view')`, set `#home` 460x997 at (0,0), `pfs.style.display='flex'` + `home.dataset.screen='frozen'`, `pfs.style.setProperty('--W','460px')`, scroller `overflow:hidden`/`scrollBehavior:auto`, then two 460x630 clips (second with `home.style.top='-300px'` and scrollTop=max) stitched by `tools/pf-cmp.py`.

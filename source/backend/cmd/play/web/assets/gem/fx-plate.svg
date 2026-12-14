@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 60" preserveAspectRatio="none"><defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="16%" stop-color="#F7E3AE"/>
+      <stop offset="46%" stop-color="#E0B863"/>
+      <stop offset="74%" stop-color="#A3762C"/>
+      <stop offset="100%" stop-color="#7A5216"/>
+    </linearGradient>
+    <linearGradient id="metalx" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8A6224"/>
+      <stop offset="18%" stop-color="#F2D89C"/>
+      <stop offset="50%" stop-color="#FFF8E4"/>
+      <stop offset="82%" stop-color="#E0B863"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="metalv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF8E4"/>
+      <stop offset="50%" stop-color="#D9AE55"/>
+      <stop offset="100%" stop-color="#8A6224"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E7354"/>
+      <stop offset="52%" stop-color="#124A38"/>
+      <stop offset="100%" stop-color="#0A2C22"/>
+    </linearGradient>
+    <linearGradient id="greend" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E3B2E"/>
+      <stop offset="100%" stop-color="#061C15"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity=".18"/>
+    </linearGradient></defs>
+    <path d="M8 4 H152 C 156 4 156 8 156 12 V48 C 156 52 156 56 152 56 H8 C 4 56 4 52 4 48 V12 C 4 8 4 4 8 4 Z"
+          fill="url(#metalv)"/>
+    <path d="M12 9 H148 C 151 9 151 12 151 15 V45 C 151 48 151 51 148 51 H12 C 9 51 9 48 9 45 V15 C 9 12 9 9 12 9 Z"
+          fill="url(#green)"/>
+    <path d="M12 9 H148 C 151 9 151 12 151 15 V45 C 151 48 151 51 148 51 H12 C 9 51 9 48 9 45 V15 C 9 12 9 9 12 9 Z"
+          fill="none" stroke="#FFF8E4" stroke-width=".8" opacity=".35"/>
+    <path d="M5.5 12 l3 -3 M154.5 12 l-3 -3 M5.5 48 l3 3 M154.5 48 l-3 3"
+          stroke="#FFF8E4" stroke-width="1.1" opacity=".8"/></svg>

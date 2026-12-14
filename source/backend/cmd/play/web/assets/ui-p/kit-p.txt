@@ -1,0 +1,33 @@
+sheet 11 kit -- profile screen, 864x1152 canvas
+cut from the owner's element sheet; no piece carries a background,
+and every semi-transparent pixel is premultiplied (see tools/cut-profile.py)
+pf-frame.png     x  29..351 y  28..354 323x327  l 0.0336 t 0.0243 w 0.3738 h 0.2839
+pf-check.png     x 379..457 y  63..143  79x 81  l 0.4387 t 0.0547 w 0.0914 h 0.0703
+pf-gear.png      x 488..544 y  73..131  57x 59  l 0.5648 t 0.0634 w 0.0660 h 0.0512
+pf-back.png      x 587..614 y  78..126  28x 49  l 0.6794 t 0.0677 w 0.0324 h 0.0425
+pf-crown.png     x 656..727 y  73..134  72x 62  l 0.7593 t 0.0634 w 0.0833 h 0.0538
+pf-flag.png      x 759..812 y  82..120  54x 39  l 0.8785 t 0.0712 w 0.0625 h 0.0339
+pf-cam.png       x 258..289 y 176..203  32x 28  l 0.2986 t 0.1528 w 0.0370 h 0.0243
+pf-bar-coin.png  x  37..360 y 381..463 324x 83  l 0.0428 t 0.3307 w 0.3750 h 0.0720
+pf-bar-usdt.png  x 388..712 y 380..463 325x 84  l 0.4491 t 0.3299 w 0.3762 h 0.0729
+pf-btn-green.png x  32..363 y 483..554 332x 72  l 0.0370 t 0.4193 w 0.3843 h 0.0625
+pf-btn-gold.png  x 385..714 y 483..554 330x 72  l 0.4456 t 0.4193 w 0.3819 h 0.0625
+pf-btn-copy.png  x 737..830 y 491..546  94x 56  l 0.8530 t 0.4262 w 0.1088 h 0.0486
+pf-cell.png      x  33..220 y 590..705 188x116  l 0.0382 t 0.5122 w 0.2176 h 0.1007
+pf-medal-1.png   x  29..181 y 737..887 153x151  l 0.0336 t 0.6398 w 0.1771 h 0.1311
+pf-medal-2.png   x 195..341 y 737..884 147x148  l 0.2257 t 0.6398 w 0.1701 h 0.1285
+pf-medal-3.png   x 365..498 y 752..874 134x123  l 0.4225 t 0.6528 w 0.1551 h 0.1068
+pf-medal-4.png   x 532..660 y 748..877 129x130  l 0.6157 t 0.6493 w 0.1493 h 0.1128
+pf-medal-5.png   x 695..823 y 748..877 129x130  l 0.8044 t 0.6493 w 0.1493 h 0.1128
+pf-pill-gold.png x  33..294 y 923..1009 262x 87  l 0.0382 t 0.8012 w 0.3032 h 0.0755
+pf-star.png      x 321..426 y 923..1005 106x 83  l 0.3715 t 0.8012 w 0.1227 h 0.0720
+pf-bubble.png    x 452..556 y 932..1003 105x 72  l 0.5231 t 0.8090 w 0.1215 h 0.0625
+pf-orn-a.png     x 597..668 y 930..1005  72x 76  l 0.6910 t 0.8073 w 0.0833 h 0.0660
+pf-orn-b.png     x 739..827 y 929..1018  89x 90  l 0.8553 t 0.8064 w 0.1030 h 0.0781
+pf-cta-green.png x  33..347 y 1034..1119 315x 86  l 0.0382 t 0.8976 w 0.3646 h 0.0747
+pf-orn-c.png     x 394..474 y 1034..1116  81x 83  l 0.4560 t 0.8976 w 0.0938 h 0.0720
+pf-orn-d.png     x 571..653 y 1032..1065  83x 34  l 0.6609 t 0.8958 w 0.0961 h 0.0295
+pf-orn-e.png     x 739..827 y 1026..1116  89x 91  l 0.8553 t 0.8906 w 0.1030 h 0.0790
+pf-rule-a.png    x 507..601 y 1099..1108  95x 10  l 0.5868 t 0.9540 w 0.1100 h 0.0087
+pf-rule-b.png    x 623..716 y 1099..1108  94x 10  l 0.7211 t 0.9540 w 0.1088 h 0.0087
+pf-bg.jpg        756x1344  (the ground plate, re-encoded q86)
