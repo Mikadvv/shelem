@@ -1,0 +1,6 @@
+{
+  "name": "Shelem Live — لایو شلم",
+  "description": "بازی آنلاین ۴ نفره شلم رویال با دوربین زنده، آنتی‌چیت هوشمند، لیگ تتر و مارکت سکه",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

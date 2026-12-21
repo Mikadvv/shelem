@@ -1,0 +1,20 @@
+[Unit]
+Description=Shah Shelem Live Go API
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=shelem
+Group=shelem
+WorkingDirectory=/opt/shelem/go-backend
+EnvironmentFile=/etc/shelem/shelem-api.env
+ExecStart=/opt/shelem/bin/shelem-api
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

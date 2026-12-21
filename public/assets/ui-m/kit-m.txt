@@ -1,0 +1,9 @@
+sheet Gemini_Generated_Image (10).png  (756x1344)
+m-badge.png   x   2..114 y    2.. 120  (112x118)  l 0.0026 t 0.0015 w 0.1481 h 0.0878  pad {'top': 5, 'bottom': 2, 'left': 2, 'right': 2}
+m-header.png  x 225..756 y    0.. 172  (531x172)  l 0.2976 t 0.0000 w 0.7024 h 0.1280  pad {'top': 0, 'bottom': 2, 'left': 0, 'right': 0}
+m-back.png    x 656..740 y   16..  96  ( 84x 80)  l 0.8677 t 0.0119 w 0.1111 h 0.0595  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}
+m-ring.png    x  36..730 y  197.. 955  (694x758)  l 0.0476 t 0.1466 w 0.9180 h 0.5640  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}
+m-invite.png  x 189..566 y  981..1054  (377x 73)  l 0.2500 t 0.7299 w 0.4987 h 0.0543  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}
+m-chatbar.png x 192..564 y 1067..1133  (372x 66)  l 0.2540 t 0.7939 w 0.4921 h 0.0491  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}
+m-leave.png   x 181..574 y 1137..1232  (393x 95)  l 0.2394 t 0.8460 w 0.5198 h 0.0707  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}
+m-send.png    x 189..566 y 1243..1318  (377x 75)  l 0.2500 t 0.9249 w 0.4987 h 0.0558  pad {'top': 0, 'bottom': 0, 'left': 0, 'right': 0}

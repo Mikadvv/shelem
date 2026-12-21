@@ -1,0 +1,15 @@
+{
+  "name": "ShahShelemLive",
+  "displayName": "شاه شلم لایو",
+  "android": {
+    "package": "com.shelem.live",
+    "versionCode": 1,
+    "minSdkVersion": 24,
+    "targetSdkVersion": 35,
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.CAMERA",
+      "android.permission.RECORD_AUDIO"
+    ]
+  }
+}

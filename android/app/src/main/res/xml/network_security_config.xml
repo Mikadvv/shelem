@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app is served over HTTPS (shelem.seshen.ir / the deployment domain).
+  Cleartext HTTP is allowed only for the staging VPS IP and the sslip.io mirror,
+  so an http://IP:port test build still works.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">40.233.70.119</domain>
+        <domain includeSubdomains="true">40-233-70-119.sslip.io</domain>
+        <domain includeSubdomains="true">seshen.ir</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,21 @@
+{
+  "name": "shah-shelem-mobile",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android",
+    "start": "react-native start",
+    "typecheck": "tsc --noEmit",
+    "build:apk": "cd android && ./gradlew assembleRelease",
+    "build:aab": "cd android && ./gradlew bundleRelease",
+    "build:rust": "cargo ndk -t arm64-v8a -t armeabi-v7a -o android/app/src/main/jniLibs build --release --manifest-path ../rust-core/Cargo.toml"
+  },
+  "dependencies": {
+    "react": "19.0.1",
+    "react-native": "0.78.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.2"
+  }
+}

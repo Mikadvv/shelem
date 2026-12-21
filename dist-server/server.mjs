@@ -1,0 +1,4814 @@
+// server.ts
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import express from "express";
+
+// server/proBotEngine.ts
+var RANK_ORDER = {
+  "2": 2,
+  "3": 3,
+  "4": 4,
+  "5": 5,
+  "6": 6,
+  "7": 7,
+  "8": 8,
+  "9": 9,
+  "10": 10,
+  "J": 11,
+  "Q": 12,
+  "K": 13,
+  "A": 14,
+  "JOKER_BLACK": 15,
+  "JOKER_RED": 16
+};
+var SUIT_SORT_IDX = {
+  joker: 0,
+  spades: 1,
+  hearts: 2,
+  clubs: 3,
+  diamonds: 4
+};
+function getCardPoints(rank) {
+  if (rank === "5") return 5;
+  if (rank === "10" || rank === "A") return 10;
+  if (rank === "JOKER_BLACK") return 15;
+  if (rank === "JOKER_RED") return 20;
+  return 0;
+}
+function getMaxDeckPoints(jokerMode) {
+  return jokerMode ? 200 : 165;
+}
+function getKittySize(jokerMode) {
+  return jokerMode ? 6 : 4;
+}
+function sortHand(hand) {
+  return [...hand].sort((a, b) => {
+    if (SUIT_SORT_IDX[a.suit] !== SUIT_SORT_IDX[b.suit]) {
+      return SUIT_SORT_IDX[a.suit] - SUIT_SORT_IDX[b.suit];
+    }
+    return RANK_ORDER[b.rank] - RANK_ORDER[a.rank];
+  });
+}
+function getTrickLeadSuit(trick, trumpSuit) {
+  if (trick.length === 0) return null;
+  if (trick[0].card.suit === "joker") return trumpSuit;
+  return trick[0].card.suit;
+}
+function getLegalCards(hand, leadSuit, trumpSuit = null) {
+  if (!leadSuit) {
+    if (trumpSuit === null) {
+      const nonJokers = hand.filter((c) => c.suit !== "joker");
+      return nonJokers.length > 0 ? nonJokers : hand;
+    }
+    return hand;
+  }
+  if (trumpSuit && leadSuit === trumpSuit) {
+    const trumpsAndJokers = hand.filter((c) => c.suit === trumpSuit || c.suit === "joker");
+    if (trumpsAndJokers.length > 0) return trumpsAndJokers;
+    return hand;
+  }
+  const sameSuit = hand.filter((c) => c.suit === leadSuit);
+  if (sameSuit.length > 0) return sameSuit;
+  return hand;
+}
+function getCardPower(card, leadSuit, trumpSuit) {
+  if (card.rank === "JOKER_RED") return 1e3;
+  if (card.rank === "JOKER_BLACK") return 900;
+  if (card.suit === trumpSuit) return 500 + RANK_ORDER[card.rank];
+  if (card.suit === leadSuit) return 100 + RANK_ORDER[card.rank];
+  return RANK_ORDER[card.rank];
+}
+function createReferenceDeck(jokerMode) {
+  const suits = ["spades", "hearts", "clubs", "diamonds"];
+  const ranks = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+  const deck = [];
+  for (const suit of suits) {
+    for (const rank of ranks) {
+      deck.push({ id: `${suit}_${rank}`, suit, rank, points: getCardPoints(rank) });
+    }
+  }
+  if (jokerMode) {
+    deck.push({ id: "joker_black", suit: "joker", rank: "JOKER_BLACK", points: 15 });
+    deck.push({ id: "joker_red", suit: "joker", rank: "JOKER_RED", points: 20 });
+  }
+  return deck;
+}
+function sameTeam(seatA, seatB) {
+  return seatA % 2 === seatB % 2;
+}
+function evaluateProHandStrength(hand, jokerMode = false, context) {
+  const maxPoints = getMaxDeckPoints(jokerMode);
+  const suits = ["spades", "hearts", "clubs", "diamonds"];
+  const bySuit = {
+    spades: [],
+    hearts: [],
+    clubs: [],
+    diamonds: []
+  };
+  const jokers = [];
+  for (const c of hand) {
+    if (c.suit === "joker") jokers.push(c);
+    else if (bySuit[c.suit]) bySuit[c.suit].push(c);
+  }
+  let bestSuit = "spades";
+  let bestSuitOwnPts = -Infinity;
+  for (const s of suits) {
+    const tCards = bySuit[s];
+    const hasRedJoker = jokers.some((j) => j.rank === "JOKER_RED");
+    const hasBlackJoker = jokers.some((j) => j.rank === "JOKER_BLACK");
+    const effectiveTrumpLen = tCards.length + jokers.length;
+    let trumpPower = 0;
+    if (hasRedJoker) trumpPower += 28;
+    if (hasBlackJoker) trumpPower += hasRedJoker ? 23 : 21;
+    const hasA = tCards.some((c) => c.rank === "A");
+    const hasK = tCards.some((c) => c.rank === "K");
+    const hasQ = tCards.some((c) => c.rank === "Q");
+    const hasJ = tCards.some((c) => c.rank === "J");
+    const has10 = tCards.some((c) => c.rank === "10");
+    const has5 = tCards.some((c) => c.rank === "5");
+    if (hasA) trumpPower += 17;
+    if (hasK) trumpPower += hasA || effectiveTrumpLen >= 4 ? 13 : 9;
+    if (hasQ) trumpPower += hasA || hasK ? 8 : 5;
+    if (hasJ) trumpPower += 4;
+    if (has10) trumpPower += effectiveTrumpLen >= 3 || hasA || hasK ? 7 : 3;
+    if (has5) trumpPower += 4;
+    if (effectiveTrumpLen >= 6) trumpPower += 31 + (effectiveTrumpLen - 6) * 8;
+    else if (effectiveTrumpLen === 5) trumpPower += 23;
+    else if (effectiveTrumpLen === 4) trumpPower += 15;
+    else if (effectiveTrumpLen === 3) trumpPower += 8;
+    else trumpPower -= 2;
+    let sidePower = 0;
+    for (const other of suits) {
+      if (other === s) continue;
+      const oCards = bySuit[other];
+      const oA = oCards.some((c) => c.rank === "A");
+      const oK = oCards.some((c) => c.rank === "K");
+      const oQ = oCards.some((c) => c.rank === "Q");
+      const o10 = oCards.some((c) => c.rank === "10");
+      const o5 = oCards.some((c) => c.rank === "5");
+      if (oA) sidePower += effectiveTrumpLen >= 4 ? 16 : 13;
+      if (oK) sidePower += oCards.length >= 2 ? 9 : 4;
+      if (oQ && (oA || oK)) sidePower += 4;
+      if (o10) sidePower += oA || oK ? 7 : 3;
+      if (o5) sidePower += oA ? 4 : 2;
+      if (effectiveTrumpLen >= 4) {
+        if (oCards.length === 0) sidePower += 13;
+        else if (oCards.length === 1 && !oA && !oK) sidePower += 7;
+      }
+    }
+    const totalSuitPts = trumpPower + sidePower;
+    if (totalSuitPts > bestSuitOwnPts) {
+      bestSuitOwnPts = totalSuitPts;
+      bestSuit = s;
+    }
+  }
+  const ownComponent = bestSuitOwnPts * 0.88;
+  const kittyComponent = maxPoints * 0.16;
+  let partnerFactor = 0.27;
+  if (context && context.seat !== void 0) {
+    const partnerSeat2 = (context.seat + 2) % 4;
+    const passed = context.passedSeats || [];
+    if (passed.includes(partnerSeat2)) {
+      partnerFactor = 0.22;
+    } else if (context.bidderSeat === partnerSeat2 && (context.currentBid ?? 0) >= 120) {
+      partnerFactor = 0.34;
+    }
+  }
+  const partnerComponent = maxPoints * partnerFactor;
+  const courageBoost = (jokerMode ? 7 : 5) + (bestSuitOwnPts >= 42 ? 5 : 0);
+  const combined = ownComponent + kittyComponent + partnerComponent + courageBoost;
+  const rounded = Math.round(combined / 5) * 5;
+  const clamped = Math.min(maxPoints, Math.max(100, rounded));
+  const partnerSeat = context?.seat !== void 0 ? (context.seat + 2) % 4 : -1;
+  const shouldBidOverPartner = context?.bidderSeat !== partnerSeat;
+  return {
+    bestSuit,
+    maxBid: clamped,
+    shouldBidOverPartner
+  };
+}
+function chooseProBotKittyDiscards(mergedHand, jokerMode) {
+  const kittySize = getKittySize(jokerMode);
+  const { bestSuit: chosenTrump } = evaluateProHandStrength(mergedHand, jokerMode);
+  const suitCounts = {
+    spades: [],
+    hearts: [],
+    clubs: [],
+    diamonds: []
+  };
+  for (const c of mergedHand) {
+    if (c.suit !== "joker" && suitCounts[c.suit]) suitCounts[c.suit].push(c);
+  }
+  const keepScore = (c) => {
+    if (c.suit === "joker") return 1e4 + RANK_ORDER[c.rank];
+    if (c.suit === chosenTrump) {
+      const base = suitCounts[chosenTrump].length >= 7 ? 320 : 800;
+      return base + RANK_ORDER[c.rank] * 10;
+    }
+    const sCards = suitCounts[c.suit];
+    const hasA = sCards.some((x) => x.rank === "A");
+    const hasK = sCards.some((x) => x.rank === "K");
+    if (c.rank === "A") return 700;
+    if (c.rank === "K") return sCards.length >= 2 ? 420 : 120;
+    if (c.rank === "Q") return hasA || hasK ? 260 : 80;
+    let score = 140 + RANK_ORDER[c.rank];
+    if (!hasA && !hasK) {
+      if (sCards.length === 1) score -= 110;
+      else if (sCards.length === 2) score -= 70;
+      else if (sCards.length === 3) score -= 25;
+      if (c.points > 0) score -= c.points * 3;
+    } else {
+      if (c.rank === "10") score += 90;
+      if (c.rank === "5") score += 35;
+    }
+    return score;
+  };
+  const sortedForDiscard = [...mergedHand].sort((a, b) => keepScore(a) - keepScore(b));
+  const discards = sortedForDiscard.slice(0, kittySize);
+  const discardIds = new Set(discards.map((d) => d.id));
+  const kept = sortHand(mergedHand.filter((c) => !discardIds.has(c.id)));
+  return { chosenTrump, discards, kept };
+}
+function buildTableMemory(hand, seat, activeTrump, jokerMode, trick, context) {
+  const voidMap = {
+    0: { spades: false, hearts: false, clubs: false, diamonds: false, joker: false },
+    1: { spades: false, hearts: false, clubs: false, diamonds: false, joker: false },
+    2: { spades: false, hearts: false, clubs: false, diamonds: false, joker: false },
+    3: { spades: false, hearts: false, clubs: false, diamonds: false, joker: false }
+  };
+  const playedIds = /* @__PURE__ */ new Set();
+  for (const c of hand) playedIds.add(c.id);
+  const history = context?.playedHistory || [];
+  if (context?.discardedCards && context.bidderSeat === seat) {
+    for (const d of context.discardedCards) playedIds.add(d.id);
+  }
+  const tricksByNo = /* @__PURE__ */ new Map();
+  for (const rec of history) {
+    playedIds.add(rec.card.id);
+    const list = tricksByNo.get(rec.trickNumber) || [];
+    list.push(rec);
+    tricksByNo.set(rec.trickNumber, list);
+  }
+  const recordVoidFromTrick = (entries) => {
+    if (entries.length < 2) return;
+    const leadCard = entries[0].card;
+    const leadSuit = leadCard.suit === "joker" ? activeTrump : leadCard.suit;
+    for (let i = 1; i < entries.length; i++) {
+      const e = entries[i];
+      if (!voidMap[e.seat]) continue;
+      if (leadSuit === activeTrump) {
+        if (e.card.suit !== activeTrump && e.card.suit !== "joker") {
+          voidMap[e.seat][activeTrump] = true;
+          voidMap[e.seat].joker = true;
+        }
+      } else if (e.card.suit !== leadSuit) {
+        voidMap[e.seat][leadSuit] = true;
+      }
+    }
+  };
+  tricksByNo.forEach((entries) => recordVoidFromTrick(entries));
+  for (const t of trick) playedIds.add(t.card.id);
+  recordVoidFromTrick(trick);
+  const fullDeck = createReferenceDeck(jokerMode);
+  const unseenBySuit = {
+    spades: [],
+    hearts: [],
+    clubs: [],
+    diamonds: [],
+    joker: []
+  };
+  for (const c of fullDeck) {
+    if (!playedIds.has(c.id)) {
+      unseenBySuit[c.suit].push(c);
+    }
+  }
+  const remainingTotalTrumpsOutside = unseenBySuit[activeTrump].length + unseenBySuit.joker.length;
+  const enemy1 = (seat + 1) % 4;
+  const enemy2 = (seat + 3) % 4;
+  const enemiesHaveTrump = remainingTotalTrumpsOutside > 0 && (!voidMap[enemy1][activeTrump] || !voidMap[enemy2][activeTrump]);
+  return {
+    playedIds,
+    unseenBySuit,
+    voidMap,
+    remainingTotalTrumpsOutside,
+    enemiesHaveTrump
+  };
+}
+function isCardBoss(card, activeTrump, memory) {
+  if (card.rank === "JOKER_RED") return true;
+  if (card.rank === "JOKER_BLACK") {
+    return !memory.unseenBySuit.joker.some((c) => c.rank === "JOKER_RED");
+  }
+  const higherInSuit = memory.unseenBySuit[card.suit].some(
+    (c) => RANK_ORDER[c.rank] > RANK_ORDER[card.rank]
+  );
+  if (card.suit === activeTrump) {
+    return !higherInSuit && memory.unseenBySuit.joker.length === 0;
+  }
+  return !higherInSuit;
+}
+function isAceAtRiskOfRuff(card, hand, activeTrump, seat, memory) {
+  if (card.rank !== "A" || card.suit === activeTrump || card.suit === "joker") return false;
+  if (!memory.enemiesHaveTrump) return false;
+  const enemy1 = (seat + 1) % 4;
+  const enemy2 = (seat + 3) % 4;
+  if (memory.voidMap[enemy1][card.suit] || memory.voidMap[enemy2][card.suit]) {
+    return true;
+  }
+  const unseenInSuit = memory.unseenBySuit[card.suit].length;
+  const mySuitLen = hand.filter((c) => c.suit === card.suit).length;
+  if (unseenInSuit <= 2 || mySuitLen >= 4 && unseenInSuit <= 4) {
+    return true;
+  }
+  return false;
+}
+function estimatePartnerWinConfidence(winningCard, effectiveLead, activeTrump, trick, seat, memory) {
+  if (trick.length === 3) return 1;
+  const nextEnemy = (seat + 1) % 4;
+  if (winningCard.rank === "JOKER_RED") return 1;
+  if (winningCard.rank === "JOKER_BLACK") {
+    const redStillOut = memory.unseenBySuit.joker.some((c) => c.rank === "JOKER_RED");
+    return redStillOut ? 0.35 : 1;
+  }
+  if (winningCard.suit === activeTrump) {
+    if (isCardBoss(winningCard, activeTrump, memory)) return 1;
+    if (memory.voidMap[nextEnemy][activeTrump]) return 1;
+    const higherTrumpsOut = memory.unseenBySuit[activeTrump].filter((c) => RANK_ORDER[c.rank] > RANK_ORDER[winningCard.rank]).length + memory.unseenBySuit.joker.length;
+    return higherTrumpsOut === 0 ? 1 : higherTrumpsOut <= 1 ? 0.55 : 0.25;
+  }
+  const isBoss = isCardBoss(winningCard, activeTrump, memory);
+  if (!isBoss) return 0.25;
+  if (!memory.enemiesHaveTrump || memory.voidMap[nextEnemy][activeTrump]) return 1;
+  if (memory.voidMap[nextEnemy][effectiveLead]) return 0.1;
+  const unseenLead = memory.unseenBySuit[effectiveLead].length;
+  if (unseenLead >= 4) return 0.88;
+  if (unseenLead >= 2) return 0.68;
+  return 0.3;
+}
+function chooseProAiCard(hand, trick, trumpSuit, seat, jokerMode = false, context) {
+  const leadSuit = getTrickLeadSuit(trick, trumpSuit);
+  const legal = getLegalCards(hand, leadSuit, trumpSuit);
+  if (legal.length === 1) return legal[0];
+  if (trick.length === 0 && trumpSuit === null) {
+    const { bestSuit } = evaluateProHandStrength(hand, jokerMode);
+    const bestSuitCards = legal.filter((c) => c.suit === bestSuit);
+    const pool = bestSuitCards.length > 0 ? bestSuitCards : legal;
+    const ace = pool.find((c) => c.rank === "A");
+    if (ace) return ace;
+    const king = pool.find((c) => c.rank === "K");
+    if (king) return king;
+    const zeroPt = pool.filter((c) => c.points === 0);
+    if (zeroPt.length > 0) {
+      return [...zeroPt].sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank])[0];
+    }
+    return [...pool].sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank])[0];
+  }
+  const activeTrump = trumpSuit ?? (trick[0]?.card.suit !== "joker" ? trick[0].card.suit : "spades");
+  const memory = buildTableMemory(hand, seat, activeTrump, jokerMode, trick, context);
+  const isHakemTeam = context?.bidderSeat !== null && context?.bidderSeat !== void 0 ? sameTeam(seat, context.bidderSeat) : false;
+  const partnerSeat = (seat + 2) % 4;
+  const enemy1 = (seat + 1) % 4;
+  const enemy2 = (seat + 3) % 4;
+  if (trick.length === 0) {
+    const myTrumps = legal.filter((c) => c.suit === activeTrump);
+    const myJokers = legal.filter((c) => c.suit === "joker");
+    const nonTrumpNonJoker = legal.filter((c) => c.suit !== activeTrump && c.suit !== "joker");
+    if (isHakemTeam && memory.enemiesHaveTrump && myTrumps.length + myJokers.length >= 3) {
+      const bossTrump = [...myTrumps, ...myJokers].find((c) => isCardBoss(c, activeTrump, memory));
+      if (bossTrump) return bossTrump;
+      const safeLowTrump = myTrumps.filter((c) => c.points === 0);
+      if (safeLowTrump.length > 0 && myTrumps.length >= 4) {
+        return [...safeLowTrump].sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank])[0];
+      }
+    }
+    const bossSideCards = nonTrumpNonJoker.filter((c) => {
+      if (!isCardBoss(c, activeTrump, memory)) return false;
+      const enemyVoidWithTrump = memory.enemiesHaveTrump && (memory.voidMap[enemy1][c.suit] || memory.voidMap[enemy2][c.suit]);
+      return !enemyVoidWithTrump;
+    });
+    if (bossSideCards.length > 0) {
+      return [...bossSideCards].sort((a, b) => b.points - a.points)[0];
+    }
+    if (!memory.voidMap[partnerSeat][activeTrump]) {
+      const partnerVoidZeroCards = nonTrumpNonJoker.filter(
+        (c) => memory.voidMap[partnerSeat][c.suit] && c.points === 0
+      );
+      if (partnerVoidZeroCards.length > 0) {
+        return [...partnerVoidZeroCards].sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank])[0];
+      }
+    }
+    const zeroPointSide = nonTrumpNonJoker.filter((c) => c.points === 0);
+    if (zeroPointSide.length > 0) {
+      return [...zeroPointSide].sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank])[0];
+    }
+    if (myTrumps.length > 0) {
+      return [...myTrumps].sort((a, b) => {
+        if (a.points !== b.points) return a.points - b.points;
+        return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+      })[0];
+    }
+    return [...legal].sort((a, b) => {
+      if (a.points !== b.points) return a.points - b.points;
+      return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+    })[0];
+  }
+  const effectiveLead = leadSuit || activeTrump;
+  let currentWinner = trick[0];
+  let bestPower = getCardPower(currentWinner.card, effectiveLead, activeTrump);
+  for (let i = 1; i < trick.length; i++) {
+    const p = getCardPower(trick[i].card, effectiveLead, activeTrump);
+    if (p > bestPower) {
+      bestPower = p;
+      currentWinner = trick[i];
+    }
+  }
+  const partnerIsWinning = currentWinner.seat === partnerSeat;
+  const trickPointsOnTable = trick.reduce((s, t) => s + t.card.points, 0) + 5;
+  const trickIdx = context?.trickIndex ?? 13 - hand.length;
+  if (partnerIsWinning) {
+    const winConfidence = estimatePartnerWinConfidence(
+      currentWinner.card,
+      effectiveLead,
+      activeTrump,
+      trick,
+      seat,
+      memory
+    );
+    if (winConfidence >= 0.82) {
+      const atRiskAces = legal.filter((c) => isAceAtRiskOfRuff(c, hand, activeTrump, seat, memory));
+      if (atRiskAces.length > 0) {
+        return atRiskAces[0];
+      }
+      const feedCandidates = legal.filter((c) => c.points > 0 && c.suit !== "joker" && c.suit !== activeTrump).sort((a, b) => {
+        const aIsAce = a.rank === "A";
+        const bIsAce = b.rank === "A";
+        const aHoldBack = aIsAce && isCardBoss(a, activeTrump, memory) && trickIdx < 11 ? 1 : 0;
+        const bHoldBack = bIsAce && isCardBoss(b, activeTrump, memory) && trickIdx < 11 ? 1 : 0;
+        if (aHoldBack !== bHoldBack) return aHoldBack - bHoldBack;
+        const aUnprot10 = a.rank === "10" && !hand.some((h) => h.suit === a.suit && h.rank === "A") ? 1 : 0;
+        const bUnprot10 = b.rank === "10" && !hand.some((h) => h.suit === b.suit && h.rank === "A") ? 1 : 0;
+        if (aUnprot10 !== bUnprot10) return bUnprot10 - aUnprot10;
+        if (a.points !== b.points) return b.points - a.points;
+        return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+      });
+      const bestFeed = feedCandidates.find(
+        (c) => !(c.rank === "A" && isCardBoss(c, activeTrump, memory) && trickIdx < 11)
+      );
+      if (bestFeed) return bestFeed;
+      if (trick.length === 3) {
+        const trumpFeed = legal.filter((c) => c.suit === activeTrump && c.points > 0).sort((a, b) => b.points - a.points);
+        if (trumpFeed.length > 0 && (trickIdx >= 11 || legal.every((c) => c.suit === activeTrump))) {
+          return trumpFeed[0];
+        }
+      }
+    }
+    const lowNonTrump = legal.filter((c) => c.suit !== "joker" && c.suit !== activeTrump);
+    if (lowNonTrump.length > 0) {
+      return [...lowNonTrump].sort((a, b) => {
+        if (a.points !== b.points) return a.points - b.points;
+        return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+      })[0];
+    }
+    return [...legal].sort((a, b) => {
+      if (a.points !== b.points) return a.points - b.points;
+      return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+    })[0];
+  }
+  const winningCards = legal.filter((c) => getCardPower(c, effectiveLead, activeTrump) > bestPower).sort(
+    (a, b) => getCardPower(a, effectiveLead, activeTrump) - getCardPower(b, effectiveLead, activeTrump)
+  );
+  const enemyBlackJokerOnTable = trick.some(
+    (t) => t.card.rank === "JOKER_BLACK" && !sameTeam(t.seat, seat)
+  );
+  if (winningCards.length > 0) {
+    const nonJokerWins = winningCards.filter((c) => c.suit !== "joker");
+    const jokerWins = winningCards.filter((c) => c.suit === "joker");
+    if (enemyBlackJokerOnTable) {
+      const redJoker = jokerWins.find((c) => c.rank === "JOKER_RED");
+      if (redJoker) return redJoker;
+    }
+    if (trick.length === 3) {
+      if (nonJokerWins.length > 0) return nonJokerWins[0];
+      if (trickPointsOnTable >= 15 || trickIdx >= 9 || !isHakemTeam) {
+        return jokerWins[0];
+      }
+    } else {
+      const followWins = nonJokerWins.filter((c) => c.suit === effectiveLead);
+      if (followWins.length > 0) {
+        const bossFollow = followWins.find((c) => isCardBoss(c, activeTrump, memory));
+        if (bossFollow) return bossFollow;
+        if (trickPointsOnTable >= 10 || trick.length === 2) {
+          return followWins[0];
+        }
+      }
+      const trumpWins = nonJokerWins.filter((c) => c.suit === activeTrump);
+      if (trumpWins.length > 0) {
+        if (trickPointsOnTable >= 15 || trick.length === 2) {
+          return trumpWins[0];
+        }
+        const safeSmallCut = trumpWins.filter((c) => c.points === 0 && RANK_ORDER[c.rank] <= 10);
+        if (safeSmallCut.length > 0 && hand.filter((c) => c.suit === activeTrump).length >= 3) {
+          return safeSmallCut[0];
+        }
+      } else if (jokerWins.length > 0 && trickPointsOnTable >= 20) {
+        return jokerWins[0];
+      }
+    }
+  }
+  return [...legal].sort((a, b) => {
+    const aJoker = a.suit === "joker" ? 1 : 0;
+    const bJoker = b.suit === "joker" ? 1 : 0;
+    if (aJoker !== bJoker) return aJoker - bJoker;
+    if (a.points !== b.points) return a.points - b.points;
+    const aTrump = a.suit === activeTrump ? 1 : 0;
+    const bTrump = b.suit === activeTrump ? 1 : 0;
+    if (aTrump !== bTrump) return aTrump - bTrump;
+    const aBoss = isCardBoss(a, activeTrump, memory) ? 1 : 0;
+    const bBoss = isCardBoss(b, activeTrump, memory) ? 1 : 0;
+    if (aBoss !== bBoss) return aBoss - bBoss;
+    return RANK_ORDER[a.rank] - RANK_ORDER[b.rank];
+  })[0];
+}
+
+// src/utils/shelemEngine.ts
+var SUIT_NAMES_FA = {
+  hearts: "\u062F\u0644",
+  spades: "\u067E\u06CC\u06A9",
+  diamonds: "\u062E\u0634\u062A",
+  clubs: "\u06AF\u0634\u0646\u06CC\u0632"
+};
+var RANK_ORDER2 = {
+  "2": 2,
+  "3": 3,
+  "4": 4,
+  "5": 5,
+  "6": 6,
+  "7": 7,
+  "8": 8,
+  "9": 9,
+  "10": 10,
+  "J": 11,
+  "Q": 12,
+  "K": 13,
+  "A": 14,
+  "JOKER_BLACK": 15,
+  "JOKER_RED": 16
+};
+var RANK_LABEL_FA = {
+  "2": "\u06F2",
+  "3": "\u06F3",
+  "4": "\u06F4",
+  "5": "\u06F5",
+  "6": "\u06F6",
+  "7": "\u06F7",
+  "8": "\u06F8",
+  "9": "\u06F9",
+  "10": "\u06F1\u06F0",
+  "J": "\u0633\u0631\u0628\u0627\u0632",
+  "Q": "\u0628\u06CC\u200C\u0628\u06CC",
+  "K": "\u0634\u0627\u0647",
+  "A": "\u0622\u0633",
+  "JOKER_BLACK": "\u062C\u0648\u06A9\u0631 \u0633\u06CC\u0627\u0647",
+  "JOKER_RED": "\u062C\u0648\u06A9\u0631 \u0642\u0631\u0645\u0632"
+};
+function getCardPoints2(rank) {
+  if (rank === "5") return 5;
+  if (rank === "10" || rank === "A") return 10;
+  if (rank === "JOKER_BLACK") return 15;
+  if (rank === "JOKER_RED") return 20;
+  return 0;
+}
+function getCardLabelFa(card) {
+  if (card.suit === "joker") return RANK_LABEL_FA[card.rank];
+  return `${RANK_LABEL_FA[card.rank]} ${SUIT_NAMES_FA[card.suit]}`;
+}
+function getMaxDeckPoints2(jokerMode) {
+  return jokerMode ? 200 : 165;
+}
+function getKittySize2(jokerMode) {
+  return jokerMode ? 6 : 4;
+}
+function createShelemDeck(jokerMode) {
+  const suits = ["spades", "hearts", "clubs", "diamonds"];
+  const ranks = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+  const deck = [];
+  for (const suit of suits) {
+    for (const rank of ranks) {
+      deck.push({
+        id: `${suit}_${rank}`,
+        suit,
+        rank,
+        points: getCardPoints2(rank)
+      });
+    }
+  }
+  if (jokerMode) {
+    deck.push({
+      id: "joker_black",
+      suit: "joker",
+      rank: "JOKER_BLACK",
+      points: 15
+    });
+    deck.push({
+      id: "joker_red",
+      suit: "joker",
+      rank: "JOKER_RED",
+      points: 20
+    });
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+var SUIT_SORT_IDX2 = {
+  joker: 0,
+  spades: 1,
+  hearts: 2,
+  clubs: 3,
+  diamonds: 4
+};
+function sortHand2(hand, trumpSuit) {
+  const bucketOf = (c) => c.suit === "joker" && trumpSuit ? trumpSuit : c.suit;
+  return [...hand].sort((a, b) => {
+    const ba = bucketOf(a);
+    const bb = bucketOf(b);
+    if (SUIT_SORT_IDX2[ba] !== SUIT_SORT_IDX2[bb]) {
+      return SUIT_SORT_IDX2[ba] - SUIT_SORT_IDX2[bb];
+    }
+    return RANK_ORDER2[b.rank] - RANK_ORDER2[a.rank];
+  });
+}
+function dealShelemHands(jokerMode) {
+  const deck = createShelemDeck(jokerMode);
+  const h0 = sortHand2(deck.slice(0, 12));
+  const h1 = sortHand2(deck.slice(12, 24));
+  const h2 = sortHand2(deck.slice(24, 36));
+  const h3 = sortHand2(deck.slice(36, 48));
+  const kitty = jokerMode ? deck.slice(48, 54) : deck.slice(48, 52);
+  return { hands: [h0, h1, h2, h3], kitty };
+}
+function getTrickLeadSuit2(trick, trumpSuit) {
+  if (trick.length === 0) return null;
+  if (trick[0].card.suit === "joker") return trumpSuit;
+  return trick[0].card.suit;
+}
+function getLegalCards2(hand, leadSuit, trumpSuit = null) {
+  if (!leadSuit) {
+    if (trumpSuit === null) {
+      const nonJokers = hand.filter((c) => c.suit !== "joker");
+      return nonJokers.length > 0 ? nonJokers : hand;
+    }
+    return hand;
+  }
+  if (trumpSuit && leadSuit === trumpSuit) {
+    const trumpsAndJokers = hand.filter((c) => c.suit === trumpSuit || c.suit === "joker");
+    if (trumpsAndJokers.length > 0) {
+      return trumpsAndJokers;
+    }
+    return hand;
+  }
+  const sameSuit = hand.filter((c) => c.suit === leadSuit);
+  if (sameSuit.length > 0) {
+    return sameSuit;
+  }
+  return hand;
+}
+function isCardPlayable(card, hand, leadSuit, trumpSuit = null) {
+  return getLegalCards2(hand, leadSuit, trumpSuit).some((c) => c.id === card.id);
+}
+function getCardPower2(card, leadSuit, trumpSuit) {
+  if (card.rank === "JOKER_RED") return 1e3;
+  if (card.rank === "JOKER_BLACK") return 900;
+  if (card.suit === trumpSuit) return 500 + RANK_ORDER2[card.rank];
+  if (card.suit === leadSuit) return 100 + RANK_ORDER2[card.rank];
+  return RANK_ORDER2[card.rank];
+}
+function resolveTrickWinner(trick, trumpSuit) {
+  const leadSuit = getTrickLeadSuit2(trick, trumpSuit) || trumpSuit;
+  let best = trick[0];
+  let bestPower = getCardPower2(best.card, leadSuit, trumpSuit);
+  for (let i = 1; i < trick.length; i++) {
+    const p = getCardPower2(trick[i].card, leadSuit, trumpSuit);
+    if (p > bestPower) {
+      bestPower = p;
+      best = trick[i];
+    }
+  }
+  const cardPoints = trick.reduce((acc, t) => acc + t.card.points, 0);
+  return {
+    winnerSeat: best.seat,
+    points: cardPoints + 5
+    // +5 points per trick won
+  };
+}
+function calculateShelemHandScore({
+  bidderIsA,
+  bidderScore,
+  oppScore,
+  currentBid,
+  jokerMode,
+  wasShelem
+}) {
+  const shelemBonus = jokerMode ? 250 : 200;
+  const halfThreshold = jokerMode ? 100 : 80;
+  const made = bidderScore >= currentBid && !wasShelem;
+  let deltaA = 0;
+  let deltaB = 0;
+  if (wasShelem) {
+    const pts = shelemBonus;
+    deltaA = bidderIsA ? pts : oppScore;
+    deltaB = bidderIsA ? oppScore : pts;
+  } else if (made) {
+    deltaA = bidderIsA ? bidderScore : oppScore;
+    deltaB = bidderIsA ? oppScore : bidderScore;
+  } else {
+    const isDoubleNegative = bidderScore <= halfThreshold;
+    const penalty = isDoubleNegative ? currentBid * 2 : currentBid;
+    deltaA = bidderIsA ? -penalty : oppScore;
+    deltaB = bidderIsA ? oppScore : -penalty;
+  }
+  return { deltaA, deltaB, made, actualBidderPts: bidderScore, actualOppPts: oppScore };
+}
+
+// server.ts
+dotenv.config();
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path.dirname(__filename);
+var APP_ROOT = path.basename(__dirname) === "dist-server" ? path.resolve(__dirname, "..") : __dirname;
+var PORT = Number(process.env.PORT) || 3e3;
+var IS_PROD = process.env.NODE_ENV === "production";
+var DATA_DIR = path.resolve(APP_ROOT, ".data");
+var DB_PATH = path.resolve(DATA_DIR, "shelem-ledger.json");
+var COINS_PER_USDT = 1e3;
+var TOMAN_PER_USDT = Number(process.env.TOMAN_PER_USDT) || 3e5;
+var AD_DAILY_LIMIT = 5;
+var AD_REWARD_COINS = 15;
+var REFERRAL_INSTALL_COINS = 50;
+var REFERRAL_VERIFIED_REMAINING_COINS = 100;
+var REFERRAL_BONUS_COINS = REFERRAL_INSTALL_COINS + REFERRAL_VERIFIED_REMAINING_COINS;
+var REFERRAL_LOYAL_FRIEND_TARGET = 25;
+var REFERRAL_LOYAL_FRIEND_BONUS_COINS = 1e3;
+var REFERRAL_DAILY_LIMIT = 5;
+var MAX_LEAGUE_USDT = 200;
+var MAX_LEAGUE_COINS = 1e3;
+var GENESIS_NEW_USER_COINS = 50;
+var LEAGUE_INSTALL_TARGET = 1e4;
+var LEAGUE_CURRENT_INSTALLS = Number(process.env.LEAGUE_CURRENT_INSTALLS) || 0;
+var DEFAULT_TABLE_XP_RULES = {
+  starter_joker: { loss: 1, win: 3 },
+  classic_no_joker: { loss: 2, win: 6 },
+  pro_joker: { loss: 3, win: 9 },
+  shah_heavy: { loss: 4, win: 12 },
+  vip_usdt: { loss: 5, win: 15 }
+};
+function getXpRequiredForLevel(level) {
+  const safeLv = Math.max(0, Math.floor(level));
+  let req = 100;
+  for (let i = 0; i < safeLv; i++) {
+    req = Math.floor(req * 1.1);
+  }
+  return req;
+}
+var HANDLE_REGEX = /^@[A-Za-z0-9_]{5,24}$/;
+var HEX_TX_REGEX = /^[a-fA-F0-9]{12,66}$/;
+var SEASON_ID_REGEX = /^[A-Za-z0-9_-]{3,40}$/;
+var FIAT_COIN_PACKAGES = {
+  fiat_1: { coins: 500, priceToman: 15e4, label: "\u0628\u0633\u062A\u0647 \u0628\u0631\u0646\u0632\u06CC" },
+  fiat_2: { coins: 1e3, priceToman: 3e5, label: "\u0628\u0633\u062A\u0647 \u0646\u0642\u0631\u0647\u200C\u0627\u06CC (\u06F1 \u062F\u0644\u0627\u0631)" },
+  fiat_3: { coins: 2500, priceToman: 72e4, label: "\u0628\u0633\u062A\u0647 \u0637\u0644\u0627\u06CC\u06CC" },
+  fiat_4: { coins: 5e3, priceToman: 138e4, label: "\u0628\u0633\u062A\u0647 \u0634\u0627\u0647\u0627\u0646\u0647 VIP" }
+};
+var SKIN_PRICE_CATALOG = {
+  cyber_visor: { name: "\u0639\u06CC\u0646\u06A9 \u0646\u0626\u0648\u0646\u06CC \u0633\u0627\u06CC\u0628\u0631\u067E\u0627\u0646\u06A9", priceCoins: 1500 }
+};
+var VIP_PACK_CATALOG = {
+  vip_7d: {
+    id: "vip_7d",
+    title: "\u0628\u0633\u062A\u0647 VIP \u0647\u0641\u062A\u06AF\u06CC (\u06F7 \u0631\u0648\u0632\u0647)",
+    days: 7,
+    priceCoins: 500,
+    priceUsdt: 0.5,
+    perks: "\u06A9\u0627\u0631\u0645\u0632\u062F \u0645\u06CC\u0632\u0647\u0627 \u06F1\u066A \u0628\u0647\u200C\u062C\u0627\u06CC \u06F1\u06F0\u066A + \u0646\u0634\u0627\u0646 \u0637\u0644\u0627\u06CC\u06CC VIP"
+  },
+  vip_30d: {
+    id: "vip_30d",
+    title: "\u0628\u0633\u062A\u0647 VIP \u0645\u0627\u0647\u0627\u0646\u0647 (\u06F3\u06F0 \u0631\u0648\u0632\u0647)",
+    days: 30,
+    priceCoins: 1500,
+    priceUsdt: 1.5,
+    badge: "\u0645\u062D\u0628\u0648\u0628",
+    highlight: true,
+    perks: "\u06A9\u0627\u0631\u0645\u0632\u062F \u06F1\u066A \u062A\u0645\u0627\u0645 \u0645\u06CC\u0632\u0647\u0627 + \u0627\u0648\u0644\u0648\u06CC\u062A \u0627\u062A\u0627\u0642 \u0648 \u0639\u06CC\u0646\u06A9 \u0648\u06CC\u0698\u0647"
+  },
+  vip_90d: {
+    id: "vip_90d",
+    title: "\u0628\u0633\u062A\u0647 VIP \u0641\u0635\u0644\u06CC (\u06F9\u06F0 \u0631\u0648\u0632\u0647)",
+    days: 90,
+    priceCoins: 3500,
+    priceUsdt: 3.5,
+    badge: "\u0628\u0647\u200C\u0635\u0631\u0641\u0647",
+    perks: "\u06F3 \u0645\u0627\u0647 \u06A9\u0627\u0631\u0645\u0632\u062F \u06F1\u066A + \u062A\u0627\u062C VIP \u0648 \u062F\u0633\u062A\u0631\u0633\u06CC \u06A9\u0627\u0645\u0644 \u0627\u0645\u06A9\u0627\u0646\u0627\u062A"
+  }
+};
+var SERVER_WHEEL_PRIZES = [
+  { id: "p1", label: "\u06F5 \u0633\u06A9\u0647", type: "COINS", value: 5 },
+  { id: "p2", label: "\u0627\u0633\u06A9\u06CC\u0646 \u06F7 \u0631\u0648\u0632\u0647", type: "SKIN_7D", value: 7 },
+  { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10 },
+  { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3 },
+  { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20 },
+  { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1 },
+  { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30 },
+  { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50 }
+];
+var SYSTEM_ACCOUNTS = /* @__PURE__ */ new Set([
+  "TREASURY",
+  "TRON_BRIDGE",
+  "LIQUIDITY_POOL",
+  "MATCH_ESCROW",
+  "P2P_ESCROW",
+  "LEAGUE_POOL",
+  "FIAT_GATEWAY",
+  "MARKET_VAULT",
+  "SUPPORT_VAULT"
+]);
+var SYSTEM_LABELS = {
+  TREASURY: "\u062E\u0632\u0627\u0646\u0647 \u0645\u0631\u06A9\u0632\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645",
+  TRON_BRIDGE: "\u067E\u0644 \u0634\u0628\u06A9\u0647 \u062A\u0631\u0648\u0646 (TRC-20)",
+  LIQUIDITY_POOL: "\u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC \u062A\u0628\u062F\u06CC\u0644",
+  MATCH_ESCROW: "\u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u06CC\u0632 \u0628\u0627\u0632\u06CC",
+  P2P_ESCROW: "\u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u0639\u0627\u0645\u0644\u0627\u062A P2P",
+  LEAGUE_POOL: "\u0635\u0646\u062F\u0648\u0642 \u062C\u0648\u0627\u06CC\u0632 \u0644\u06CC\u06AF",
+  FIAT_GATEWAY: "\u062F\u0631\u06AF\u0627\u0647 \u0628\u0627\u0646\u06A9\u06CC \u0634\u0627\u067E\u0631\u06A9",
+  MARKET_VAULT: "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u0631\u0648\u06CC\u0627\u0644 \u0634\u0644\u0645",
+  SUPPORT_VAULT: "\u0648\u0627\u062D\u062F \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0648 \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A"
+};
+function makeWalletAddress(seed) {
+  const digest = crypto.createHash("sha256").update(seed).digest("hex").toUpperCase();
+  return `SHLM${digest.slice(0, 26)}`;
+}
+function getFaDateString(ts) {
+  try {
+    return new Intl.DateTimeFormat("fa-IR", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    }).format(new Date(ts));
+  } catch {
+    return new Date(ts).toISOString();
+  }
+}
+function computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp) {
+  return crypto.createHash("sha256").update(`${prevHash}|${blockHeight}|${fromAccount}|${toAccount}|${asset}|${amount}|${timestamp}`).digest("hex");
+}
+function hashSecret(secret) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(secret, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+function verifySecret(secret, storedHash) {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const expected = Buffer.from(keyHex, "hex");
+  const actual = crypto.scryptSync(secret, salt, expected.length);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+function createInitialDb() {
+  const db2 = {
+    accounts: {},
+    handleIndex: {},
+    walletIndex: {},
+    sessions: {},
+    transactions: [],
+    usedCryptoTxIds: [],
+    claimedDailyByUser: {},
+    dailyStreakByUser: {},
+    adWatchesByUser: {},
+    adRespinCredits: {},
+    dailyReferralByUser: {},
+    activeEscrowsByUser: {},
+    claimedWheelByUser: {},
+    claimedLeagueByUser: {},
+    tables: {},
+    cheatReports: [],
+    p2pOrders: [],
+    rooms: {},
+    notifications: [],
+    directMessages: []
+  };
+  return db2;
+}
+function loadDb() {
+  try {
+    if (fs.existsSync(DB_PATH)) {
+      const raw = fs.readFileSync(DB_PATH, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.accounts && Array.isArray(parsed.transactions)) {
+        return {
+          accounts: parsed.accounts,
+          handleIndex: parsed.handleIndex || {},
+          walletIndex: parsed.walletIndex || {},
+          sessions: parsed.sessions || {},
+          transactions: parsed.transactions,
+          usedCryptoTxIds: parsed.usedCryptoTxIds || [],
+          claimedDailyByUser: parsed.claimedDailyByUser || {},
+          dailyStreakByUser: parsed.dailyStreakByUser || {},
+          adWatchesByUser: parsed.adWatchesByUser || {},
+          adRespinCredits: parsed.adRespinCredits || {},
+          dailyReferralByUser: parsed.dailyReferralByUser || {},
+          activeEscrowsByUser: parsed.activeEscrowsByUser || {},
+          claimedWheelByUser: parsed.claimedWheelByUser || {},
+          claimedLeagueByUser: parsed.claimedLeagueByUser || {},
+          tables: parsed.tables || {},
+          cheatReports: parsed.cheatReports || [],
+          p2pOrders: Array.isArray(parsed.p2pOrders) ? parsed.p2pOrders : [],
+          rooms: parsed.rooms || {},
+          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+          directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : []
+        };
+      }
+    }
+  } catch {
+  }
+  const initial = createInitialDb();
+  saveDb(initial);
+  return initial;
+}
+function saveDb(db2) {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpPath = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(db2, null, 2), "utf8");
+  fs.renameSync(tmpPath, DB_PATH);
+}
+var db = loadDb();
+function getAccountLabel(accountId) {
+  if (SYSTEM_LABELS[accountId]) return SYSTEM_LABELS[accountId];
+  const acc = db.accounts[accountId];
+  return acc ? acc.handle : accountId;
+}
+function appendDoubleEntryTx(params) {
+  const { type, titleFa, asset, amount, fee = 0, fromAccount, toAccount, note, externalTxId } = params;
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("\u0645\u0628\u0644\u063A \u062A\u0631\u0627\u06A9\u0646\u0634 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.");
+  }
+  if (!Number.isFinite(fee) || fee < 0) {
+    throw new Error("\u06A9\u0627\u0631\u0645\u0632\u062F \u062A\u0631\u0627\u06A9\u0646\u0634 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.");
+  }
+  if (fromAccount === toAccount) {
+    throw new Error("\u062D\u0633\u0627\u0628 \u0645\u0628\u062F\u0623 \u0648 \u0645\u0642\u0635\u062F \u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u0646\u062F \u06CC\u06A9\u0633\u0627\u0646 \u0628\u0627\u0634\u0646\u062F.");
+  }
+  if (!SYSTEM_ACCOUNTS.has(fromAccount)) {
+    const sender = db.accounts[fromAccount];
+    if (!sender) throw new Error("\u062D\u0633\u0627\u0628 \u0645\u0628\u062F\u0623 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+    const totalDebit = amount + fee;
+    if (asset === "COINS") {
+      if (sender.coins < totalDebit) throw new Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u0633\u06A9\u0647 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A.");
+      sender.coins = Math.round((sender.coins - totalDebit) * 100) / 100;
+    } else {
+      if (sender.usdt < totalDebit) throw new Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u062A\u0631 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A.");
+      sender.usdt = Math.round((sender.usdt - totalDebit) * 1e3) / 1e3;
+    }
+  }
+  if (!SYSTEM_ACCOUNTS.has(toAccount)) {
+    const receiver = db.accounts[toAccount];
+    if (!receiver) throw new Error("\u062D\u0633\u0627\u0628 \u0645\u0642\u0635\u062F \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+    if (asset === "COINS") {
+      receiver.coins = Math.round((receiver.coins + amount) * 100) / 100;
+    } else {
+      receiver.usdt = Math.round((receiver.usdt + amount) * 1e3) / 1e3;
+    }
+  }
+  const lastTx = db.transactions[db.transactions.length - 1];
+  const prevHash = lastTx ? lastTx.txHash : "0".repeat(64);
+  const blockHeight = (lastTx?.blockHeight ?? 0) + 1;
+  const timestamp = Date.now();
+  const txHash = computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp);
+  const tx = {
+    id: `tx_${timestamp}_${crypto.randomBytes(3).toString("hex")}`,
+    blockHeight,
+    txHash,
+    prevHash,
+    timestamp,
+    dateFa: getFaDateString(timestamp),
+    type,
+    titleFa,
+    asset,
+    amount,
+    fee,
+    fromAccount,
+    toAccount,
+    fromLabel: getAccountLabel(fromAccount),
+    toLabel: getAccountLabel(toAccount),
+    note,
+    externalTxId,
+    status: "CONFIRMED"
+  };
+  db.transactions.push(tx);
+  if (db.transactions.length > 2e3) {
+    db.transactions = db.transactions.slice(-2e3);
+  }
+  saveDb(db);
+  return tx;
+}
+function getUserTransactionsView(userId) {
+  return db.transactions.filter((tx) => tx.fromAccount === userId || tx.toAccount === userId).slice().reverse().map((tx) => {
+    const isCredit = tx.toAccount === userId;
+    return {
+      id: tx.id,
+      blockHeight: tx.blockHeight,
+      txHash: tx.txHash,
+      timestamp: tx.timestamp,
+      dateFa: tx.dateFa,
+      type: tx.type,
+      titleFa: tx.titleFa,
+      currency: tx.asset,
+      amountDelta: isCredit ? tx.amount : -tx.amount,
+      fee: tx.fee,
+      counterparty: isCredit ? tx.fromLabel : tx.toLabel,
+      direction: isCredit ? "IN" : "OUT",
+      note: tx.note,
+      status: tx.status
+    };
+  });
+}
+function normalizePhone(phone) {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("98") && digits.length >= 12) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!token) {
+    res.status(401).json({ error: "\u0646\u0634\u0633\u062A \u06A9\u0627\u0631\u0628\u0631\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u0648\u0627\u0631\u062F \u0634\u0648\u06CC\u062F." });
+    return;
+  }
+  const session = db.sessions[token];
+  if (!session || session.expiresAt <= Date.now()) {
+    if (session) {
+      delete db.sessions[token];
+      saveDb(db);
+    }
+    res.status(401).json({ error: "\u0646\u0634\u0633\u062A \u0634\u0645\u0627 \u0645\u0646\u0642\u0636\u06CC \u0634\u062F\u0647 \u0627\u0633\u062A." });
+    return;
+  }
+  const account = db.accounts[session.userId];
+  if (!account) {
+    res.status(401).json({ error: "\u062D\u0633\u0627\u0628 \u06A9\u0627\u0631\u0628\u0631\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+    return;
+  }
+  account.lastActiveAt = Date.now();
+  const rawPing = Number(req.headers["x-client-ping"]);
+  if (Number.isFinite(rawPing) && rawPing > 0 && rawPing <= 2e3) {
+    account.pingMs = Math.round(rawPing);
+    account.pingUpdatedAt = Date.now();
+  }
+  req.authAccount = account;
+  req.authToken = token;
+  next();
+}
+function pruneExpiredSessions() {
+  const now = Date.now();
+  for (const [tok, sess] of Object.entries(db.sessions)) {
+    if (!sess || sess.expiresAt <= now || !db.accounts[sess.userId]) {
+      delete db.sessions[tok];
+    }
+  }
+}
+var ROOM_SEAT_STALE_MS = 35e3;
+var ROOM_INVITE_STALE_MS = 9e4;
+function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
+  const now = Date.now();
+  let changed = false;
+  for (const [roomId, room] of Object.entries(db.rooms)) {
+    if (!room || room.status === "closed") {
+      delete db.rooms[roomId];
+      changed = true;
+      continue;
+    }
+    if (room.status === "playing") {
+      const hasLiveMatch = activeMatchRoomIds ? activeMatchRoomIds.has(roomId) : false;
+      if (!hasLiveMatch && now - (room.updatedAt || room.createdAt) > 45e3) {
+        delete db.rooms[roomId];
+        changed = true;
+      }
+      continue;
+    }
+    for (const seat of room.seats) {
+      if (seat.userId) {
+        const lastSeen = seat.lastSeenAt || room.updatedAt || room.createdAt || 0;
+        const accExists = Boolean(db.accounts[seat.userId]);
+        if (!accExists || now - lastSeen > ROOM_SEAT_STALE_MS) {
+          if (room.seatInviters && seat.userId) {
+            delete room.seatInviters[seat.userId];
+          }
+          seat.userId = null;
+          seat.ready = false;
+          seat.lastSeenAt = void 0;
+          changed = true;
+        }
+      } else if (seat.invitedUserId) {
+        const invAt = seat.invitedAt || room.updatedAt || room.createdAt || 0;
+        if (!db.accounts[seat.invitedUserId] || now - invAt > ROOM_INVITE_STALE_MS) {
+          seat.invitedUserId = null;
+          seat.invitedBy = null;
+          seat.invitedAt = void 0;
+          changed = true;
+        }
+      }
+    }
+    const occupiedSeats = room.seats.filter((s) => Boolean(s.userId));
+    if (occupiedSeats.length === 0) {
+      delete db.rooms[roomId];
+      changed = true;
+      continue;
+    }
+    if (!occupiedSeats.some((s) => s.userId === room.hostUserId)) {
+      room.hostUserId = occupiedSeats[0].userId;
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveDb(db);
+  }
+  return changed;
+}
+function createRateLimiter(windowMs, maxRequests) {
+  const hits = /* @__PURE__ */ new Map();
+  return (req, res, next) => {
+    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      res.status(429).json({ error: "\u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0645\u062C\u0627\u0632 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u06A9\u0645\u06CC \u0628\u0639\u062F \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    next();
+  };
+}
+function isAccountVipActive(account) {
+  if (!account.isVip) return false;
+  if (typeof account.vipExpiresAt === "number" && account.vipExpiresAt > 0 && account.vipExpiresAt <= Date.now()) {
+    account.isVip = false;
+    return false;
+  }
+  return true;
+}
+function ensureAccountProgressDefaults(account) {
+  if (typeof account.level !== "number" || !Number.isFinite(account.level) || account.level < 0) {
+    account.level = 0;
+  }
+  if (typeof account.xp !== "number" || !Number.isFinite(account.xp) || account.xp < 0) {
+    account.xp = 0;
+  }
+  if (typeof account.defaultWins !== "number") account.defaultWins = 0;
+  if (typeof account.defaultLosses !== "number") account.defaultLosses = 0;
+  if (!account.leaguePoints) {
+    account.leaguePoints = { weekly: 0, monthly: 0, seasonal: 0 };
+  }
+  if (typeof account.verifiedReferrals !== "number") account.verifiedReferrals = 0;
+  if (typeof account.pendingReferrals !== "number") account.pendingReferrals = 0;
+  if (!Array.isArray(account.unlockedHonors)) account.unlockedHonors = [];
+  if (!Array.isArray(account.claimedHonorRewards)) account.claimedHonorRewards = [];
+}
+function serializeAccountProgress(account) {
+  ensureAccountProgressDefaults(account);
+  const level = account.level;
+  const xpNext = getXpRequiredForLevel(level);
+  const xp = Math.min(xpNext - 1, Math.max(0, Math.floor(account.xp)));
+  return {
+    level,
+    xp,
+    xpNext,
+    defaultWins: account.defaultWins,
+    defaultLosses: account.defaultLosses,
+    leaguePoints: { ...account.leaguePoints },
+    verifiedReferrals: account.verifiedReferrals,
+    pendingReferrals: account.pendingReferrals,
+    unlockedHonors: [...account.unlockedHonors],
+    claimedHonorRewards: [...account.claimedHonorRewards]
+  };
+}
+function unlockHonorIfEligible(account, honorId, rewardCoins = 0) {
+  ensureAccountProgressDefaults(account);
+  if (account.unlockedHonors.includes(honorId)) return false;
+  account.unlockedHonors.push(honorId);
+  if (rewardCoins > 0 && !account.claimedHonorRewards.includes(honorId)) {
+    account.claimedHonorRewards.push(honorId);
+    appendDoubleEntryTx({
+      type: "REFERRAL_BONUS",
+      titleFa: "\u067E\u0627\u062F\u0627\u0634 \u0645\u062F\u0627\u0644 \u0631\u0641\u06CC\u0642 \u0628\u0627\u0648\u0641\u0627 (\u06F2\u06F5 \u062F\u0639\u0648\u062A \u0645\u0648\u0641\u0642)",
+      asset: "COINS",
+      amount: rewardCoins,
+      fromAccount: "TREASURY",
+      toAccount: account.userId
+    });
+  }
+  return true;
+}
+function applyServerMatchProgress(account, tableId, won) {
+  ensureAccountProgressDefaults(account);
+  const rule = tableId ? DEFAULT_TABLE_XP_RULES[tableId] : void 0;
+  if (!rule) {
+    return { xpGained: 0, leveledUp: false, ...serializeAccountProgress(account) };
+  }
+  const xpGained = won ? rule.win : rule.loss;
+  const prevLevel = account.level;
+  let level = prevLevel;
+  let xp = account.xp + xpGained;
+  while (xp >= getXpRequiredForLevel(level)) {
+    xp -= getXpRequiredForLevel(level);
+    level += 1;
+  }
+  account.level = level;
+  account.xp = xp;
+  if (won) account.defaultWins += 1;
+  else account.defaultLosses += 1;
+  account.leaguePoints.weekly += xpGained;
+  account.leaguePoints.monthly += xpGained;
+  account.leaguePoints.seasonal += xpGained;
+  if (account.defaultWins >= 100) unlockHonorIfEligible(account, "wins_100");
+  if (account.defaultWins >= 500) unlockHonorIfEligible(account, "wins_500");
+  if (account.defaultWins >= 1e3) unlockHonorIfEligible(account, "wins_1000");
+  if (level >= 1 && account.referredByUserId && !account.referralVerifiedPaid) {
+    const referrer = db.accounts[account.referredByUserId];
+    if (referrer) {
+      ensureAccountProgressDefaults(referrer);
+      account.referralVerifiedPaid = true;
+      referrer.pendingReferrals = Math.max(0, referrer.pendingReferrals - 1);
+      referrer.verifiedReferrals = referrer.verifiedReferrals + 1;
+      appendDoubleEntryTx({
+        type: "REFERRAL_BONUS",
+        titleFa: `\u062A\u0627\u06CC\u06CC\u062F \u062F\u0639\u0648\u062A \u062F\u0648\u0633\u062A (${account.handle}) \u067E\u0633 \u0627\u0632 \u0633\u0637\u062D \u06F1`,
+        asset: "COINS",
+        amount: REFERRAL_VERIFIED_REMAINING_COINS,
+        fromAccount: "TREASURY",
+        toAccount: referrer.userId
+      });
+      if (referrer.verifiedReferrals >= REFERRAL_LOYAL_FRIEND_TARGET) {
+        unlockHonorIfEligible(referrer, "loyal_friend", REFERRAL_LOYAL_FRIEND_BONUS_COINS);
+      }
+    }
+  }
+  return {
+    xpGained,
+    leveledUp: level > prevLevel,
+    ...serializeAccountProgress(account)
+  };
+}
+function sanitizeTableForClient(table) {
+  const { passwordHash, password, ...safe } = table;
+  let playersOnline = 0;
+  for (const room of Object.values(db.rooms)) {
+    if (room.tierId === table.id && room.status !== "closed") {
+      playersOnline += room.seats.filter((s) => Boolean(s.userId)).length;
+    }
+  }
+  return {
+    ...safe,
+    isPublic: Boolean(table.isPublic),
+    hasPassword: Boolean(passwordHash || password),
+    playersOnline,
+    maxPlayers: 4
+  };
+}
+async function startServer() {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
+    next();
+  });
+  app.use(express.json({ limit: "512kb" }));
+  const authRateLimit = createRateLimiter(6e4, 30);
+  const financeRateLimit = createRateLimiter(6e4, 45);
+  app.get("/healthz", (_req, res) => {
+    res.json({ ok: true, users: Object.keys(db.accounts).length, timestamp: Date.now() });
+  });
+  const allowedOrigins = new Set(
+    String(process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean)
+  );
+  if (allowedOrigins.size > 0) {
+    app.use((req, res, next) => {
+      const origin = String(req.headers.origin || "");
+      if (origin && allowedOrigins.has(origin)) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Client-Ping");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+      }
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
+  app.post("/api/auth/session", authRateLimit, (req, res) => {
+    try {
+      const { userId, handle, displayName, phone, avatarUrl } = req.body;
+      const sanitizeAvatarUrl = (raw) => {
+        if (typeof raw !== "string") return void 0;
+        const trimmed = raw.trim().slice(0, 300);
+        if (!trimmed) return void 0;
+        if (trimmed.startsWith("/")) return trimmed;
+        try {
+          const u = new URL(trimmed);
+          if (u.protocol === "https:" || u.protocol === "http:") return trimmed;
+        } catch {
+          return void 0;
+        }
+        return void 0;
+      };
+      const safeAvatar = sanitizeAvatarUrl(avatarUrl);
+      const cleanHandle = (handle || "").trim();
+      if (!cleanHandle) {
+        res.status(400).json({ error: "\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC (@handle) \u0627\u0644\u0632\u0627\u0645\u06CC \u0627\u0633\u062A." });
+        return;
+      }
+      const rawNormalized = cleanHandle.startsWith("@") ? cleanHandle : `@${cleanHandle}`;
+      if (!HANDLE_REGEX.test(rawNormalized)) {
+        res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0627\u06CC\u062F \u06F5 \u062A\u0627 \u06F2\u06F4 \u06A9\u0627\u0631\u0627\u06A9\u062A\u0631 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC\u060C \u0639\u062F\u062F \u06CC\u0627 _ \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      const normalizedHandle = rawNormalized;
+      const lookupByHandle = db.handleIndex[normalizedHandle.toLowerCase()];
+      const safeUserId = typeof userId === "string" && /^[A-Za-z0-9_-]{3,40}$/.test(userId.trim()) ? userId.trim() : void 0;
+      const resolvedId = (safeUserId && db.accounts[safeUserId] ? safeUserId : void 0) || lookupByHandle || safeUserId || `usr_${crypto.randomBytes(6).toString("hex")}`;
+      const authHeader = req.headers.authorization || "";
+      const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const callerSession = bearerToken && db.sessions[bearerToken] && db.sessions[bearerToken].expiresAt > Date.now() ? db.sessions[bearerToken] : null;
+      let account = db.accounts[resolvedId];
+      if (!account) {
+        const walletAddress = makeWalletAddress(resolvedId);
+        account = {
+          userId: resolvedId,
+          handle: normalizedHandle,
+          displayName: (displayName || "\u0628\u0627\u0632\u06CC\u06A9\u0646 \u0634\u0644\u0645").trim().slice(0, 40),
+          avatarUrl: safeAvatar,
+          walletAddress,
+          phone: phone ? normalizePhone(phone) : void 0,
+          phoneVerified: false,
+          isVip: false,
+          coins: 0,
+          usdt: 0,
+          level: 0,
+          xp: 0,
+          defaultWins: 0,
+          defaultLosses: 0,
+          leaguePoints: { weekly: 0, monthly: 0, seasonal: 0 },
+          verifiedReferrals: 0,
+          pendingReferrals: 0,
+          unlockedHonors: [],
+          claimedHonorRewards: [],
+          allowFriendSpectate: true,
+          createdAt: Date.now()
+        };
+        db.accounts[resolvedId] = account;
+        db.handleIndex[normalizedHandle.toLowerCase()] = resolvedId;
+        db.walletIndex[walletAddress] = resolvedId;
+        appendDoubleEntryTx({
+          type: "GENESIS_ALLOCATION",
+          titleFa: "\u0647\u062F\u06CC\u0647 \u062E\u0648\u0634\u200C\u0622\u0645\u062F\u06AF\u0648\u06CC\u06CC \u0639\u0636\u0648\u06CC\u062A \u062C\u062F\u06CC\u062F",
+          asset: "COINS",
+          amount: GENESIS_NEW_USER_COINS,
+          fromAccount: "TREASURY",
+          toAccount: resolvedId,
+          note: "\u062B\u0628\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 \u062F\u0631 \u062F\u0641\u062A\u0631 \u06A9\u0644 \u0633\u0631\u0648\u0631 (\u06F5\u06F0 \u0633\u06A9\u0647 \u062E\u0648\u0634\u200C\u0622\u0645\u062F\u06AF\u0648\u06CC\u06CC)"
+        });
+      } else if (callerSession && callerSession.userId === account.userId) {
+        if (displayName && displayName.trim()) {
+          account.displayName = displayName.trim().slice(0, 40);
+        }
+        if (safeAvatar) {
+          account.avatarUrl = safeAvatar;
+        }
+        if (phone && phone.trim()) {
+          account.phone = normalizePhone(phone);
+        }
+        if (account.allowFriendSpectate === void 0) {
+          account.allowFriendSpectate = true;
+        }
+      }
+      const accProg = serializeAccountProgress(account);
+      account.lastActiveAt = Date.now();
+      const vipActive = isAccountVipActive(account);
+      pruneExpiredSessions();
+      const token = crypto.randomBytes(32).toString("hex");
+      const now = Date.now();
+      db.sessions[token] = {
+        token,
+        userId: account.userId,
+        createdAt: now,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1e3
+      };
+      saveDb(db);
+      res.json({
+        token,
+        account: {
+          userId: account.userId,
+          handle: account.handle,
+          displayName: account.displayName,
+          bio: account.bio || "",
+          avatarUrl: account.avatarUrl,
+          phone: account.phone || "",
+          phoneVerified: Boolean(account.phoneVerified),
+          walletAddress: account.walletAddress,
+          coins: account.coins,
+          usdt: account.usdt,
+          isVip: vipActive,
+          vipExpiresAt: account.vipExpiresAt ?? null,
+          gamesPlayed: (account.defaultWins || 0) + (account.defaultLosses || 0),
+          wins: account.defaultWins || 0,
+          losses: account.defaultLosses || 0,
+          shelemCount: account.shelemCount || 0,
+          allowFriendSpectate: account.allowFriendSpectate ?? true,
+          invitePolicy: account.invitePolicy || "EVERYONE",
+          inviteNotifyPolicy: account.inviteNotifyPolicy || "EVERYONE",
+          ...accProg
+        },
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u06CC\u062C\u0627\u062F \u0646\u0634\u0633\u062A" });
+    }
+  });
+  app.get("/api/auth/session", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const vipActive = isAccountVipActive(account);
+    res.json({
+      account: {
+        userId: account.userId,
+        handle: account.handle,
+        displayName: account.displayName,
+        bio: account.bio || "",
+        avatarUrl: account.avatarUrl,
+        phone: account.phone || "",
+        phoneVerified: Boolean(account.phoneVerified),
+        walletAddress: account.walletAddress,
+        coins: account.coins,
+        usdt: account.usdt,
+        isVip: vipActive,
+        vipExpiresAt: account.vipExpiresAt ?? null,
+        gamesPlayed: (account.defaultWins || 0) + (account.defaultLosses || 0),
+        wins: account.defaultWins || 0,
+        losses: account.defaultLosses || 0,
+        shelemCount: account.shelemCount || 0,
+        allowFriendSpectate: account.allowFriendSpectate ?? true,
+        invitePolicy: account.invitePolicy || "EVERYONE",
+        inviteNotifyPolicy: account.inviteNotifyPolicy || "EVERYONE",
+        ...serializeAccountProgress(account)
+      }
+    });
+  });
+  app.post("/api/auth/logout", requireAuth, (req, res) => {
+    if (req.authToken && db.sessions[req.authToken]) {
+      delete db.sessions[req.authToken];
+      saveDb(db);
+    }
+    res.json({ ok: true });
+  });
+  app.get("/api/wallet/summary", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    res.json({
+      walletAddress: account.walletAddress,
+      coins: account.coins,
+      usdt: account.usdt,
+      transactions: getUserTransactionsView(account.userId)
+    });
+  });
+  app.get("/api/wallet/transactions", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    res.json({
+      walletAddress: account.walletAddress,
+      transactions: getUserTransactionsView(account.userId)
+    });
+  });
+  app.post("/api/wallet/transfer", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const sender = req.authAccount;
+      const { target, amount, asset = "COINS" } = req.body;
+      const cleanTarget = (target || "").trim();
+      const numAmount = Number(amount);
+      if (!cleanTarget || !Number.isFinite(numAmount) || numAmount <= 0) {
+        res.status(400).json({ error: "\u0645\u0642\u0635\u062F \u0648 \u0645\u0628\u0644\u063A \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." });
+        return;
+      }
+      if (asset !== "COINS" && asset !== "USDT") {
+        res.status(400).json({ error: "\u0646\u0648\u0639 \u062F\u0627\u0631\u0627\u06CC\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      const maxTransfer = asset === "COINS" ? 1e6 : 1e5;
+      if (numAmount > maxTransfer) {
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0633\u0642\u0641 \u0645\u062C\u0627\u0632 \u0647\u0631 \u062A\u0631\u0627\u06A9\u0646\u0634 \u0627\u0633\u062A." });
+        return;
+      }
+      const normalizedHandle = cleanTarget.startsWith("SHLM") ? cleanTarget : cleanTarget.startsWith("@") ? cleanTarget : `@${cleanTarget}`;
+      let recipientId = db.walletIndex[cleanTarget] || db.handleIndex[normalizedHandle.toLowerCase()];
+      if (recipientId === sender.userId) {
+        res.status(400).json({ error: "\u0627\u0645\u06A9\u0627\u0646 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u062E\u0648\u062F\u062A\u0627\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+        return;
+      }
+      if (!recipientId) {
+        if (cleanTarget.startsWith("SHLM")) {
+          res.status(404).json({ error: "\u0622\u062F\u0631\u0633 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0645\u0642\u0635\u062F \u062F\u0631 \u0634\u0628\u06A9\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+          return;
+        }
+        if (!HANDLE_REGEX.test(normalizedHandle)) {
+          res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u06CC\u0627 \u0622\u062F\u0631\u0633 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0645\u0642\u0635\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+          return;
+        }
+        recipientId = `usr_${crypto.createHash("sha256").update(normalizedHandle.toLowerCase()).digest("hex").slice(0, 10)}`;
+        const walletAddress = makeWalletAddress(recipientId);
+        db.accounts[recipientId] = {
+          userId: recipientId,
+          handle: normalizedHandle,
+          displayName: normalizedHandle.replace("@", ""),
+          walletAddress,
+          phoneVerified: false,
+          isVip: false,
+          coins: 0,
+          usdt: 0,
+          createdAt: Date.now()
+        };
+        db.handleIndex[normalizedHandle.toLowerCase()] = recipientId;
+        db.walletIndex[walletAddress] = recipientId;
+      }
+      const tx = appendDoubleEntryTx({
+        type: "TRANSFER",
+        titleFa: `\u0627\u0646\u062A\u0642\u0627\u0644 \u062F\u0627\u0631\u0627\u06CC\u06CC \u0628\u0647 ${getAccountLabel(recipientId)}`,
+        asset,
+        amount: asset === "USDT" ? Math.round(numAmount * 1e3) / 1e3 : Math.round(numAmount * 100) / 100,
+        fee: 0,
+        fromAccount: sender.userId,
+        toAccount: recipientId,
+        note: `\u062B\u0628\u062A \u062F\u0631 \u0628\u0644\u0627\u06A9 #${(db.transactions[db.transactions.length - 1]?.blockHeight ?? 0) + 1}`
+      });
+      res.json({
+        tx,
+        coins: sender.coins,
+        usdt: sender.usdt,
+        transactions: getUserTransactionsView(sender.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u0646\u062A\u0642\u0627\u0644" });
+    }
+  });
+  app.post("/api/wallet/exchange", requireAuth, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { direction, amount } = req.body;
+      const numAmount = Number(amount);
+      const RATE = COINS_PER_USDT;
+      if (!Number.isFinite(numAmount) || numAmount <= 0) {
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u062A\u0628\u062F\u06CC\u0644 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      if (direction === "USDT_TO_COINS") {
+        const coinsOut = Math.round(numAmount * RATE);
+        appendDoubleEntryTx({
+          type: "EXCHANGE_SWAP",
+          titleFa: `\u067E\u0631\u062F\u0627\u062E\u062A ${numAmount} \u062A\u062A\u0631 \u0628\u0631\u0627\u06CC \u062A\u0628\u062F\u06CC\u0644 \u0633\u06A9\u0647`,
+          asset: "USDT",
+          amount: numAmount,
+          fromAccount: account.userId,
+          toAccount: "LIQUIDITY_POOL",
+          note: `\u0646\u0631\u062E \u06F1 \u062A\u062A\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
+        });
+        appendDoubleEntryTx({
+          type: "EXCHANGE_SWAP",
+          titleFa: `\u062F\u0631\u06CC\u0627\u0641\u062A ${coinsOut.toLocaleString("en-US")} \u0633\u06A9\u0647 \u0627\u0632 \u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC`,
+          asset: "COINS",
+          amount: coinsOut,
+          fromAccount: "LIQUIDITY_POOL",
+          toAccount: account.userId,
+          note: `\u062A\u0628\u062F\u06CC\u0644 \u0622\u0646\u06CC \u0631\u0648\u06CC \u062F\u0641\u062A\u0631 \u06A9\u0644 \u0633\u0631\u0648\u0631`
+        });
+      } else if (direction === "COINS_TO_USDT") {
+        const usdtOut = Math.round(numAmount / RATE * 1e3) / 1e3;
+        appendDoubleEntryTx({
+          type: "EXCHANGE_SWAP",
+          titleFa: `\u0641\u0631\u0648\u0634 ${numAmount.toLocaleString("en-US")} \u0633\u06A9\u0647 \u0628\u0647 \u0627\u0633\u062A\u062E\u0631`,
+          asset: "COINS",
+          amount: numAmount,
+          fromAccount: account.userId,
+          toAccount: "LIQUIDITY_POOL",
+          note: `\u0646\u0631\u062E \u062A\u0633\u0648\u06CC\u0647 \u06F1 \u062A\u062A\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
+        });
+        appendDoubleEntryTx({
+          type: "EXCHANGE_SWAP",
+          titleFa: `\u062F\u0631\u06CC\u0627\u0641\u062A ${usdtOut} \u062A\u062A\u0631 \u0627\u0632 \u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC`,
+          asset: "USDT",
+          amount: usdtOut,
+          fromAccount: "LIQUIDITY_POOL",
+          toAccount: account.userId,
+          note: `\u062A\u0633\u0648\u06CC\u0647 \u0641\u0648\u0631\u06CC \u0631\u0648\u06CC \u062F\u0641\u062A\u0631 \u06A9\u0644 \u0633\u0631\u0648\u0631`
+        });
+      } else {
+        res.status(400).json({ error: "\u062C\u0647\u062A \u062A\u0628\u062F\u06CC\u0644 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      res.json({
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062A\u0628\u062F\u06CC\u0644" });
+    }
+  });
+  app.post("/api/wallet/fiat-checkout", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { packageId } = req.body;
+      const pkg = packageId ? FIAT_COIN_PACKAGES[packageId] : void 0;
+      if (!pkg) {
+        res.status(400).json({ error: "\u0628\u0633\u062A\u0647 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u062F\u0631 \u06A9\u0627\u062A\u0627\u0644\u0648\u06AF \u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      const refId = `SHP-${Date.now().toString().slice(-6)}`;
+      appendDoubleEntryTx({
+        type: "BUY_COIN_PACK",
+        titleFa: `\u062E\u0631\u06CC\u062F ${pkg.label} \u0628\u0627 \u062F\u0631\u06AF\u0627\u0647 \u0634\u0627\u067E\u0631\u06A9`,
+        asset: "COINS",
+        amount: pkg.coins,
+        fromAccount: "FIAT_GATEWAY",
+        toAccount: account.userId,
+        note: `\u0631\u0633\u06CC\u062F \u0634\u0627\u067E\u0631\u06A9: ${refId} \xB7 ${pkg.priceToman.toLocaleString("fa-IR")} \u062A\u0648\u0645\u0627\u0646`
+      });
+      res.json({
+        refId,
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u067E\u0631\u062F\u0627\u062E\u062A" });
+    }
+  });
+  app.post("/api/wallet/crypto-deposit", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      if (IS_PROD) {
+        res.status(503).json({
+          error: "\u062F\u0631 \u0645\u062D\u06CC\u0637 \u0639\u0645\u0644\u06CC\u0627\u062A\u06CC\u060C \u062A\u0627\u06CC\u06CC\u062F \u0648\u0627\u0631\u06CC\u0632 \u0641\u0642\u0637 \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0631\u0648\u06CC \u0628\u0644\u0627\u06A9\u200C\u0686\u06CC\u0646 \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u0648\u0644\u062A \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."
+        });
+        return;
+      }
+      const { txHash, amountUsdt } = req.body;
+      const cleanTx = (txHash || "").trim();
+      const numUsdt = Math.round(Number(amountUsdt) * 100) / 100;
+      if (!HEX_TX_REGEX.test(cleanTx)) {
+        res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u062A\u0631\u0627\u06A9\u0646\u0634 (TXID) \u0628\u0627\u06CC\u062F \u06F1\u06F2 \u062A\u0627 \u06F6\u06F6 \u06A9\u0627\u0631\u0627\u06A9\u062A\u0631 \u0647\u06AF\u0632\u0627\u062F\u0633\u06CC\u0645\u0627\u0644 \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      if (!Number.isFinite(numUsdt) || numUsdt <= 0 || numUsdt > 100) {
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0628\u0627\u06CC\u062F \u0628\u06CC\u0646 \u06F0.\u06F0\u06F1 \u062A\u0627 \u06F1\u06F0\u06F0 \u062A\u062A\u0631 \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      if (db.usedCryptoTxIds.includes(cleanTx.toLowerCase())) {
+        res.status(409).json({ error: "\u0627\u06CC\u0646 \u0647\u0634 \u062A\u0631\u0627\u06A9\u0646\u0634 \u0642\u0628\u0644\u0627\u064B \u062F\u0631 \u062F\u0641\u062A\u0631 \u06A9\u0644 \u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A." });
+        return;
+      }
+      db.usedCryptoTxIds.push(cleanTx.toLowerCase());
+      appendDoubleEntryTx({
+        type: "DEPOSIT_USDT",
+        titleFa: "\u0648\u0627\u0631\u06CC\u0632 \u062A\u062A\u0631 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC (\u062A\u0627\u06CC\u06CC\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634)",
+        asset: "USDT",
+        amount: numUsdt,
+        fromAccount: "TRON_BRIDGE",
+        toAccount: account.userId,
+        note: `TXID: ${cleanTx.slice(0, 14)}...`,
+        externalTxId: cleanTx
+      });
+      res.json({
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062A\u0627\u06CC\u06CC\u062F \u0648\u0627\u0631\u06CC\u0632" });
+    }
+  });
+  app.post("/api/market/buy-skin", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { skinId, skinName } = req.body;
+      const entry = skinId && SKIN_PRICE_CATALOG[skinId] || Object.values(SKIN_PRICE_CATALOG).find((s) => s.name === (skinName || "").trim());
+      if (!entry) {
+        res.status(400).json({ error: "\u0627\u06CC\u0646 \u0627\u0641\u06A9\u062A \u06CC\u0627 \u0627\u0633\u06A9\u06CC\u0646 \u062F\u0631 \u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+        return;
+      }
+      appendDoubleEntryTx({
+        type: "VIP_SKIN_PURCHASE",
+        titleFa: `\u062E\u0631\u06CC\u062F \u0627\u0641\u06A9\u062A VIP: ${entry.name}`,
+        asset: "COINS",
+        amount: entry.priceCoins,
+        fromAccount: account.userId,
+        toAccount: "MARKET_VAULT"
+      });
+      res.json({
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u0645\u0648\u062C\u0648\u062F\u06CC \u0633\u06A9\u0647 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
+    }
+  });
+  app.post("/api/market/buy-vip", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { packageId, currency = "COINS" } = req.body || {};
+      const pkg = packageId ? VIP_PACK_CATALOG[packageId] : void 0;
+      if (!pkg) {
+        res.status(400).json({ error: "\u0628\u0633\u062A\u0647 VIP \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      const payAsset = currency === "USDT" ? "USDT" : "COINS";
+      const cost = payAsset === "USDT" ? pkg.priceUsdt : pkg.priceCoins;
+      if (payAsset === "USDT" && account.usdt < cost) {
+        res.status(400).json({ error: "\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u062A\u0631 \u0628\u0631\u0627\u06CC \u062E\u0631\u06CC\u062F \u0628\u0633\u062A\u0647 VIP \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      if (payAsset === "COINS" && account.coins < cost) {
+        res.status(400).json({ error: "\u0645\u0648\u062C\u0648\u062F\u06CC \u0633\u06A9\u0647 \u0628\u0631\u0627\u06CC \u062E\u0631\u06CC\u062F \u0628\u0633\u062A\u0647 VIP \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      appendDoubleEntryTx({
+        type: "VIP_PURCHASE",
+        titleFa: `\u062E\u0631\u06CC\u062F ${pkg.title}`,
+        asset: payAsset,
+        amount: cost,
+        fromAccount: account.userId,
+        toAccount: "MARKET_VAULT",
+        note: "\u06A9\u0627\u0631\u0645\u0632\u062F \u0645\u06CC\u0632\u0647\u0627 \u06F1\u066A + \u0646\u0634\u0627\u0646 VIP"
+      });
+      const baseStart = Math.max(Date.now(), account.vipExpiresAt || 0);
+      account.isVip = true;
+      account.vipExpiresAt = baseStart + pkg.days * 864e5;
+      saveDb(db);
+      res.json({
+        isVip: true,
+        vipExpiresAt: account.vipExpiresAt,
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0631\u06CC\u062F \u0628\u0633\u062A\u0647 VIP \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F." });
+    }
+  });
+  app.post("/api/rewards/claim", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { rewardType, amount, asset = "COINS", viaAd = false } = req.body;
+      if (!rewardType || rewardType === "AD_REWARD") {
+        res.status(400).json({ error: "\u067E\u0627\u062F\u0627\u0634 \u062A\u0628\u0644\u06CC\u063A \u0641\u0642\u0637 \u0627\u0632 \u0645\u0633\u06CC\u0631 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC /api/ads/reward \u0645\u062C\u0627\u0632 \u0627\u0633\u062A." });
+        return;
+      }
+      const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+      if (rewardType === "DAILY_GIFT") {
+        const current = db.dailyStreakByUser[account.userId] || {
+          day: 1,
+          claimedDays: [],
+          lastClaimDate: null,
+          lastPlayedDate: null
+        };
+        if (current.lastClaimDate === today) {
+          res.status(409).json({ error: "\u0647\u062F\u06CC\u0647 \u0627\u0645\u0631\u0648\u0632 \u0642\u0628\u0644\u0627\u064B \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F\u0647 \u0627\u0633\u062A." });
+          return;
+        }
+        const keptStreak = current.lastClaimDate === yesterday && current.lastPlayedDate === yesterday;
+        const nextDay = keptStreak ? current.day >= 15 ? 1 : current.day + 1 : 1;
+        const rewardCoins = nextDay <= 5 ? 5 : nextDay <= 10 ? 15 : nextDay <= 14 ? 50 : 100;
+        const nextClaimed = nextDay === 1 ? [1] : Array.from(/* @__PURE__ */ new Set([...current.claimedDays, nextDay]));
+        db.dailyStreakByUser[account.userId] = {
+          day: nextDay,
+          claimedDays: nextClaimed,
+          lastClaimDate: today,
+          lastPlayedDate: current.lastPlayedDate
+        };
+        db.claimedDailyByUser[account.userId] = today;
+        appendDoubleEntryTx({
+          type: "DAILY_GIFT",
+          titleFa: `\u0647\u062F\u06CC\u0647 \u0631\u0648\u0632 ${nextDay} \u0648\u0631\u0648\u062F \u0631\u0648\u0632\u0627\u0646\u0647`,
+          asset: "COINS",
+          amount: rewardCoins,
+          fromAccount: "TREASURY",
+          toAccount: account.userId
+        });
+        res.json({
+          coins: account.coins,
+          usdt: account.usdt,
+          awardedCoins: rewardCoins,
+          streakDay: nextDay,
+          claimedDays: nextClaimed,
+          transactions: getUserTransactionsView(account.userId)
+        });
+        return;
+      }
+      if (rewardType === "REFERRAL_BONUS") {
+        const refRec = db.dailyReferralByUser[account.userId];
+        const usedToday = refRec && refRec.date === today ? refRec.count : 0;
+        if (usedToday >= REFERRAL_DAILY_LIMIT) {
+          res.status(429).json({ error: "\u0633\u0642\u0641 \u0631\u0648\u0632\u0627\u0646\u0647 \u067E\u0627\u062F\u0627\u0634 \u062F\u0639\u0648\u062A \u062F\u0648\u0633\u062A \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+          return;
+        }
+        db.dailyReferralByUser[account.userId] = { date: today, count: usedToday + 1 };
+        appendDoubleEntryTx({
+          type: "REFERRAL_BONUS",
+          titleFa: "\u067E\u0627\u062F\u0627\u0634 \u0645\u0639\u0631\u0641\u06CC \u0648 \u062F\u0639\u0648\u062A \u062F\u0648\u0633\u062A",
+          asset: "COINS",
+          amount: REFERRAL_BONUS_COINS,
+          fromAccount: "TREASURY",
+          toAccount: account.userId
+        });
+        res.json({
+          coins: account.coins,
+          usdt: account.usdt,
+          awardedCoins: REFERRAL_BONUS_COINS,
+          transactions: getUserTransactionsView(account.userId)
+        });
+        return;
+      }
+      if (rewardType === "WHEEL_SPIN") {
+        if (viaAd) {
+          const credits = db.adRespinCredits[account.userId] || 0;
+          if (credits <= 0) {
+            res.status(403).json({ error: "\u0628\u0631\u0627\u06CC \u0686\u0631\u062E\u0634 \u0645\u062C\u062F\u062F \u0627\u0628\u062A\u062F\u0627 \u0628\u0627\u06CC\u062F \u06CC\u06A9 \u062A\u0628\u0644\u06CC\u063A \u062A\u0627\u06CC\u06CC\u062F\u0634\u062F\u0647 \u0628\u0628\u06CC\u0646\u06CC\u062F." });
+            return;
+          }
+          db.adRespinCredits[account.userId] = credits - 1;
+        } else {
+          if (db.claimedWheelByUser[account.userId] === today) {
+            res.status(409).json({ error: "\u0634\u0627\u0646\u0633 \u0631\u0627\u06CC\u06AF\u0627\u0646 \u06AF\u0631\u062F\u0648\u0646\u0647 \u0627\u0645\u0631\u0648\u0632 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+            return;
+          }
+          db.claimedWheelByUser[account.userId] = today;
+        }
+        const matchedPrize = SERVER_WHEEL_PRIZES.find(
+          (p) => p.type === asset && p.value === Number(amount)
+        );
+        const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto.randomInt(0, SERVER_WHEEL_PRIZES.length)];
+        if (prize.type === "COINS" || prize.type === "USDT") {
+          appendDoubleEntryTx({
+            type: "WHEEL_SPIN",
+            titleFa: `\u062C\u0627\u06CC\u0632\u0647 \u06AF\u0631\u062F\u0648\u0646\u0647 \u0634\u0627\u0646\u0633: ${prize.label}`,
+            asset: prize.type,
+            amount: prize.value,
+            fromAccount: "TREASURY",
+            toAccount: account.userId
+          });
+        } else {
+          saveDb(db);
+        }
+        res.json({
+          coins: account.coins,
+          usdt: account.usdt,
+          prize,
+          transactions: getUserTransactionsView(account.userId)
+        });
+        return;
+      }
+      res.status(400).json({ error: "\u0646\u0648\u0639 \u067E\u0627\u062F\u0627\u0634 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062B\u0628\u062A \u067E\u0627\u062F\u0627\u0634" });
+    }
+  });
+  app.get("/api/pricing/rate", (_req, res) => {
+    res.json({
+      coinsPerUsdt: COINS_PER_USDT,
+      tomanPerUsdt: TOMAN_PER_USDT,
+      tomanPerCoin: TOMAN_PER_USDT / COINS_PER_USDT,
+      updatedAt: Date.now(),
+      source: process.env.PRICE_API_URL ? "LIVE_API" : "FIXED_CONFIG"
+    });
+  });
+  app.post("/api/ads/reward", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const { purpose = "COINS" } = req.body;
+    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const rec = db.adWatchesByUser[account.userId];
+    const usedToday = rec && rec.date === today ? rec.count : 0;
+    if (usedToday >= AD_DAILY_LIMIT) {
+      res.json({
+        available: false,
+        remainingToday: 0,
+        message: "\u062A\u0628\u0644\u06CC\u063A\u06CC \u0641\u0639\u0644\u0627\u064B \u0628\u0631\u0627\u06CC \u062F\u06CC\u062F\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F. \u0644\u0637\u0641\u0627\u064B \u0628\u0639\u062F\u0627\u064B \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u06CC\u062F \u06CC\u0627 \u0627\u0632 \u0645\u0627\u0631\u06A9\u062A \u0633\u06A9\u0647 \u0628\u062E\u0631\u06CC\u062F.",
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+      return;
+    }
+    db.adWatchesByUser[account.userId] = { date: today, count: usedToday + 1 };
+    if (purpose === "WHEEL_RESPIN") {
+      db.adRespinCredits[account.userId] = (db.adRespinCredits[account.userId] || 0) + 1;
+      saveDb(db);
+    } else if (purpose === "COINS") {
+      appendDoubleEntryTx({
+        type: "AD_REWARD",
+        titleFa: `\u067E\u0627\u062F\u0627\u0634 \u062A\u0645\u0627\u0634\u0627\u06CC \u062A\u0628\u0644\u06CC\u063A (${AD_REWARD_COINS} \u0633\u06A9\u0647)`,
+        asset: "COINS",
+        amount: AD_REWARD_COINS,
+        fromAccount: "TREASURY",
+        toAccount: account.userId
+      });
+    } else {
+      saveDb(db);
+    }
+    res.json({
+      available: true,
+      remainingToday: Math.max(0, AD_DAILY_LIMIT - (usedToday + 1)),
+      awardedCoins: purpose === "COINS" ? AD_REWARD_COINS : 0,
+      coins: account.coins,
+      usdt: account.usdt,
+      transactions: getUserTransactionsView(account.userId)
+    });
+  });
+  app.get("/api/p2p/orders", (_req, res) => {
+    const openOrders = db.p2pOrders.filter((o) => o.status === "OPEN").sort((a, b) => a.pricePerUnitToman - b.pricePerUnitToman);
+    res.json({
+      orders: openOrders,
+      referenceRate: {
+        coinsPerUsdt: COINS_PER_USDT,
+        tomanPerUsdt: TOMAN_PER_USDT,
+        tomanPerCoin: TOMAN_PER_USDT / COINS_PER_USDT
+      }
+    });
+  });
+  app.post("/api/p2p/orders", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { side = "SELL", asset = "COINS", amount, pricePerUnitToman, note } = req.body;
+      const cleanAmount = Number(amount);
+      const cleanUnitPrice = Number(pricePerUnitToman);
+      if (asset !== "COINS" && asset !== "USDT") {
+        res.status(400).json({ error: "\u0646\u0648\u0639 \u062F\u0627\u0631\u0627\u06CC\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+        res.status(400).json({ error: "\u0645\u0642\u062F\u0627\u0631 \u0633\u0641\u0627\u0631\u0634 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      if (!Number.isFinite(cleanUnitPrice) || cleanUnitPrice <= 0) {
+        res.status(400).json({ error: "\u0642\u06CC\u0645\u062A \u0647\u0631 \u0648\u0627\u062D\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      const normalizedAmount = asset === "USDT" ? Math.round(cleanAmount * 100) / 100 : Math.round(cleanAmount);
+      const normalizedSide = side === "BUY" ? "BUY" : "SELL";
+      if (normalizedSide === "SELL") {
+        appendDoubleEntryTx({
+          type: "P2P_TRADE",
+          titleFa: `\u0642\u0641\u0644 \u0627\u0645\u0627\u0646\u062A \u0622\u06AF\u0647\u06CC \u0641\u0631\u0648\u0634 P2P (${normalizedAmount} ${asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          asset,
+          amount: normalizedAmount,
+          fromAccount: account.userId,
+          toAccount: "P2P_ESCROW",
+          note: "\u0627\u0646\u062A\u0642\u0627\u0644 \u0645\u0648\u0642\u062A \u0628\u0647 \u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u062A\u0627 \u0627\u0646\u062C\u0627\u0645 \u0645\u0639\u0627\u0645\u0644\u0647 \u06CC\u0627 \u0644\u063A\u0648"
+        });
+      }
+      const refPrice = asset === "COINS" ? TOMAN_PER_USDT / COINS_PER_USDT : TOMAN_PER_USDT;
+      const discountPercent = Math.round((refPrice - cleanUnitPrice) / refPrice * 100);
+      const order = {
+        id: `p2p_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        sellerUserId: account.userId,
+        sellerHandle: account.handle,
+        sellerName: account.displayName,
+        side: normalizedSide,
+        asset,
+        amount: normalizedAmount,
+        pricePerUnitToman: Math.round(cleanUnitPrice),
+        totalPriceToman: Math.round(normalizedAmount * cleanUnitPrice),
+        discountPercent,
+        note: note?.trim() ? note.trim().slice(0, 120) : void 0,
+        escrowed: normalizedSide === "SELL",
+        status: "OPEN",
+        createdAt: Date.now()
+      };
+      db.p2pOrders.unshift(order);
+      saveDb(db);
+      res.json({
+        order,
+        orders: db.p2pOrders.filter((o) => o.status === "OPEN"),
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062B\u0628\u062A \u0633\u0641\u0627\u0631\u0634" });
+    }
+  });
+  app.post("/api/p2p/orders/:id/accept", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const buyer = req.authAccount;
+      const order = db.p2pOrders.find((o) => o.id === req.params.id && o.status === "OPEN");
+      if (!order) {
+        res.status(404).json({ error: "\u0627\u06CC\u0646 \u0633\u0641\u0627\u0631\u0634 \u062F\u06CC\u06AF\u0631 \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      if (order.sellerUserId === buyer.userId) {
+        res.status(400).json({ error: "\u0627\u0645\u06A9\u0627\u0646 \u062E\u0631\u06CC\u062F \u0633\u0641\u0627\u0631\u0634 \u062E\u0648\u062F\u062A\u0627\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+        return;
+      }
+      if (order.side === "SELL") {
+        const fromAcc = order.escrowed ? "P2P_ESCROW" : db.accounts[order.sellerUserId] ? order.sellerUserId : "MARKET_VAULT";
+        appendDoubleEntryTx({
+          type: "P2P_TRADE",
+          titleFa: `\u062E\u0631\u06CC\u062F P2P \u0627\u0632 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          asset: order.asset,
+          amount: order.amount,
+          fromAccount: fromAcc,
+          toAccount: buyer.userId,
+          note: `${order.totalPriceToman.toLocaleString("fa-IR")} \u062A\u0648\u0645\u0627\u0646`
+        });
+      } else {
+        const toAcc = db.accounts[order.sellerUserId] ? order.sellerUserId : "MARKET_VAULT";
+        appendDoubleEntryTx({
+          type: "P2P_TRADE",
+          titleFa: `\u0641\u0631\u0648\u0634 P2P \u0628\u0647 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          asset: order.asset,
+          amount: order.amount,
+          fromAccount: buyer.userId,
+          toAccount: toAcc,
+          note: `${order.totalPriceToman.toLocaleString("fa-IR")} \u062A\u0648\u0645\u0627\u0646`
+        });
+      }
+      order.status = "COMPLETED";
+      saveDb(db);
+      res.json({
+        coins: buyer.coins,
+        usdt: buyer.usdt,
+        orders: db.p2pOrders.filter((o) => o.status === "OPEN"),
+        transactions: getUserTransactionsView(buyer.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u0646\u062C\u0627\u0645 \u0645\u0639\u0627\u0645\u0644\u0647" });
+    }
+  });
+  app.post("/api/p2p/orders/:id/cancel", requireAuth, financeRateLimit, (req, res) => {
+    const account = req.authAccount;
+    const order = db.p2pOrders.find((o) => o.id === req.params.id && o.status === "OPEN");
+    if (!order) {
+      res.status(404).json({ error: "\u0633\u0641\u0627\u0631\u0634 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    if (order.sellerUserId !== account.userId) {
+      res.status(403).json({ error: "\u0641\u0642\u0637 \u0633\u0627\u0632\u0646\u062F\u0647 \u0633\u0641\u0627\u0631\u0634 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u0622\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0646\u062F." });
+      return;
+    }
+    if (order.side === "SELL" && order.escrowed) {
+      appendDoubleEntryTx({
+        type: "P2P_TRADE",
+        titleFa: `\u0622\u0632\u0627\u062F\u0633\u0627\u0632\u06CC \u0627\u0645\u0627\u0646\u062A \u0644\u063A\u0648 \u0622\u06AF\u0647\u06CC P2P (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+        asset: order.asset,
+        amount: order.amount,
+        fromAccount: "P2P_ESCROW",
+        toAccount: account.userId
+      });
+    }
+    order.status = "CANCELLED";
+    saveDb(db);
+    res.json({
+      orders: db.p2pOrders.filter((o) => o.status === "OPEN"),
+      coins: account.coins,
+      usdt: account.usdt,
+      transactions: getUserTransactionsView(account.userId)
+    });
+  });
+  app.post("/api/matches/escrow-enter", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { tableTitle, entryFee, currency = "COINS" } = req.body;
+      if (currency !== "COINS" && currency !== "USDT") {
+        res.status(400).json({ error: "\u0627\u0631\u0632 \u0648\u0631\u0648\u062F\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      const fee = Number(entryFee);
+      if (!Number.isFinite(fee) || fee <= 0) {
+        res.json({ coins: account.coins, usdt: account.usdt });
+        return;
+      }
+      const escrowId = `esc_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      appendDoubleEntryTx({
+        type: "MATCH_ENTRY_FEE",
+        titleFa: `\u0648\u0631\u0648\u062F\u06CC \u0645\u06CC\u0632 ${tableTitle || "\u0634\u0644\u0645"}`,
+        asset: currency,
+        amount: fee,
+        fromAccount: account.userId,
+        toAccount: "MATCH_ESCROW",
+        note: "\u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u06CC\u0632"
+      });
+      const list = db.activeEscrowsByUser[account.userId] || [];
+      list.push({
+        id: escrowId,
+        currency,
+        entryFee: fee,
+        tableTitle: (tableTitle || "\u0645\u06CC\u0632 \u0628\u0627\u0632\u06CC").slice(0, 48),
+        createdAt: Date.now()
+      });
+      db.activeEscrowsByUser[account.userId] = list.slice(-10);
+      saveDb(db);
+      res.json({
+        escrowId,
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u0645\u0648\u062C\u0648\u062F\u06CC \u0628\u0631\u0627\u06CC \u0648\u0631\u0648\u062F \u0628\u0647 \u0645\u06CC\u0632 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
+    }
+  });
+  app.post("/api/matches/settle", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const {
+        tableId,
+        tableTitle,
+        won,
+        wasShelem,
+        payoutAmount,
+        currency = "COINS",
+        myScore,
+        opponentScore,
+        isDefaultTable = false
+      } = req.body;
+      if (currency !== "COINS" && currency !== "USDT") {
+        res.status(400).json({ error: "\u0627\u0631\u0632 \u062A\u0633\u0648\u06CC\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      const escrows = db.activeEscrowsByUser[account.userId] || [];
+      const matchIdx = escrows.findIndex((e) => e.currency === currency);
+      if (matchIdx === -1) {
+        if (won && Number(payoutAmount) > 0) {
+          res.status(400).json({ error: "\u0633\u0646\u062F \u0648\u0631\u0648\u062F (Escrow) \u0641\u0639\u0627\u0644\u06CC \u0628\u0631\u0627\u06CC \u062A\u0633\u0648\u06CC\u0647 \u062C\u0627\u06CC\u0632\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+          return;
+        }
+      } else {
+        const [consumed] = escrows.splice(matchIdx, 1);
+        db.activeEscrowsByUser[account.userId] = escrows;
+        if (won) {
+          const vipActive = isAccountVipActive(account);
+          const feeMultiplier = vipActive ? 3.96 : 3.6;
+          const maxPayout = currency === "USDT" ? Math.round(consumed.entryFee * feeMultiplier * 1e3) / 1e3 : Math.round(consumed.entryFee * feeMultiplier * 100) / 100;
+          const requested = Number(payoutAmount);
+          const safePayout = Number.isFinite(requested) && requested > 0 ? Math.min(requested, maxPayout) : maxPayout;
+          if (safePayout > 0) {
+            appendDoubleEntryTx({
+              type: "MATCH_WIN",
+              titleFa: wasShelem ? `\u062C\u0627\u06CC\u0632\u0647 \u0634\u0644\u0645 \u0637\u0644\u0627\u06CC\u06CC \u062F\u0631 ${tableTitle || consumed.tableTitle}` : `\u062C\u0627\u06CC\u0632\u0647 \u0628\u0631\u062F \u062F\u0631 ${tableTitle || consumed.tableTitle}`,
+              asset: currency,
+              amount: safePayout,
+              fromAccount: "MATCH_ESCROW",
+              toAccount: account.userId,
+              note: `\u0646\u062A\u06CC\u062C\u0647 \u062F\u0633\u062A: ${myScore ?? 0} \u0628\u0647 ${opponentScore ?? 0}`
+            });
+          }
+        }
+      }
+      const progression = applyServerMatchProgress(
+        account,
+        isDefaultTable && tableId ? tableId : void 0,
+        Boolean(won)
+      );
+      const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const streak = db.dailyStreakByUser[account.userId] || {
+        day: 0,
+        claimedDays: [],
+        lastClaimDate: null,
+        lastPlayedDate: null
+      };
+      streak.lastPlayedDate = today;
+      db.dailyStreakByUser[account.userId] = streak;
+      saveDb(db);
+      res.json({
+        coins: account.coins,
+        usdt: account.usdt,
+        progression,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062A\u0633\u0648\u06CC\u0647 \u062F\u0633\u062A" });
+    }
+  });
+  app.post("/api/referrals/stage", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      ensureAccountProgressDefaults(account);
+      const { stage = "INSTALL" } = req.body;
+      const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const refRec = db.dailyReferralByUser[account.userId];
+      const usedToday = refRec && refRec.date === today ? refRec.count : 0;
+      if (stage === "INSTALL") {
+        if (usedToday >= REFERRAL_DAILY_LIMIT) {
+          res.status(429).json({ error: "\u0633\u0642\u0641 \u0631\u0648\u0632\u0627\u0646\u0647 \u062B\u0628\u062A \u062F\u0639\u0648\u062A \u062C\u062F\u06CC\u062F \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+          return;
+        }
+        db.dailyReferralByUser[account.userId] = { date: today, count: usedToday + 1 };
+        account.pendingReferrals += 1;
+        appendDoubleEntryTx({
+          type: "REFERRAL_BONUS",
+          titleFa: `\u067E\u0627\u062F\u0627\u0634 \u0646\u0635\u0628 \u0648 \u062B\u0628\u062A\u200C\u0646\u0627\u0645 \u062F\u0648\u0633\u062A (${REFERRAL_INSTALL_COINS} \u0633\u06A9\u0647)`,
+          asset: "COINS",
+          amount: REFERRAL_INSTALL_COINS,
+          fromAccount: "TREASURY",
+          toAccount: account.userId
+        });
+        saveDb(db);
+        res.json({
+          coins: account.coins,
+          usdt: account.usdt,
+          awardedCoins: REFERRAL_INSTALL_COINS,
+          progression: serializeAccountProgress(account),
+          transactions: getUserTransactionsView(account.userId)
+        });
+        return;
+      }
+      if (stage === "VERIFY_LEVEL_1") {
+        if (account.pendingReferrals <= 0) {
+          res.status(400).json({ error: "\u062F\u0639\u0648\u062A \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0627\u06CC\u06CC\u062F \u0633\u0637\u062D \u06F1 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+          return;
+        }
+        account.pendingReferrals -= 1;
+        account.verifiedReferrals += 1;
+        appendDoubleEntryTx({
+          type: "REFERRAL_BONUS",
+          titleFa: `\u062A\u0627\u06CC\u06CC\u062F \u062F\u0639\u0648\u062A \u062F\u0648\u0633\u062A \u067E\u0633 \u0627\u0632 \u0633\u0637\u062D \u06F1 (${REFERRAL_VERIFIED_REMAINING_COINS} \u0633\u06A9\u0647)`,
+          asset: "COINS",
+          amount: REFERRAL_VERIFIED_REMAINING_COINS,
+          fromAccount: "TREASURY",
+          toAccount: account.userId
+        });
+        let bonusUnlocked = false;
+        if (account.verifiedReferrals >= REFERRAL_LOYAL_FRIEND_TARGET) {
+          bonusUnlocked = unlockHonorIfEligible(
+            account,
+            "loyal_friend",
+            REFERRAL_LOYAL_FRIEND_BONUS_COINS
+          );
+        }
+        saveDb(db);
+        res.json({
+          coins: account.coins,
+          usdt: account.usdt,
+          awardedCoins: REFERRAL_VERIFIED_REMAINING_COINS + (bonusUnlocked ? REFERRAL_LOYAL_FRIEND_BONUS_COINS : 0),
+          loyalFriendUnlocked: bonusUnlocked,
+          progression: serializeAccountProgress(account),
+          transactions: getUserTransactionsView(account.userId)
+        });
+        return;
+      }
+      res.status(400).json({ error: "\u0645\u0631\u062D\u0644\u0647 \u062F\u0639\u0648\u062A \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u067E\u0631\u062F\u0627\u0632\u0634 \u062F\u0639\u0648\u062A" });
+    }
+  });
+  app.get("/api/leagues/config", (req, res) => {
+    const rawPeriod = String(req.query.period || "weekly");
+    const period = rawPeriod === "monthly" || rawPeriod === "seasonal" ? rawPeriod : "weekly";
+    const authHeader = req.headers.authorization || "";
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const session = token && db.sessions[token] && db.sessions[token].expiresAt > Date.now() ? db.sessions[token] : null;
+    const authAccount = session ? db.accounts[session.userId] : void 0;
+    if (authAccount) ensureAccountProgressDefaults(authAccount);
+    const prizeMap = { weekly: 50, monthly: 100, seasonal: 200 };
+    const titleMap = {
+      weekly: "\u0644\u06CC\u06AF \u0647\u0641\u062A\u06AF\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645",
+      monthly: "\u0644\u06CC\u06AF \u0645\u0627\u0647\u0627\u0646\u0647 \u0634\u0627\u0647 \u0634\u0644\u0645",
+      seasonal: "\u0644\u06CC\u06AF \u0641\u0635\u0644\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645"
+    };
+    const subtitleMap = {
+      weekly: "\u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0645\u062A\u06CC\u0627\u0632 \u0628\u0631\u062F \u0648 \u0628\u0627\u062E\u062A \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0637\u0648\u0644 \u0647\u0641\u062A\u0647",
+      monthly: "\u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u062C\u0645\u0648\u0639 \u0627\u0645\u062A\u06CC\u0627\u0632 \u0631\u0633\u0645\u06CC \u062F\u0631 \u0637\u0648\u0644 \u0645\u0627\u0647 \u062C\u0627\u0631\u06CC",
+      seasonal: "\u0631\u0642\u0627\u0628\u062A \u0628\u0632\u0631\u06AF \u0641\u0635\u0644 \u0628\u0627 \u062C\u0627\u06CC\u0632\u0647 \u0627\u0635\u0644\u06CC \u06F2\u06F0\u06F0 \u062A\u062A\u0631"
+    };
+    const secondsMap = {
+      weekly: 3 * 86400 + 14 * 3600 + 27 * 60 + 45,
+      monthly: 18 * 86400 + 6 * 3600 + 12 * 60,
+      seasonal: 64 * 86400 + 11 * 3600 + 5 * 60
+    };
+    const seasonIdMap = {
+      weekly: "winter_1405_weekly",
+      monthly: "winter_1405_monthly",
+      seasonal: "winter_1405_seasonal"
+    };
+    const userPoints = authAccount?.leaguePoints?.[period] ?? 0;
+    const userWins = authAccount?.defaultWins ?? 0;
+    const userLosses = authAccount?.defaultLosses ?? 0;
+    const realAccounts = Object.values(db.accounts);
+    const currentInstalls = Math.max(LEAGUE_CURRENT_INSTALLS, realAccounts.length);
+    const baseRows = realAccounts.map((acc) => {
+      ensureAccountProgressDefaults(acc);
+      const pts = acc.leaguePoints?.[period] ?? 0;
+      const wins = acc.defaultWins ?? 0;
+      const losses = acc.defaultLosses ?? 0;
+      const isMe = Boolean(authAccount && acc.userId === authAccount.userId);
+      return {
+        name: isMe ? `${acc.displayName} (\u0634\u0645\u0627)` : acc.displayName,
+        handle: acc.handle,
+        points: pts,
+        shelems: 0,
+        winRate: wins + losses > 0 ? Math.round(wins / (wins + losses) * 100) : 0,
+        prizeUsdt: 0,
+        isVip: acc.isVip,
+        isMe
+      };
+    }).sort((a, b) => b.points - a.points).slice(0, 50).map((row, idx) => ({
+      rank: idx + 1,
+      ...row,
+      prizeUsdt: idx === 0 ? prizeMap[period] : idx === 1 ? Math.round(prizeMap[period] * 0.5) : idx === 2 ? Math.round(prizeMap[period] * 0.3) : 0
+    }));
+    const myRank = baseRows.find((r) => r.isMe)?.rank ?? 0;
+    res.json({
+      schemaVersion: "1.0.0",
+      updatedAt: Date.now(),
+      period,
+      seasonId: seasonIdMap[period],
+      title: titleMap[period],
+      subtitle: subtitleMap[period],
+      prizeUsdt: prizeMap[period],
+      secondsLeft: secondsMap[period],
+      theme: {
+        accentColor: period === "seasonal" ? "#2dd4bf" : period === "monthly" ? "#fbbf24" : "#f5d87d",
+        highlightColor: "#145340",
+        badgeBg: "rgba(212, 175, 55, 0.16)"
+      },
+      announcement: {
+        visible: true,
+        title: "\u0627\u0637\u0644\u0627\u0639\u06CC\u0647 \u0634\u0631\u0648\u0639 \u0644\u06CC\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062C\u0627\u06CC\u0632\u0647\u200C\u062F\u0627\u0631",
+        body: "\u067E\u0633 \u0627\u0632 \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u06F1\u06F0,\u06F0\u06F0\u06F0 \u0646\u0635\u0628 \u0628\u0627\u0632\u06CC\u060C \u0644\u06CC\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062C\u0627\u06CC\u0632\u0647\u200C\u062F\u0627\u0631 (\u06F5\u06F0\u060C \u06F1\u06F0\u06F0 \u0648 \u06F2\u06F0\u06F0 \u062A\u062A\u0631) \u0634\u0631\u0648\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0647\u0645\u200C\u0627\u06A9\u0646\u0648\u0646 \u0628\u0627 \u0628\u0627\u0632\u06CC \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0648 \u0627\u0641\u0632\u0627\u06CC\u0634 \u0627\u0645\u062A\u06CC\u0627\u0632 \u062E\u0648\u062F \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0634\u0627\u0646\u0633\u200C\u062A\u0627\u0646 \u0631\u0627 \u0628\u0631\u0627\u06CC \u0628\u0631\u062F\u0646 \u062F\u0631 \u0644\u06CC\u06AF\u200C\u0647\u0627 \u0628\u0627\u0644\u0627 \u0628\u0628\u0631\u06CC\u062F."
+      },
+      milestone: {
+        visible: true,
+        label: "\u067E\u06CC\u0634\u0631\u0641\u062A \u062A\u0627 \u0634\u0631\u0648\u0639 \u062C\u0648\u0627\u06CC\u0632 \u0646\u0642\u062F\u06CC \u0644\u06CC\u06AF",
+        currentInstalls,
+        targetInstalls: LEAGUE_INSTALL_TARGET
+      },
+      tabs: [
+        { id: "weekly", label: "\u0647\u0641\u062A\u06AF\u06CC", prizeUsdt: 50 },
+        { id: "monthly", label: "\u0645\u0627\u0647\u0627\u0646\u0647", prizeUsdt: 100 },
+        { id: "seasonal", label: "\u0641\u0635\u0644\u06CC", prizeUsdt: 200 }
+      ],
+      sections: [
+        { id: "announcement", visible: true, order: 1 },
+        { id: "milestone", visible: true, order: 2 },
+        { id: "hero_prize", visible: true, order: 3 },
+        { id: "my_status", visible: true, order: 4 },
+        { id: "tiers", visible: true, order: 5 },
+        { id: "leaderboard", visible: true, order: 6 }
+      ],
+      tiers: [
+        { name: "\u062A\u0627\u0632\u0647\u200C\u06A9\u0627\u0631", img: "/assets/league-rookie-cut.png", range: "\u06F0 - \u06F1\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0646\u0642\u0631\u0647\u200C\u0627\u06CC", img: "/assets/league-silver-cut.png", range: "\u06F1\u06F0\u06F0 - \u06F3\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0637\u0644\u0627\u06CC\u06CC", img: "/assets/league-gold-cut.png", range: "\u06F3\u06F0\u06F0 - \u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u067E\u0644\u0627\u062A\u06CC\u0646\u06CC\u0648\u0645", img: "/assets/league-platinum-cut.png", range: "+\u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0627\u0641\u0633\u0627\u0646\u0647\u200C\u0627\u06CC", img: "/assets/league-legend-cut.png", range: "+\u06F1,\u06F5\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" }
+      ],
+      myStats: {
+        rank: myRank,
+        points: userPoints,
+        defaultWins: userWins,
+        defaultLosses: userLosses
+      },
+      leaderboard: baseRows
+    });
+  });
+  app.get("/api/market/config", (_req, res) => {
+    res.json({
+      schemaVersion: "1.0.0",
+      updatedAt: Date.now(),
+      title: "\u0645\u0627\u0631\u06A9\u062A \u0648 \u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 / \u062A\u062A\u0631",
+      subtitle: `\u0647\u0631 ${COINS_PER_USDT.toLocaleString("en-US")} \u0633\u06A9\u0647 = \u06F1 \u062A\u062A\u0631 = ${TOMAN_PER_USDT.toLocaleString("en-US")} \u062A\u0648\u0645\u0627\u0646`,
+      defaultTab: "store",
+      adRewardCoins: AD_REWARD_COINS,
+      theme: {
+        accentColor: "#f5d87d",
+        highlightBg: "rgba(20, 83, 64, 0.92)",
+        bannerBorder: "rgba(212, 175, 55, 0.45)"
+      },
+      tabs: {
+        storeLabel: "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u0631\u0633\u0645\u06CC \u0628\u0627\u0632\u06CC",
+        p2pLabel: "\u0628\u0627\u0632\u0627\u0631 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 (P2P)",
+        p2pEnabled: true
+      },
+      banner: {
+        visible: true,
+        badge: "\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0648\u06CC\u0698\u0647",
+        title: "\u0634\u0627\u0631\u0698 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0627 \u062F\u0631\u06AF\u0627\u0647 \u0634\u062A\u0627\u0628 \u06CC\u0627 \u062A\u062A\u0631 \u0628\u062F\u0648\u0646 \u06A9\u0627\u0631\u0645\u0632\u062F",
+        subtitle: "\u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0633\u06A9\u0647 \u0648 \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0639\u06CC\u0646\u06A9 \u0632\u0646\u062F\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.",
+        ctaLabel: "\u0634\u0627\u0631\u0698 \u0631\u06CC\u0627\u0644\u06CC \u0634\u062A\u0627\u0628",
+        ctaAction: "FIAT"
+      },
+      sections: [
+        { id: "banner", visible: true, order: 1 },
+        {
+          id: "vip_packs",
+          visible: true,
+          order: 2,
+          title: "\u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0639\u0636\u0648\u06CC\u062A VIP (\u06A9\u0627\u0631\u0645\u0632\u062F \u06F1\u066A \u0645\u06CC\u0632\u0647\u0627)"
+        },
+        {
+          id: "coin_packs",
+          visible: true,
+          order: 3,
+          title: "\u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 \u0648 \u062A\u062A\u0631 (\u0646\u0631\u062E \u0631\u0633\u0645\u06CC)"
+        },
+        {
+          id: "ar_preview",
+          visible: true,
+          order: 4,
+          title: "\u062A\u0633\u062A \u0632\u0646\u062F\u0647 \u0639\u06CC\u0646\u06A9 \u0631\u0648\u06CC \u062F\u0648\u0631\u0628\u06CC\u0646"
+        },
+        {
+          id: "eyewear",
+          visible: true,
+          order: 5,
+          title: "\u0639\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u0632\u0646\u062F\u0647 \u062F\u0648\u0631\u0628\u06CC\u0646"
+        },
+        {
+          id: "card_backs",
+          visible: true,
+          order: 6,
+          title: "\u0637\u0631\u062D\u200C\u0647\u0627\u06CC \u067E\u0634\u062A \u0648\u0631\u0642 \u0634\u0644\u0645"
+        }
+      ],
+      vipPacks: Object.values(VIP_PACK_CATALOG),
+      coinPacks: [
+        { id: "pack_sm", title: "\u06A9\u06CC\u0633\u0647 \u06F5\u06F0\u06F0 \u0633\u06A9\u0647", coins: 500, usdtCost: 0.5 },
+        {
+          id: "pack_md",
+          title: "\u0635\u0646\u062F\u0648\u0642 \u06F1,\u06F0\u06F0\u06F0 \u0633\u06A9\u0647 (\u06F1 \u062F\u0644\u0627\u0631)",
+          coins: 1e3,
+          usdtCost: 1,
+          badge: "\u0645\u062D\u0628\u0648\u0628",
+          highlight: true
+        },
+        { id: "pack_lg", title: "\u062E\u0632\u0627\u0646\u0647 \u06F2,\u06F5\u06F0\u06F0 \u0633\u06A9\u0647", coins: 2500, usdtCost: 2.5 },
+        { id: "pack_xl", title: "\u06AF\u0646\u062C\u06CC\u0646\u0647 \u06F5,\u06F0\u06F0\u06F0 \u0633\u06A9\u0647", coins: 5e3, usdtCost: 5, badge: "VIP" }
+      ],
+      skins: [
+        {
+          id: "none",
+          name: "\u0628\u062F\u0648\u0646 \u0639\u06CC\u0646\u06A9",
+          description: "\u0646\u0645\u0627\u06CC\u0634 \u062A\u0635\u0648\u06CC\u0631 \u062E\u0627\u0645 \u0648 \u0637\u0628\u06CC\u0639\u06CC \u062F\u0648\u0631\u0628\u06CC\u0646 \u0634\u0645\u0627",
+          priceCoins: 0,
+          vipOnly: false
+        },
+        {
+          id: "gold_shades",
+          name: "\u0639\u06CC\u0646\u06A9 \u0637\u0644\u0627\u06CC\u06CC \u0634\u0627\u0647",
+          description: "\u0641\u0631\u06CC\u0645 \u0637\u0644\u0627\u06CC\u06CC \u06A9\u0644\u0627\u0633\u06CC\u06A9 \u0647\u0645\u0627\u0647\u0646\u06AF \u0628\u0627 \u062D\u0631\u06A9\u062A \u0633\u0631 \u0648 \u0686\u0634\u0645",
+          priceCoins: 0,
+          vipOnly: false
+        },
+        {
+          id: "thug_glasses",
+          name: "\u0639\u06CC\u0646\u06A9 \u067E\u06CC\u06A9\u0633\u0644\u06CC \u0645\u0634\u06A9\u06CC",
+          description: "\u0627\u0633\u062A\u0627\u06CC\u0644 \u0628\u0627\u062D\u0627\u0644 \u0648 \u067E\u06CC\u06A9\u0633\u0644\u06CC \u0628\u0631\u0627\u06CC \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0642\u0627\u0628\u062A\u06CC",
+          priceCoins: 0,
+          vipOnly: false
+        },
+        {
+          id: "heart_glasses",
+          name: "\u0639\u06CC\u0646\u06A9 \u0642\u0644\u0628\u06CC \u0642\u0631\u0645\u0632",
+          description: "\u0639\u06CC\u0646\u06A9 \u0634\u06CC\u06A9 \u0648 \u0641\u0627\u0646\u062A\u0632\u06CC \u0648\u06CC\u0698\u0647 \u0686\u062A \u062A\u0635\u0648\u06CC\u0631\u06CC",
+          priceCoins: 0,
+          vipOnly: false
+        },
+        {
+          id: "cyber_visor",
+          name: "\u0648\u06CC\u0632\u0648\u0631 \u0646\u0626\u0648\u0646\u06CC \u0622\u06CC\u0646\u062F\u0647",
+          description: "\u0639\u06CC\u0646\u06A9 \u0641\u06CC\u0631\u0648\u0632\u0647\u200C\u0627\u06CC \u062F\u0631\u062E\u0634\u0627\u0646 \u0628\u0627 \u0627\u0641\u06A9\u062A \u0644\u06CC\u0632\u0631\u06CC \u0632\u0646\u062F\u0647",
+          priceCoins: 250,
+          vipOnly: true,
+          badge: "\u062C\u062F\u06CC\u062F"
+        }
+      ]
+    });
+  });
+  app.post("/api/leagues/claim-reward", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const { seasonId = "winter_1405", prizeUsdt = 50, bonusCoins = 1e3 } = req.body;
+      if (!SEASON_ID_REGEX.test(seasonId)) {
+        res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u0641\u0635\u0644 \u0644\u06CC\u06AF \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      if (db.claimedLeagueByUser[account.userId] === seasonId) {
+        res.status(409).json({ error: "\u067E\u0627\u062F\u0627\u0634 \u0627\u06CC\u0646 \u062F\u0648\u0631\u0647 \u0644\u06CC\u06AF \u0642\u0628\u0644\u0627\u064B \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0634\u0645\u0627 \u0648\u0627\u0631\u06CC\u0632 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+        return;
+      }
+      const safeUsdt = Math.max(0, Math.min(MAX_LEAGUE_USDT, Number(prizeUsdt) || 0));
+      const safeCoins = Math.max(0, Math.min(MAX_LEAGUE_COINS, Math.round(Number(bonusCoins) || 0)));
+      db.claimedLeagueByUser[account.userId] = seasonId;
+      if (safeUsdt > 0) {
+        appendDoubleEntryTx({
+          type: "LEAGUE_PRIZE",
+          titleFa: "\u067E\u0627\u062F\u0627\u0634 \u062A\u062A\u0631\u06CC \u0631\u062A\u0628\u0647\u200C\u0628\u0646\u062F\u06CC \u0644\u06CC\u06AF \u0642\u0647\u0631\u0645\u0627\u0646\u0627\u0646",
+          asset: "USDT",
+          amount: safeUsdt,
+          fromAccount: "LEAGUE_POOL",
+          toAccount: account.userId,
+          note: `\u0641\u0635\u0644 ${seasonId}`
+        });
+      }
+      if (safeCoins > 0) {
+        appendDoubleEntryTx({
+          type: "LEAGUE_PRIZE",
+          titleFa: "\u0633\u06A9\u0647 \u0627\u0641\u062A\u062E\u0627\u0631 \u067E\u0627\u06CC\u0627\u0646 \u0647\u0641\u062A\u0647 \u0644\u06CC\u06AF",
+          asset: "COINS",
+          amount: safeCoins,
+          fromAccount: "LEAGUE_POOL",
+          toAccount: account.userId,
+          note: `\u0641\u0635\u0644 ${seasonId}`
+        });
+      }
+      res.json({
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u062F\u0631\u06CC\u0627\u0641\u062A \u062C\u0627\u06CC\u0632\u0647 \u0644\u06CC\u06AF" });
+    }
+  });
+  app.post("/api/contacts/match", requireAuth, (req, res) => {
+    const { contacts } = req.body;
+    if (!Array.isArray(contacts)) {
+      res.status(400).json({ error: "\u0644\u06CC\u0633\u062A \u0645\u062E\u0627\u0637\u0628\u06CC\u0646 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+      return;
+    }
+    const accountsList = Object.values(db.accounts);
+    const myAccount = req.authAccount;
+    const foundIds = new Set(myAccount.contactUserIds || []);
+    const matched = contacts.map((c, idx) => {
+      const cleanPhone = normalizePhone(c.phone || "");
+      const registered = accountsList.find((acc) => acc.phone && normalizePhone(acc.phone) === cleanPhone);
+      if (registered && registered.userId !== myAccount.userId) {
+        foundIds.add(registered.userId);
+      }
+      return {
+        id: c.id || `cnt_${idx}_${Date.now()}`,
+        name: c.name || (registered ? registered.displayName : "\u0645\u062E\u0627\u0637\u0628"),
+        phone: c.phone || cleanPhone,
+        isRegistered: Boolean(registered),
+        userHandle: registered?.handle,
+        userLevel: registered ? registered.isVip ? 26 : 16 : void 0
+      };
+    });
+    myAccount.contactUserIds = Array.from(foundIds).slice(-500);
+    saveDb(db);
+    res.json({ contacts: matched });
+  });
+  app.post("/api/bot/bid", (req, res) => {
+    try {
+      const { hand, jokerMode = true, context } = req.body;
+      if (!Array.isArray(hand) || hand.length === 0 || hand.length > 18) {
+        res.status(400).json({ error: "\u0622\u0631\u0627\u06CC\u0647 \u06A9\u0627\u0631\u062A\u200C\u0647\u0627\u06CC \u062F\u0633\u062A \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      const decision = evaluateProHandStrength(hand, Boolean(jokerMode), context);
+      res.json(decision);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u0632\u0627\u06CC\u062F\u0647" });
+    }
+  });
+  app.post("/api/bot/kitty-discard", (req, res) => {
+    try {
+      const { mergedHand, jokerMode = true } = req.body;
+      if (!Array.isArray(mergedHand) || mergedHand.length < 16 || mergedHand.length > 18) {
+        res.status(400).json({ error: "\u062A\u0639\u062F\u0627\u062F \u0628\u0631\u06AF\u200C\u0647\u0627\u06CC \u0632\u0645\u06CC\u0646 \u0648 \u062F\u0633\u062A \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+      const result = chooseProBotKittyDiscards(mergedHand, Boolean(jokerMode));
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0627\u0631\u062A \u0632\u0645\u06CC\u0646" });
+    }
+  });
+  app.post("/api/bot/play-card", (req, res) => {
+    try {
+      const { hand, trick, trumpSuit, seat, jokerMode = true, context } = req.body;
+      if (!Array.isArray(hand) || hand.length === 0 || !Array.isArray(trick) || typeof seat !== "number") {
+        res.status(400).json({ error: "\u0648\u0631\u0648\u062F\u06CC \u062A\u0635\u0645\u06CC\u0645\u200C\u06AF\u06CC\u0631\u06CC \u0631\u0628\u0627\u062A \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+        return;
+      }
+      const card = chooseProAiCard(hand, trick, trumpSuit ?? null, seat, Boolean(jokerMode), context);
+      res.json({ card });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0628\u0631\u06AF \u0631\u0628\u0627\u062A" });
+    }
+  });
+  app.get("/api/tables/public", (_req, res) => {
+    pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+    const publicTables = Object.values(db.tables).filter((t) => Boolean(t.isPublic)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30).map(sanitizeTableForClient);
+    res.json({ tables: publicTables });
+  });
+  app.post("/api/tables/create", requireAuth, financeRateLimit, (req, res) => {
+    try {
+      const account = req.authAccount;
+      const {
+        title,
+        mediaMode = "OPTIONAL",
+        jokerMode = true,
+        targetScore = 500,
+        currencyMode = "COINS",
+        entryCoins = 50,
+        entryUsdt = 1,
+        antiCheat = false,
+        isPublic = false,
+        password
+      } = req.body;
+      const cleanIsPublic = Boolean(isPublic);
+      const cleanTitle = (title || (cleanIsPublic ? "\u0645\u06CC\u0632 \u0639\u0645\u0648\u0645\u06CC \u0634\u0627\u0647" : "\u0645\u06CC\u0632 \u062E\u0635\u0648\u0635\u06CC \u0634\u0627\u0647")).trim().slice(0, 48);
+      const validTarget = Math.max(165, Math.min(2e3, Math.round(Number(targetScore) || 500)));
+      const cleanCoins = Math.max(0, Math.round(Number(entryCoins) || 0));
+      const cleanUsdt = Math.max(0, Math.round((Number(entryUsdt) || 0) * 100) / 100);
+      const useAntiCheat = Boolean(antiCheat);
+      const ANTI_CHEAT_FEE = 1;
+      if (currencyMode === "COINS" && cleanCoins <= 0) {
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0631\u0648\u062F\u06CC \u0633\u06A9\u0647 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      if (currencyMode === "USDT" && cleanUsdt <= 0) {
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0631\u0648\u062F\u06CC \u062A\u062A\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      if (currencyMode === "EITHER" && (cleanCoins <= 0 || cleanUsdt <= 0)) {
+        res.status(400).json({ error: "\u062F\u0631 \u062D\u0627\u0644\u062A \u0645\u0639\u0627\u062F\u0644 \u0647\u0631 \u062F\u0648 \u0645\u0628\u0644\u063A \u0633\u06A9\u0647 \u0648 \u062A\u062A\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      if (useAntiCheat) {
+        if (account.usdt < ANTI_CHEAT_FEE) {
+          res.status(400).json({
+            error: "\u0628\u0631\u0627\u06CC \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A \u0648 \u0630\u062E\u06CC\u0631\u0647 \u0641\u06CC\u0644\u0645 \u0628\u0627\u0632\u06CC \u062D\u062F\u0627\u0642\u0644 \u06F1 \u062A\u062A\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC \u0644\u0627\u0632\u0645 \u0627\u0633\u062A."
+          });
+          return;
+        }
+        appendDoubleEntryTx({
+          type: "ANTI_CHEAT_FEE",
+          titleFa: `\u0647\u0632\u06CC\u0646\u0647 \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A \u0648 \u0636\u0628\u0637 \u0648\u06CC\u062F\u06CC\u0648 \u0645\u06CC\u0632 ${cleanTitle}`,
+          asset: "USDT",
+          amount: ANTI_CHEAT_FEE,
+          fromAccount: account.userId,
+          toAccount: "SUPPORT_VAULT",
+          note: "\u0630\u062E\u06CC\u0631\u0647 \u0641\u06CC\u0644\u0645 \u0628\u0627\u0632\u06CC + \u0628\u0631\u0631\u0633\u06CC \u062A\u0642\u0644\u0628 (\u06F2\u06F5\u066A \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC / \u06F7\u06F5\u066A \u062F\u0648 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0633\u0627\u0644\u0645 + \u0628\u0646 \u0645\u062A\u062E\u0644\u0641)"
+        });
+      }
+      let inviteCode = "";
+      for (let i = 0; i < 8; i++) {
+        const candidate = `SHLM-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+        if (!db.tables[candidate]) {
+          inviteCode = candidate;
+          break;
+        }
+      }
+      if (!inviteCode) {
+        inviteCode = `SHLM-${Date.now().toString().slice(-4)}`;
+      }
+      const rawPassword = !cleanIsPublic && password?.trim() ? password.trim().slice(0, 64) : "";
+      const table = {
+        id: `tbl_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        inviteCode,
+        hostUserId: account.userId,
+        hostHandle: account.handle,
+        title: cleanTitle,
+        mediaMode: mediaMode === "REQUIRED" || mediaMode === "OFF" ? mediaMode : "OPTIONAL",
+        jokerMode: Boolean(jokerMode),
+        targetScore: validTarget,
+        currencyMode: currencyMode === "USDT" || currencyMode === "EITHER" ? currencyMode : "COINS",
+        entryCoins: cleanCoins,
+        entryUsdt: cleanUsdt,
+        antiCheat: useAntiCheat,
+        antiCheatFeeUsdt: useAntiCheat ? ANTI_CHEAT_FEE : 0,
+        isPublic: cleanIsPublic,
+        passwordHash: rawPassword ? hashSecret(rawPassword) : void 0,
+        createdAt: Date.now()
+      };
+      db.tables[inviteCode] = table;
+      saveDb(db);
+      res.json({
+        table: sanitizeTableForClient(table),
+        coins: account.coins,
+        usdt: account.usdt,
+        transactions: getUserTransactionsView(account.userId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u06CC\u062C\u0627\u062F \u0645\u06CC\u0632" });
+    }
+  });
+  app.post("/api/tables/join", requireAuth, (req, res) => {
+    const { code, password } = req.body;
+    const cleanCode = (code || "").trim().toUpperCase();
+    const table = db.tables[cleanCode];
+    if (!table) {
+      res.status(404).json({ error: "\u0645\u06CC\u0632 \u0628\u0627 \u0627\u06CC\u0646 \u06A9\u062F \u062F\u0639\u0648\u062A \u062F\u0631 \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const candidate = (password || "").trim();
+    if (table.passwordHash) {
+      if (!candidate || !verifySecret(candidate, table.passwordHash)) {
+        res.status(403).json({ error: "\u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0645\u06CC\u0632 \u0635\u062D\u06CC\u062D \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+    } else if (table.password) {
+      const a = Buffer.from(table.password);
+      const b = Buffer.from(candidate);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(403).json({ error: "\u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0645\u06CC\u0632 \u0635\u062D\u06CC\u062D \u0646\u06CC\u0633\u062A." });
+        return;
+      }
+    }
+    res.json({
+      table: sanitizeTableForClient(table)
+    });
+  });
+  app.post("/api/cheat-reports", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const {
+      matchId,
+      videoAuditId,
+      tableName,
+      suspectName,
+      reason,
+      antiCheatMatch = true
+    } = req.body;
+    const cleanReason = (reason || "").trim();
+    if (cleanReason.length < 6) {
+      res.status(400).json({ error: "\u0644\u0637\u0641\u0627\u064B \u0634\u0631\u062D \u062A\u062E\u0644\u0641 \u06CC\u0627 \u062A\u0628\u0627\u0646\u06CC \u0631\u0627 \u0628\u0627 \u062C\u0632\u0626\u06CC\u0627\u062A \u0628\u06CC\u0634\u062A\u0631 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F." });
+      return;
+    }
+    const report = {
+      id: `REP-${Date.now().toString().slice(-6)}`,
+      reporterUserId: account.userId,
+      reporterHandle: account.handle,
+      matchId: (matchId || "live").trim(),
+      videoAuditId: (videoAuditId || "VID-LIVE-AUDIT").trim(),
+      tableName: (tableName || "\u0645\u06CC\u0632 \u0634\u0644\u0645").trim(),
+      suspectName: (suspectName || "\u062D\u0631\u06CC\u0641 \u0633\u0631 \u0645\u06CC\u0632").trim(),
+      reason: cleanReason.slice(0, 500),
+      antiCheatMatch: Boolean(antiCheatMatch),
+      status: "PENDING_SUPPORT_REVIEW",
+      penaltyPolicy: "\u062F\u0631 \u0635\u0648\u0631\u062A \u0627\u062D\u0631\u0627\u0632 \u062A\u0642\u0644\u0628: \u0628\u0646 \u062D\u0633\u0627\u0628 \u0645\u062A\u0642\u0644\u0628 + \u06F2\u06F5\u066A \u067E\u0627\u062A \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC + \u06F7\u06F5\u066A \u067E\u0627\u062A \u0628\u06CC\u0646 \u062F\u0648 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0633\u0627\u0644\u0645",
+      createdAt: Date.now()
+    };
+    db.cheatReports.push(report);
+    saveDb(db);
+    res.json({
+      report,
+      message: "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0642\u0644\u0628 \u0648 \u0641\u06CC\u0644\u0645 \u0628\u0627\u0632\u06CC \u0628\u0631\u0627\u06CC \u062A\u06CC\u0645 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0627\u0631\u0633\u0627\u0644 \u0634\u062F."
+    });
+  });
+  app.post("/api/user/privacy", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const {
+      allowFriendSpectate,
+      privacyHidePhone,
+      privacyHideEmail,
+      privacyHideFullName,
+      invitePolicy,
+      inviteNotifyPolicy
+    } = req.body;
+    if (typeof allowFriendSpectate === "boolean") account.allowFriendSpectate = allowFriendSpectate;
+    if (typeof privacyHidePhone === "boolean") account.privacyHidePhone = privacyHidePhone;
+    if (typeof privacyHideEmail === "boolean") account.privacyHideEmail = privacyHideEmail;
+    if (typeof privacyHideFullName === "boolean") account.privacyHideFullName = privacyHideFullName;
+    if (typeof invitePolicy === "string" && ["EVERYONE", "CONTACTS", "FRIENDS", "NOBODY"].includes(invitePolicy)) {
+      account.invitePolicy = invitePolicy;
+    }
+    if (typeof inviteNotifyPolicy === "string" && ["EVERYONE", "CONTACTS", "FRIENDS", "NEVER"].includes(inviteNotifyPolicy)) {
+      account.inviteNotifyPolicy = inviteNotifyPolicy;
+    }
+    saveDb(db);
+    res.json({
+      allowFriendSpectate: account.allowFriendSpectate ?? true,
+      privacyHidePhone: account.privacyHidePhone ?? true,
+      privacyHideEmail: account.privacyHideEmail ?? true,
+      privacyHideFullName: account.privacyHideFullName ?? true,
+      invitePolicy: account.invitePolicy || "EVERYONE",
+      inviteNotifyPolicy: account.inviteNotifyPolicy || "EVERYONE"
+    });
+  });
+  app.post("/api/user/profile", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const { handle, displayName, bio, phone, avatarUrl } = req.body || {};
+    if (typeof handle === "string" && handle.trim()) {
+      const clean = handle.trim();
+      const nextHandle = clean.startsWith("@") ? clean : `@${clean}`;
+      if (!HANDLE_REGEX.test(nextHandle)) {
+        res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0627\u06CC\u062F \u06F5 \u062A\u0627 \u06F2\u06F4 \u06A9\u0627\u0631\u0627\u06A9\u062A\u0631 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC\u060C \u0639\u062F\u062F \u06CC\u0627 _ \u0628\u0627\u0634\u062F." });
+        return;
+      }
+      const nextKey = nextHandle.toLowerCase();
+      const prevKey = account.handle.toLowerCase();
+      const existingOwnerId = db.handleIndex[nextKey];
+      if (existingOwnerId && existingOwnerId !== account.userId) {
+        res.status(409).json({ error: "\u0627\u06CC\u0646 \u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC (@handle) \u0642\u0628\u0644\u0627\u064B \u062A\u0648\u0633\u0637 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u062F\u06CC\u06AF\u0631\u06CC \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A." });
+        return;
+      }
+      if (prevKey !== nextKey) {
+        if (db.handleIndex[prevKey] === account.userId) {
+          delete db.handleIndex[prevKey];
+        }
+        account.handle = nextHandle;
+        db.handleIndex[nextKey] = account.userId;
+      } else {
+        account.handle = nextHandle;
+        db.handleIndex[nextKey] = account.userId;
+      }
+    }
+    if (typeof displayName === "string" && displayName.trim()) {
+      account.displayName = displayName.trim().slice(0, 40);
+    }
+    if (typeof bio === "string") {
+      account.bio = bio.trim().slice(0, 160);
+    }
+    if (typeof phone === "string") {
+      const trimmedPhone = phone.trim();
+      const nextNorm = trimmedPhone ? normalizePhone(trimmedPhone) : "";
+      const prevNorm = account.phone ? normalizePhone(account.phone) : "";
+      if (nextNorm !== prevNorm) {
+        account.phone = nextNorm || void 0;
+        account.phoneVerified = false;
+      }
+    }
+    if (typeof avatarUrl === "string" && avatarUrl.trim()) {
+      const trimmed = avatarUrl.trim().slice(0, 300);
+      if (trimmed.startsWith("/")) {
+        account.avatarUrl = trimmed;
+      } else {
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            account.avatarUrl = trimmed;
+          }
+        } catch {
+        }
+      }
+    }
+    account.lastActiveAt = Date.now();
+    saveDb(db);
+    const vipActive = isAccountVipActive(account);
+    res.json({
+      ok: true,
+      account: {
+        userId: account.userId,
+        handle: account.handle,
+        displayName: account.displayName,
+        bio: account.bio || "",
+        avatarUrl: account.avatarUrl,
+        phone: account.phone || "",
+        phoneVerified: Boolean(account.phoneVerified),
+        walletAddress: account.walletAddress,
+        coins: account.coins,
+        usdt: account.usdt,
+        isVip: vipActive,
+        vipExpiresAt: account.vipExpiresAt ?? null,
+        gamesPlayed: (account.defaultWins || 0) + (account.defaultLosses || 0),
+        wins: account.defaultWins || 0,
+        losses: account.defaultLosses || 0,
+        shelemCount: account.shelemCount || 0,
+        allowFriendSpectate: account.allowFriendSpectate ?? true,
+        invitePolicy: account.invitePolicy || "EVERYONE",
+        inviteNotifyPolicy: account.inviteNotifyPolicy || "EVERYONE",
+        ...serializeAccountProgress(account)
+      }
+    });
+  });
+  app.get("/api/friends/:handle/live", requireAuth, (req, res) => {
+    const rawHandle = decodeURIComponent(req.params.handle || "").trim();
+    const normalized = rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`;
+    const targetId = db.handleIndex[normalized.toLowerCase()];
+    const targetAcc = targetId ? db.accounts[targetId] : void 0;
+    if (!targetAcc) {
+      res.status(404).json({
+        allowed: false,
+        error: "\u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u062F\u0631 \u062D\u0627\u0644 \u062D\u0627\u0636\u0631 \u062F\u0631 \u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u06CC\u0627 \u062F\u0631 \u0628\u0627\u0632\u06CC \u0632\u0646\u062F\u0647 \u0646\u06CC\u0633\u062A."
+      });
+      return;
+    }
+    if (targetAcc.allowFriendSpectate === false) {
+      res.status(403).json({
+        allowed: false,
+        error: "\u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0646\u0645\u0627\u06CC\u0634 \u0628\u0627\u0632\u06CC \u0632\u0646\u062F\u0647 \u0628\u0647 \u062F\u0648\u0633\u062A\u0627\u0646 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062D\u0631\u06CC\u0645 \u062E\u0635\u0648\u0635\u06CC \u0628\u0633\u062A\u0647 \u0627\u0633\u062A."
+      });
+      return;
+    }
+    let liveMatch = Array.from(liveMatches.values()).find(
+      (m) => m.status === "active" && m.seats.some((s) => s.userId === targetAcc.userId)
+    );
+    if (!liveMatch) {
+      const playingRoom = Object.values(db.rooms).find(
+        (r) => r.status === "playing" && r.seats.some((s) => s.userId === targetAcc.userId)
+      );
+      if (playingRoom) {
+        liveMatch = ensureLiveMatchForRoom(playingRoom) || void 0;
+      }
+    }
+    if (!liveMatch) {
+      res.status(404).json({
+        allowed: false,
+        error: "\u0627\u06CC\u0646 \u062F\u0648\u0633\u062A \u062F\u0631 \u062D\u0627\u0644 \u062D\u0627\u0636\u0631 \u0631\u0648\u06CC \u0645\u06CC\u0632 \u0641\u0639\u0627\u0644\u06CC \u0646\u06CC\u0633\u062A."
+      });
+      return;
+    }
+    const friendAbsSeat = Math.max(
+      0,
+      liveMatch.seats.findIndex((s) => s.userId === targetAcc.userId)
+    );
+    const toRel = (abs) => (abs - friendAbsSeat + 4) % 4;
+    const friendTeamIsA = friendAbsSeat % 2 === 0;
+    const nowMs = Date.now();
+    res.json({
+      allowed: true,
+      snapshot: {
+        matchId: liveMatch.roomId,
+        friendName: targetAcc.displayName,
+        friendHandle: targetAcc.handle,
+        tableTitle: liveMatch.title,
+        jokerMode: liveMatch.jokerMode,
+        antiCheat: liveMatch.antiCheat,
+        targetScore: liveMatch.targetScore,
+        phase: liveMatch.phase,
+        trumpSuit: liveMatch.trumpSuit,
+        bidderName: liveMatch.bidderSeat !== null ? liveMatch.seats[liveMatch.bidderSeat]?.name || "\u062D\u0627\u06A9\u0645" : "\u2014",
+        currentBid: liveMatch.currentBid,
+        trickNumber: liveMatch.tricksPlayed + 1,
+        scoreTeamA: friendTeamIsA ? liveMatch.scoreTeamA : liveMatch.scoreTeamB,
+        scoreTeamB: friendTeamIsA ? liveMatch.scoreTeamB : liveMatch.scoreTeamA,
+        cumulativeA: friendTeamIsA ? liveMatch.cumulativeA : liveMatch.cumulativeB,
+        cumulativeB: friendTeamIsA ? liveMatch.cumulativeB : liveMatch.cumulativeA,
+        seats: [0, 1, 2, 3].map((rel) => {
+          const s = liveMatch.seats[(friendAbsSeat + rel) % 4];
+          const acc = db.accounts[s.userId];
+          const pingMs = acc?.pingUpdatedAt && nowMs - acc.pingUpdatedAt < 6e4 ? acc.pingMs : void 0;
+          return {
+            seat: rel,
+            name: s.name,
+            avatar: s.avatarUrl || `/assets/av-${s.seat % 3 + 1}.jpg`,
+            level: acc?.level ?? s.level ?? 0,
+            pingMs
+          };
+        }),
+        trickCards: liveMatch.trickCards.map((tc) => ({ seat: toRel(tc.seat), card: tc.card }))
+      }
+    });
+  });
+  const nowHm = () => {
+    const d = /* @__PURE__ */ new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const roomSeatView = (room, seat) => {
+    const acc = seat.userId ? db.accounts[seat.userId] : void 0;
+    const inv = seat.invitedUserId ? db.accounts[seat.invitedUserId] : void 0;
+    return {
+      seat: seat.seat,
+      userId: seat.userId || null,
+      name: acc ? acc.displayName : "",
+      handle: acc ? acc.handle : "",
+      avatarUrl: acc?.avatarUrl || "",
+      level: acc ? acc.level ?? 0 : 0,
+      isVip: acc ? Boolean(acc.isVip) : false,
+      ready: Boolean(seat.ready),
+      invitedUserId: seat.invitedUserId || null,
+      invitedBy: seat.invitedBy || null,
+      invitedName: inv ? inv.displayName : "",
+      invitedHandle: inv ? inv.handle : ""
+    };
+  };
+  const roomView = (room) => ({
+    id: room.id,
+    tierId: room.tierId,
+    title: room.title,
+    entryCoins: room.entryCoins,
+    entryUsdt: room.entryUsdt,
+    currency: room.currency,
+    isPractice: room.isPractice,
+    isPrivate: Boolean(room.isPrivate),
+    inviteCode: room.inviteCode,
+    hostUserId: room.hostUserId,
+    seatInviters: room.seatInviters || {},
+    status: room.status,
+    seats: room.seats.map((s) => roomSeatView(room, s)),
+    messages: (room.messages || []).slice(-40),
+    occupied: room.seats.filter((s) => s.userId).length,
+    createdAt: room.createdAt
+  });
+  const appendRoomLog = (room, entry) => {
+    if (!room.messages) room.messages = [];
+    room.messages.push({
+      id: `rm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      ...entry,
+      time: nowHm()
+    });
+    if (room.messages.length > 60) {
+      room.messages.splice(0, room.messages.length - 60);
+    }
+  };
+  const pushNotification = (userId, n) => {
+    const notif = {
+      id: `ntf_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      userId,
+      ...n,
+      createdAt: Date.now(),
+      read: false
+    };
+    db.notifications.push(notif);
+    if (db.notifications.length > 2e3) {
+      db.notifications.splice(0, db.notifications.length - 2e3);
+    }
+    return notif;
+  };
+  const isFriendOf = (a, b) => Boolean(a.friends?.includes(b.userId) || b.friends?.includes(a.userId));
+  const isContactOf = (owner, other) => Boolean(owner.contactUserIds?.includes(other.userId));
+  const inviteAllowedByPolicy = (target, inviter) => {
+    const policy = target.invitePolicy || "EVERYONE";
+    if (policy === "NOBODY") return false;
+    if (policy === "EVERYONE") return true;
+    if (policy === "FRIENDS") return isFriendOf(target, inviter);
+    return isContactOf(target, inviter);
+  };
+  const notifyAllowedByPolicy = (target, inviter) => {
+    const policy = target.inviteNotifyPolicy || "EVERYONE";
+    if (policy === "NEVER") return false;
+    if (policy === "EVERYONE") return true;
+    if (policy === "FRIENDS") return isFriendOf(target, inviter);
+    return isContactOf(target, inviter);
+  };
+  const joinableSeatIndex = (room, userId) => {
+    if (room.status !== "waiting") return -1;
+    const mine = room.seats.find((s) => s.userId === userId);
+    if (mine) return mine.seat;
+    const reserved = room.seats.find((s) => !s.userId && s.invitedUserId === userId);
+    if (reserved) return reserved.seat;
+    const free = room.seats.find((s) => !s.userId && !s.invitedUserId);
+    return free ? free.seat : -1;
+  };
+  app.post("/api/rooms/enter", requireAuth, (req, res) => {
+    try {
+      pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+      const account = req.authAccount;
+      const body = req.body || {};
+      const tierId = String(body.tierId || "default").slice(0, 60);
+      const customTable = Object.values(db.tables).find(
+        (t) => t.id === tierId || body.inviteCode && t.inviteCode.toUpperCase() === String(body.inviteCode).trim().toUpperCase()
+      );
+      const derivedPrivate = customTable ? !Boolean(customTable.isPublic) : typeof body.isPrivate === "boolean" ? body.isPrivate : Boolean(body.inviteCode);
+      let room;
+      if (body.roomId) {
+        room = db.rooms[String(body.roomId)];
+        if (!room) {
+          res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+          return;
+        }
+      } else if (body.inviteCode && derivedPrivate) {
+        const code = String(body.inviteCode).trim().toUpperCase();
+        room = Object.values(db.rooms).find(
+          (r) => r.inviteCode.toUpperCase() === code && r.status !== "closed"
+        );
+      } else if (!body.createNew && !derivedPrivate) {
+        const code = body.inviteCode ? String(body.inviteCode).trim().toUpperCase() : "";
+        room = Object.values(db.rooms).filter(
+          (r) => !r.isPractice && !r.isPrivate && r.status === "waiting" && (r.tierId === tierId || code && r.inviteCode.toUpperCase() === code)
+        ).sort((a, b) => b.createdAt - a.createdAt).find((r) => joinableSeatIndex(r, account.userId) >= 0);
+      }
+      if (room) {
+        const seatIdx = joinableSeatIndex(room, account.userId);
+        if (seatIdx < 0) {
+          res.status(409).json({ error: "\u0627\u06CC\u0646 \u0645\u06CC\u0632 \u067E\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0628\u0627\u0632\u06CC \u0622\u0646 \u0634\u0631\u0648\u0639 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+          return;
+        }
+        const now2 = Date.now();
+        const seat = room.seats[seatIdx];
+        if (!seat.userId) {
+          if (seat.invitedBy && seat.invitedUserId === account.userId) {
+            if (!room.seatInviters) room.seatInviters = {};
+            room.seatInviters[account.userId] = seat.invitedBy;
+          }
+          seat.userId = account.userId;
+          seat.ready = false;
+          seat.invitedUserId = null;
+          seat.invitedBy = null;
+          seat.invitedAt = void 0;
+        }
+        seat.lastSeenAt = now2;
+        room.updatedAt = now2;
+        saveDb(db);
+        res.json({ room: roomView(room), seat: seatIdx });
+        return;
+      }
+      let inviteCode = derivedPrivate && body.inviteCode ? String(body.inviteCode).trim().toUpperCase() : "";
+      if (!inviteCode && body.inviteCode && !Object.values(db.rooms).some(
+        (r) => r.inviteCode.toUpperCase() === String(body.inviteCode).trim().toUpperCase() && r.status !== "closed"
+      )) {
+        inviteCode = String(body.inviteCode).trim().toUpperCase();
+      }
+      if (!inviteCode) {
+        for (let i = 0; i < 8; i++) {
+          const cand = `SHLM-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+          if (!db.rooms[cand] && !Object.values(db.rooms).some((r) => r.inviteCode === cand) && !db.tables[cand]) {
+            inviteCode = cand;
+            break;
+          }
+        }
+        if (!inviteCode) inviteCode = `SHLM-${Date.now().toString().slice(-5)}`;
+      }
+      const now = Date.now();
+      const newRoom = {
+        id: `room_${now}_${crypto.randomBytes(2).toString("hex")}`,
+        tierId,
+        title: String(body.title || "\u0645\u06CC\u0632 \u0634\u0644\u0645").slice(0, 48),
+        entryCoins: Math.max(0, Math.round(Number(body.entryCoins) || 0)),
+        entryUsdt: Math.max(0, Number(body.entryUsdt) || 0),
+        currency: body.currency === "USDT" ? "USDT" : "COINS",
+        isPractice: Boolean(body.isPractice),
+        isPrivate: derivedPrivate,
+        inviteCode,
+        hostUserId: account.userId,
+        seatInviters: {},
+        seats: [
+          { seat: 0, userId: account.userId, ready: false, lastSeenAt: now },
+          { seat: 1, userId: null, ready: false },
+          { seat: 2, userId: null, ready: false },
+          { seat: 3, userId: null, ready: false }
+        ],
+        status: "waiting",
+        createdAt: now,
+        updatedAt: now
+      };
+      db.rooms[newRoom.id] = newRoom;
+      saveDb(db);
+      res.json({ room: roomView(newRoom), seat: 0 });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u0648\u0631\u0648\u062F \u0628\u0647 \u0645\u06CC\u0632 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F." });
+    }
+  });
+  app.get("/api/rooms/summary", (_req, res) => {
+    pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+    const byTier = {};
+    const waitingRooms = Object.values(db.rooms).filter((r) => !r.isPractice).sort((a, b) => b.createdAt - a.createdAt);
+    for (const r of waitingRooms) {
+      const t = byTier[r.tierId] || (byTier[r.tierId] = { waiting: 0, players: 0, playing: 0 });
+      const occ = r.seats.filter((s) => s.userId).length;
+      if (r.status === "waiting") {
+        t.waiting += 1;
+        if (occ < 4 && t.players === 0) {
+          t.players = occ;
+        }
+      } else if (r.status === "playing") {
+        t.playing += 1;
+      }
+    }
+    res.json({ byTier });
+  });
+  app.get("/api/rooms/:roomId", requireAuth, (req, res) => {
+    pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F \u06CC\u0627 \u0628\u0633\u062A\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    const account = req.authAccount;
+    const mySeat = room.seats.find((s) => s.userId === account.userId);
+    if (mySeat) {
+      mySeat.lastSeenAt = Date.now();
+    }
+    res.json({ room: roomView(room) });
+  });
+  app.post("/api/rooms/:roomId/ready", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const seat = room.seats.find((s) => s.userId === account.userId);
+    if (!seat) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const now = Date.now();
+    seat.lastSeenAt = now;
+    seat.ready = Boolean((req.body || {}).ready);
+    appendRoomLog(room, {
+      userId: account.userId,
+      sender: account.displayName,
+      text: seat.ready ? `\xAB${account.displayName}\xBB \u062A\u06CC\u06A9 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0632\u062F \u2713` : `\xAB${account.displayName}\xBB \u062A\u06CC\u06A9 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0631\u0627 \u0628\u0631\u062F\u0627\u0634\u062A.`,
+      kind: "ready"
+    });
+    const occupied = room.seats.filter((s) => s.userId).length;
+    if (room.status === "waiting" && occupied === 4 && room.seats.every((s) => s.ready)) {
+      room.status = "playing";
+      ensureLiveMatchForRoom(room);
+    }
+    room.updatedAt = now;
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+  app.post("/api/rooms/:roomId/chat", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = room.seats.find((s) => s.userId === account.userId);
+    if (!mySeat) {
+      res.status(403).json({ error: "\u0641\u0642\u0637 \u0628\u0627\u0632\u06CC\u06A9\u0646\u0627\u0646 \u062F\u0627\u062E\u0644 \u0627\u062A\u0627\u0642 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u0646\u062F \u067E\u06CC\u0627\u0645 \u0627\u0631\u0633\u0627\u0644 \u06A9\u0646\u0646\u062F." });
+      return;
+    }
+    const text = String((req.body || {}).text || "").trim().slice(0, 180);
+    if (!text) {
+      res.status(400).json({ error: "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645 \u062E\u0627\u0644\u06CC \u0627\u0633\u062A." });
+      return;
+    }
+    const now = Date.now();
+    mySeat.lastSeenAt = now;
+    appendRoomLog(room, {
+      userId: account.userId,
+      sender: account.displayName,
+      text,
+      kind: "chat"
+    });
+    room.updatedAt = now;
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+  app.post("/api/rooms/:roomId/leave", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+    for (const seat of room.seats) {
+      if (seat.userId === account.userId) {
+        seat.userId = null;
+        seat.ready = false;
+        seat.lastSeenAt = void 0;
+      }
+      if (!seat.userId && seat.invitedBy === account.userId) {
+        seat.invitedUserId = null;
+        seat.invitedBy = null;
+        seat.invitedAt = void 0;
+      }
+    }
+    if (room.seatInviters?.[account.userId]) {
+      delete room.seatInviters[account.userId];
+    }
+    const occupied = room.seats.filter((s) => s.userId).length;
+    if (occupied === 0) {
+      delete db.rooms[room.id];
+    } else {
+      if (room.hostUserId === account.userId) {
+        const nextHost = room.seats.find((s) => s.userId);
+        if (nextHost?.userId) room.hostUserId = nextHost.userId;
+      }
+      if (room.status === "playing") room.status = "waiting";
+      room.updatedAt = Date.now();
+    }
+    saveDb(db);
+    res.json({ ok: true });
+  });
+  app.post("/api/rooms/:roomId/invite", requireAuth, (req, res) => {
+    pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = room.seats.find((s) => s.userId === account.userId);
+    if (!mySeat) {
+      res.status(403).json({ error: "\u0641\u0642\u0637 \u0628\u0627\u0632\u06CC\u06A9\u0646\u0627\u0646 \u062F\u0627\u062E\u0644 \u0645\u06CC\u0632 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u0646\u062F \u062F\u0639\u0648\u062A \u0628\u0641\u0631\u0633\u062A\u0646\u062F." });
+      return;
+    }
+    mySeat.lastSeenAt = Date.now();
+    if (room.isPrivate && room.hostUserId !== account.userId) {
+      res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632 \u062E\u0635\u0648\u0635\u06CC \u0641\u0642\u0637 \u0645\u0627\u0644\u06A9 \u0645\u06CC\u0632 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u0628\u0627\u0632\u06CC\u06A9\u0646\u0627\u0646 \u0631\u0627 \u0631\u0648\u06CC \u0635\u0646\u062F\u0644\u06CC\u200C\u0647\u0627 \u0628\u0646\u0634\u0627\u0646\u062F." });
+      return;
+    }
+    const { seat, handle, userId, phone } = req.body || {};
+    const seatIdx = Number(seat);
+    const targetSeat = Number.isInteger(seatIdx) ? room.seats[seatIdx] : void 0;
+    if (!targetSeat) {
+      res.status(400).json({ error: "\u0634\u0645\u0627\u0631\u0647 \u0635\u0646\u062F\u0644\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+      return;
+    }
+    if (targetSeat.userId) {
+      res.status(409).json({ error: "\u0627\u06CC\u0646 \u0635\u0646\u062F\u0644\u06CC \u067E\u0631 \u0627\u0633\u062A." });
+      return;
+    }
+    if (!room.isPrivate) {
+      if (targetSeat.invitedUserId && targetSeat.invitedBy && targetSeat.invitedBy !== account.userId) {
+        res.status(409).json({ error: "\u0627\u06CC\u0646 \u0635\u0646\u062F\u0644\u06CC \u0628\u0631\u0627\u06CC \u062F\u0639\u0648\u062A \u0628\u0627\u0632\u06CC\u06A9\u0646 \u062F\u06CC\u06AF\u0631\u06CC \u0631\u0632\u0631\u0648 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+        return;
+      }
+      const pendingByMe = room.seats.filter(
+        (s) => s.seat !== seatIdx && !s.userId && s.invitedUserId && s.invitedBy === account.userId
+      ).length;
+      const seatedByMe = room.seats.filter(
+        (s) => s.userId && room.seatInviters?.[s.userId] === account.userId
+      ).length;
+      if (pendingByMe + seatedByMe >= 1) {
+        res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0639\u0645\u0648\u0645\u06CC \u0647\u0631 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0641\u0642\u0637 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u06CC\u06A9 \u0646\u0641\u0631 \u0631\u0627 \u062F\u0639\u0648\u062A \u06A9\u0646\u062F." });
+        return;
+      }
+    }
+    let target;
+    if (userId) target = db.accounts[String(userId)];
+    else if (handle) {
+      const raw = String(handle).trim();
+      const norm = raw.startsWith("@") ? raw : `@${raw}`;
+      const id = db.handleIndex[norm.toLowerCase()];
+      target = id ? db.accounts[id] : void 0;
+    } else if (phone) {
+      const p = normalizePhone(String(phone));
+      target = Object.values(db.accounts).find((a) => a.phone && normalizePhone(a.phone) === p);
+    }
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F\u061B \u0634\u0646\u0627\u0633\u0647 (@handle) \u06CC\u0627 \u0634\u0645\u0627\u0631\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (target.userId === account.userId) {
+      res.status(400).json({ error: "\u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062E\u0648\u062F\u062A\u0627\u0646 \u0631\u0627 \u062F\u0639\u0648\u062A \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (room.seats.some((s) => s.userId === target.userId)) {
+      res.status(409).json({ error: "\u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u0634\u0633\u062A\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    if (room.seats.some((s) => s.seat !== seatIdx && !s.userId && s.invitedUserId === target.userId)) {
+      res.status(409).json({ error: "\u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0642\u0628\u0644\u0627\u064B \u0628\u0631\u0627\u06CC \u0635\u0646\u062F\u0644\u06CC \u062F\u06CC\u06AF\u0631\u06CC \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u062F\u0639\u0648\u062A \u0634\u062F\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    if (!inviteAllowedByPolicy(target, account)) {
+      res.status(403).json({ error: "\u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u062C\u0627\u0632\u0647\u0654 \u062F\u0639\u0648\u062A\u200C\u0634\u062F\u0646 \u0628\u0647 \u0645\u06CC\u0632 \u0631\u0627 \u0628\u0631\u0627\u06CC \u0634\u0645\u0627 \u0628\u0627\u0632 \u0646\u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    targetSeat.invitedUserId = target.userId;
+    targetSeat.invitedBy = account.userId;
+    targetSeat.invitedAt = Date.now();
+    const notified = notifyAllowedByPolicy(target, account);
+    if (notified) {
+      pushNotification(target.userId, {
+        type: "TABLE_INVITE",
+        fromUserId: account.userId,
+        fromName: account.displayName,
+        roomId: room.id,
+        roomTitle: room.title,
+        seat: seatIdx,
+        message: `${account.displayName} \u0634\u0645\u0627 \u0631\u0627 \u0628\u0647 \u0645\u06CC\u0632 \xAB${room.title}\xBB \u062F\u0639\u0648\u062A \u06A9\u0631\u062F.`
+      });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({
+      ok: true,
+      notified,
+      seat: seatIdx,
+      room: roomView(room),
+      target: { userId: target.userId, handle: target.handle, displayName: target.displayName }
+    });
+  });
+  app.post("/api/rooms/:roomId/decline", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (room) {
+      const seatIdx = Number((req.body || {}).seat);
+      const seat = room.seats.find((s) => s.seat === seatIdx);
+      if (seat && seat.invitedUserId === account.userId) {
+        seat.invitedUserId = null;
+        seat.invitedBy = null;
+        seat.invitedAt = void 0;
+        room.updatedAt = Date.now();
+        saveDb(db);
+      }
+    }
+    for (const n of db.notifications) {
+      if (n.userId === account.userId && n.roomId === String(req.params.roomId || "") && n.type === "TABLE_INVITE") {
+        n.read = true;
+      }
+    }
+    saveDb(db);
+    res.json({ ok: true });
+  });
+  app.post("/api/rooms/:roomId/kick", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    if (room.hostUserId !== account.userId) {
+      res.status(403).json({ error: "\u0641\u0642\u0637 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0631\u0627 \u0627\u0632 \u0635\u0646\u062F\u0644\u06CC \u0628\u0631\u062F\u0627\u0631\u062F." });
+      return;
+    }
+    const seatIdx = Number((req.body || {}).seat);
+    const seat = room.seats.find((s) => s.seat === seatIdx);
+    if (!seat || seat.userId === account.userId) {
+      res.status(400).json({ error: "\u0627\u06CC\u0646 \u0635\u0646\u062F\u0644\u06CC \u0642\u0627\u0628\u0644 \u062D\u0630\u0641 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const kickedAcc = seat.userId ? db.accounts[seat.userId] : void 0;
+    if (seat.userId && room.seatInviters?.[seat.userId]) {
+      delete room.seatInviters[seat.userId];
+    }
+    seat.userId = null;
+    seat.ready = false;
+    seat.lastSeenAt = void 0;
+    seat.invitedUserId = null;
+    seat.invitedBy = null;
+    seat.invitedAt = void 0;
+    if (kickedAcc) {
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: account.displayName,
+        text: `\xAB${kickedAcc.displayName}\xBB \u062A\u0648\u0633\u0637 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u0632 \u0635\u0646\u062F\u0644\u06CC \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0634\u062F.`,
+        kind: "kick"
+      });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+  const liveMatches = /* @__PURE__ */ new Map();
+  const LIVE_TURN_BID_SEC = 15;
+  const LIVE_TURN_KITTY_SEC = 20;
+  const LIVE_TURN_PLAY_SEC = 15;
+  const getLiveTurnLimitSeconds = (phase) => {
+    if (phase === "KITTY_DISCARD") return LIVE_TURN_KITTY_SEC;
+    if (phase === "BIDDING") return LIVE_TURN_BID_SEC;
+    return LIVE_TURN_PLAY_SEC;
+  };
+  const getOfficialTargetScore = (tierId, jokerMode) => {
+    switch (tierId) {
+      case "starter_joker":
+        return jokerMode ? 400 : 300;
+      case "classic_no_joker":
+        return jokerMode ? 650 : 500;
+      case "pro_joker":
+        return jokerMode ? 900 : 700;
+      case "shah_heavy":
+        return jokerMode ? 1100 : 900;
+      case "vip_usdt":
+        return jokerMode ? 1200 : 1e3;
+      default:
+        return jokerMode ? 700 : 500;
+    }
+  };
+  const dealLiveHand = (m) => {
+    const { hands, kitty } = dealShelemHands(m.jokerMode);
+    m.hands = hands;
+    m.kitty = kitty;
+    m.discardedCards = [];
+    m.discardedPoints = 0;
+    m.phase = "BIDDING";
+    m.turnSeat = (m.dealerSeat + 1) % 4;
+    m.turnStartedAt = Date.now();
+    m.currentBid = 95;
+    m.bidderSeat = null;
+    m.passedSeats = [];
+    m.seatBids = {};
+    m.trumpSuit = null;
+    m.trickCards = [];
+    m.tricksPlayed = 0;
+    m.tricksTeamA = 0;
+    m.tricksTeamB = 0;
+    m.scoreTeamA = 0;
+    m.scoreTeamB = 0;
+    m.lastTrickWinnerSeat = null;
+    m.lastCompletedTrick = null;
+    m.nextHandReadySeats = [];
+    m.updatedAt = Date.now();
+  };
+  const ensureLiveMatchForRoom = (room) => {
+    const existing = liveMatches.get(room.id);
+    if (existing) return existing;
+    if (room.seats.filter((s) => s.userId).length < 4) return null;
+    const customTable = Object.values(db.tables).find(
+      (t) => t.id === room.tierId || t.inviteCode.toUpperCase() === room.inviteCode.toUpperCase()
+    );
+    const jokerMode = customTable ? customTable.jokerMode : room.tierId !== "classic_no_joker";
+    const targetScore = customTable ? customTable.targetScore : getOfficialTargetScore(room.tierId, jokerMode);
+    const seats = room.seats.map((s, idx) => {
+      const acc = s.userId ? db.accounts[s.userId] : void 0;
+      return {
+        seat: idx,
+        userId: s.userId || "",
+        name: acc?.displayName || `\u0628\u0627\u0632\u06CC\u06A9\u0646 ${idx + 1}`,
+        handle: acc?.handle || `@player_${idx + 1}`,
+        avatarUrl: acc?.avatarUrl || "",
+        level: acc?.level ?? 0,
+        isVip: acc ? isAccountVipActive(acc) : false
+      };
+    });
+    const match = {
+      roomId: room.id,
+      tierId: room.tierId,
+      title: room.title,
+      jokerMode,
+      antiCheat: Boolean(customTable?.antiCheat),
+      currency: room.currency,
+      entryCoins: room.entryCoins,
+      entryUsdt: room.entryUsdt,
+      targetScore,
+      seats,
+      phase: "BIDDING",
+      status: "active",
+      roundNumber: 1,
+      dealerSeat: 3,
+      turnSeat: 0,
+      turnStartedAt: Date.now(),
+      hands: [[], [], [], []],
+      kitty: [],
+      discardedCards: [],
+      discardedPoints: 0,
+      currentBid: 95,
+      bidderSeat: null,
+      passedSeats: [],
+      seatBids: {},
+      trumpSuit: null,
+      trickCards: [],
+      tricksPlayed: 0,
+      tricksTeamA: 0,
+      tricksTeamB: 0,
+      scoreTeamA: 0,
+      scoreTeamB: 0,
+      cumulativeA: 0,
+      cumulativeB: 0,
+      lastTrickWinnerSeat: null,
+      lastCompletedTrick: null,
+      lastHandSummary: null,
+      winnerTeam: null,
+      nextHandReadySeats: [],
+      moveLogs: [],
+      chat: [],
+      settled: false,
+      updatedAt: Date.now()
+    };
+    dealLiveHand(match);
+    liveMatches.set(room.id, match);
+    room.status = "playing";
+    room.updatedAt = Date.now();
+    return match;
+  };
+  const settleLiveMatch = (m) => {
+    if (m.settled || !m.winnerTeam) return;
+    m.settled = true;
+    m.status = "finished";
+    const isOfficial = Object.prototype.hasOwnProperty.call(DEFAULT_TABLE_XP_RULES, m.tierId);
+    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const entryFee = m.currency === "USDT" ? m.entryUsdt : m.entryCoins;
+    const roundAsset = (val) => m.currency === "USDT" ? Math.round(val * 1e3) / 1e3 : Math.round(val * 100) / 100;
+    for (const s of m.seats) {
+      const acc = db.accounts[s.userId];
+      if (!acc) continue;
+      const myTeam = s.seat % 2 === 0 ? "A" : "B";
+      const won = myTeam === m.winnerTeam;
+      const feeFactor = isAccountVipActive(acc) ? 0.99 : 0.9;
+      const winnerSharePayout = entryFee > 0 ? roundAsset(entryFee * 2 * feeFactor) : 0;
+      const escrows = db.activeEscrowsByUser[acc.userId] || [];
+      const idx = escrows.findIndex((e) => e.currency === m.currency);
+      if (idx >= 0) {
+        escrows.splice(idx, 1);
+        db.activeEscrowsByUser[acc.userId] = escrows;
+        if (won && winnerSharePayout > 0) {
+          appendDoubleEntryTx({
+            type: "MATCH_WIN",
+            titleFa: `\u062C\u0627\u06CC\u0632\u0647 \u0628\u0631\u062F \u0686\u0646\u062F\u0646\u0641\u0631\u0647 \u062F\u0631 ${m.title}${isAccountVipActive(acc) ? " (\u06A9\u0627\u0631\u0645\u0632\u062F \u06F1\u066A VIP)" : ""}`,
+            asset: m.currency,
+            amount: winnerSharePayout,
+            fromAccount: "MATCH_ESCROW",
+            toAccount: acc.userId,
+            note: `\u0646\u062A\u06CC\u062C\u0647 \u062A\u06CC\u0645\u06CC: ${m.cumulativeA} \u0628\u0647 ${m.cumulativeB}`
+          });
+        }
+      }
+      applyServerMatchProgress(acc, isOfficial ? m.tierId : void 0, won);
+      const streak = db.dailyStreakByUser[acc.userId] || {
+        day: 0,
+        claimedDays: [],
+        lastClaimDate: null,
+        lastPlayedDate: null
+      };
+      streak.lastPlayedDate = today;
+      db.dailyStreakByUser[acc.userId] = streak;
+    }
+    const room = db.rooms[m.roomId];
+    if (room) {
+      room.status = "closed";
+      room.updatedAt = Date.now();
+    }
+    saveDb(db);
+  };
+  const applyLiveBidAction = (m, seat, action, amount) => {
+    if (m.phase !== "BIDDING" || m.turnSeat !== seat) {
+      return "\u0646\u0648\u0628\u062A \u0645\u0632\u0627\u06CC\u062F\u0647 \u0634\u0645\u0627 \u0646\u06CC\u0633\u062A.";
+    }
+    const maxPts = getMaxDeckPoints2(m.jokerMode);
+    if (action === "PASS") {
+      if (!m.passedSeats.includes(seat)) m.passedSeats.push(seat);
+      m.seatBids[seat] = "\u067E\u0627\u0633";
+    } else if (action === "SHELEM") {
+      m.currentBid = maxPts;
+      m.bidderSeat = seat;
+      m.seatBids[seat] = "\u0634\u0644\u0645!";
+      m.phase = "KITTY_DISCARD";
+      m.turnSeat = seat;
+      m.hands[seat] = sortHand2([...m.hands[seat], ...m.kitty]);
+      m.turnStartedAt = Date.now();
+      m.updatedAt = Date.now();
+      return null;
+    } else {
+      const bid = Math.round(Number(amount));
+      if (!Number.isFinite(bid) || bid <= m.currentBid || bid > maxPts || bid % 5 !== 0) {
+        return "\u0645\u0628\u0644\u063A \u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.";
+      }
+      m.currentBid = bid;
+      m.bidderSeat = seat;
+      m.seatBids[seat] = String(bid);
+    }
+    const activeSeats = [0, 1, 2, 3].filter((s) => !m.passedSeats.includes(s));
+    if (activeSeats.length === 1 && m.bidderSeat !== null) {
+      m.phase = "KITTY_DISCARD";
+      m.turnSeat = m.bidderSeat;
+      m.hands[m.bidderSeat] = sortHand2([...m.hands[m.bidderSeat], ...m.kitty]);
+    } else if (activeSeats.length === 0) {
+      m.bidderSeat = (m.dealerSeat + 1) % 4;
+      m.currentBid = 100;
+      m.phase = "KITTY_DISCARD";
+      m.turnSeat = m.bidderSeat;
+      m.hands[m.bidderSeat] = sortHand2([...m.hands[m.bidderSeat], ...m.kitty]);
+    } else {
+      let next = (seat + 1) % 4;
+      for (let i = 0; i < 4; i++) {
+        if (!m.passedSeats.includes(next)) break;
+        next = (next + 1) % 4;
+      }
+      m.turnSeat = next;
+    }
+    m.turnStartedAt = Date.now();
+    m.updatedAt = Date.now();
+    return null;
+  };
+  const applyLiveDiscard = (m, seat, cardIds, trumpSuit) => {
+    if (m.phase !== "KITTY_DISCARD" || m.bidderSeat !== seat) {
+      return "\u0641\u0642\u0637 \u062D\u0627\u06A9\u0645 \u062F\u0631 \u0645\u0631\u062D\u0644\u0647 \u0632\u0645\u06CC\u0646 \u06AF\u0630\u0627\u0634\u062A\u0646 \u0645\u062C\u0627\u0632 \u0627\u0633\u062A.";
+    }
+    const need = getKittySize2(m.jokerMode);
+    if (!Array.isArray(cardIds) || cardIds.length !== need) {
+      return `\u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B ${need} \u0628\u0631\u06AF \u0632\u0645\u06CC\u0646 \u0628\u06AF\u0630\u0627\u0631\u06CC\u062F.`;
+    }
+    const uniqueIds = new Set(cardIds);
+    if (uniqueIds.size !== need) {
+      return "\u06A9\u0627\u0631\u062A \u062A\u06A9\u0631\u0627\u0631\u06CC \u062F\u0631 \u0632\u0645\u06CC\u0646 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.";
+    }
+    const hand = m.hands[seat];
+    const discards = hand.filter((c) => uniqueIds.has(c.id));
+    if (discards.length !== need) {
+      return "\u06A9\u0627\u0631\u062A\u200C\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A \u0634\u0645\u0627 \u0646\u06CC\u0633\u062A\u0646\u062F.";
+    }
+    if (trumpSuit && ["hearts", "spades", "diamonds", "clubs"].includes(trumpSuit)) {
+      m.trumpSuit = trumpSuit;
+      m.hands = m.hands.map((h) => sortHand2(h, trumpSuit));
+    } else {
+      m.trumpSuit = null;
+      m.hands[seat] = sortHand2(hand.filter((c) => !uniqueIds.has(c.id)));
+    }
+    m.discardedCards = discards;
+    m.discardedPoints = discards.reduce((sum, c) => sum + c.points, 0);
+    m.kitty = [];
+    m.phase = "PLAYING";
+    m.turnSeat = seat;
+    m.turnStartedAt = Date.now();
+    m.updatedAt = Date.now();
+    return null;
+  };
+  const applyLiveCardPlay = (m, seat, cardId) => {
+    if (m.phase !== "PLAYING" || m.turnSeat !== seat) {
+      return "\u0646\u0648\u0628\u062A \u0628\u0627\u0632\u06CC \u0634\u0645\u0627 \u0646\u06CC\u0633\u062A.";
+    }
+    const hand = m.hands[seat];
+    const card = hand.find((c) => c.id === cardId);
+    if (!card) {
+      return "\u0627\u06CC\u0646 \u0628\u0631\u06AF \u062F\u0631 \u062F\u0633\u062A \u0634\u0645\u0627 \u0646\u06CC\u0633\u062A.";
+    }
+    const leadSuit = getTrickLeadSuit2(m.trickCards, m.trumpSuit);
+    if (!isCardPlayable(card, hand, leadSuit, m.trumpSuit)) {
+      return "\u0637\u0628\u0642 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0634\u0644\u0645\u060C \u0628\u0627\u06CC\u062F \u062E\u0627\u0644 \u0633\u0631 \u0631\u0627 \u0631\u0639\u0627\u06CC\u062A \u06A9\u0646\u06CC\u062F.";
+    }
+    if (m.trickCards.length === 0 && m.trumpSuit === null && card.suit !== "joker") {
+      m.trumpSuit = card.suit;
+      m.hands = m.hands.map(
+        (h, idx) => sortHand2(idx === seat ? h.filter((c) => c.id !== card.id) : h, m.trumpSuit)
+      );
+    } else {
+      m.hands[seat] = sortHand2(hand.filter((c) => c.id !== card.id), m.trumpSuit);
+    }
+    m.trickCards.push({ seat, card });
+    if (m.trickCards.length < 4) {
+      m.turnSeat = (seat + 1) % 4;
+      m.turnStartedAt = Date.now();
+      m.updatedAt = Date.now();
+      return null;
+    }
+    const activeTrump = m.trumpSuit || "spades";
+    const completedCards = [...m.trickCards];
+    const { winnerSeat, points } = resolveTrickWinner(m.trickCards, activeTrump);
+    m.lastTrickWinnerSeat = winnerSeat;
+    m.lastCompletedTrick = {
+      cards: completedCards,
+      winnerSeat,
+      points,
+      at: Date.now()
+    };
+    m.tricksPlayed += 1;
+    m.moveLogs.push({
+      trickNumber: m.tricksPlayed,
+      winnerSeat,
+      winnerName: m.seats[winnerSeat]?.name || `\u0635\u0646\u062F\u0644\u06CC ${winnerSeat + 1}`,
+      pointsEarned: points,
+      cards: completedCards.map((tc) => ({
+        seat: tc.seat,
+        playerName: m.seats[tc.seat]?.name || `\u0635\u0646\u062F\u0644\u06CC ${tc.seat + 1}`,
+        cardLabel: getCardLabelFa(tc.card),
+        card: tc.card
+      }))
+    });
+    if (winnerSeat % 2 === 0) {
+      m.tricksTeamA += 1;
+      m.scoreTeamA += points;
+    } else {
+      m.tricksTeamB += 1;
+      m.scoreTeamB += points;
+    }
+    m.trickCards = [];
+    m.turnSeat = winnerSeat;
+    m.turnStartedAt = Date.now();
+    if (m.tricksPlayed >= 12) {
+      const bidderIsA = (m.bidderSeat ?? 0) % 2 === 0;
+      const bidderTricks = bidderIsA ? m.tricksTeamA : m.tricksTeamB;
+      const bidderPts = (bidderIsA ? m.scoreTeamA : m.scoreTeamB) + m.discardedPoints;
+      const oppPts = bidderIsA ? m.scoreTeamB : m.scoreTeamA;
+      const wasShelem = bidderTricks === 12;
+      const scoreRes = calculateShelemHandScore({
+        bidderIsA,
+        bidderScore: bidderPts,
+        oppScore: oppPts,
+        currentBid: m.currentBid,
+        jokerMode: m.jokerMode,
+        wasShelem
+      });
+      const deltaA = scoreRes.deltaA;
+      const deltaB = scoreRes.deltaB;
+      const made = scoreRes.made;
+      m.cumulativeA += deltaA;
+      m.cumulativeB += deltaB;
+      m.lastHandSummary = {
+        bidderSeat: m.bidderSeat ?? 0,
+        bid: m.currentBid,
+        made,
+        wasShelem,
+        deltaA,
+        deltaB
+      };
+      if (m.cumulativeA >= m.targetScore || m.cumulativeB >= m.targetScore) {
+        m.winnerTeam = m.cumulativeA >= m.cumulativeB ? "A" : "B";
+        m.phase = "MATCH_OVER";
+        settleLiveMatch(m);
+      } else {
+        m.phase = "HAND_OVER";
+        m.nextHandReadySeats = [];
+      }
+    }
+    m.updatedAt = Date.now();
+    return null;
+  };
+  const advanceLiveTurnTimeoutIfNeeded = (m) => {
+    if (m.status !== "active" || m.settled) return false;
+    if (m.phase !== "BIDDING" && m.phase !== "KITTY_DISCARD" && m.phase !== "PLAYING") {
+      return false;
+    }
+    const limitSec = getLiveTurnLimitSeconds(m.phase);
+    if (Date.now() - m.turnStartedAt < limitSec * 1e3) return false;
+    const seat = m.turnSeat;
+    const seatName = m.seats[seat]?.name || `\u0635\u0646\u062F\u0644\u06CC ${seat + 1}`;
+    if (m.phase === "BIDDING") {
+      const { maxBid, shouldBidOverPartner } = evaluateProHandStrength(m.hands[seat], m.jokerMode, {
+        seat,
+        bidderSeat: m.bidderSeat,
+        passedSeats: m.passedSeats,
+        currentBid: m.currentBid
+      });
+      const nextBid = m.currentBid + 5;
+      const canBid = shouldBidOverPartner && nextBid <= maxBid && nextBid <= getMaxDeckPoints2(m.jokerMode);
+      const err = applyLiveBidAction(m, seat, canBid ? "BID" : "PASS", canBid ? nextBid : void 0);
+      if (err) {
+        applyLiveBidAction(m, seat, "PASS");
+      }
+      m.chat.push({
+        id: `mc_bot_${Date.now()}_${seat}`,
+        seat,
+        sender: "\u0631\u0628\u0627\u062A \u0645\u06CC\u0632",
+        text: `\u0632\u0645\u0627\u0646 ${seatName} \u062A\u0645\u0627\u0645 \u0634\u062F \u2014 ${canBid ? `\u067E\u06CC\u0634\u0646\u0647\u0627\u062F ${nextBid}` : "\u067E\u0627\u0633"} \u062E\u0648\u062F\u06A9\u0627\u0631 \u062B\u0628\u062A \u0634\u062F.`,
+        time: nowHm()
+      });
+    } else if (m.phase === "KITTY_DISCARD") {
+      const result = chooseProBotKittyDiscards(m.hands[seat], m.jokerMode);
+      applyLiveDiscard(
+        m,
+        seat,
+        result.discards.map((c) => c.id),
+        result.chosenTrump
+      );
+      m.chat.push({
+        id: `mc_bot_${Date.now()}_${seat}`,
+        seat,
+        sender: "\u0631\u0628\u0627\u062A \u0645\u06CC\u0632",
+        text: `\u0632\u0645\u0627\u0646 ${seatName} \u062A\u0645\u0627\u0645 \u0634\u062F \u2014 \u0632\u0645\u06CC\u0646 \u0648 \u062D\u06A9\u0645 \u062A\u0648\u0633\u0637 \u0631\u0628\u0627\u062A \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u062F.`,
+        time: nowHm()
+      });
+    } else if (m.phase === "PLAYING") {
+      const hand = m.hands[seat];
+      if (!hand.length) return false;
+      const chosen = chooseProAiCard(hand, m.trickCards, m.trumpSuit, seat, m.jokerMode, {
+        playedHistory: [],
+        bidderSeat: m.bidderSeat,
+        discardedCards: m.discardedCards,
+        currentBid: m.currentBid,
+        scoreTeamA: m.scoreTeamA,
+        scoreTeamB: m.scoreTeamB,
+        trickIndex: m.tricksPlayed + 1
+      });
+      const err = applyLiveCardPlay(m, seat, chosen.id);
+      if (err) {
+        const leadSuit = getTrickLeadSuit2(m.trickCards, m.trumpSuit);
+        const fallback = hand.find((c) => isCardPlayable(c, hand, leadSuit, m.trumpSuit)) || hand[0];
+        if (fallback) applyLiveCardPlay(m, seat, fallback.id);
+      }
+      m.chat.push({
+        id: `mc_bot_${Date.now()}_${seat}`,
+        seat,
+        sender: "\u0631\u0628\u0627\u062A \u0645\u06CC\u0632",
+        text: `\u0632\u0645\u0627\u0646 ${seatName} \u062A\u0645\u0627\u0645 \u0634\u062F \u2014 \u0628\u0631\u06AF \u062A\u0648\u0633\u0637 \u0631\u0628\u0627\u062A \u0628\u0627\u0632\u06CC \u0634\u062F.`,
+        time: nowHm()
+      });
+    }
+    if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
+    return true;
+  };
+  const liveTimeoutTimer = setInterval(() => {
+    for (const m of liveMatches.values()) {
+      advanceLiveTurnTimeoutIfNeeded(m);
+    }
+  }, 1e3);
+  if (typeof liveTimeoutTimer.unref === "function") liveTimeoutTimer.unref();
+  const serializeLiveMatchForUser = (m, userId) => {
+    const myAbsSeat = m.seats.findIndex((s) => s.userId === userId);
+    if (myAbsSeat < 0) return null;
+    const toRel = (abs) => (abs - myAbsSeat + 4) % 4;
+    const myTeamIsA = myAbsSeat % 2 === 0;
+    const canSeeKitty = m.phase === "KITTY_DISCARD" && m.bidderSeat === myAbsSeat;
+    const relSeatBids = {};
+    for (const [k, v] of Object.entries(m.seatBids)) {
+      relSeatBids[toRel(Number(k))] = v;
+    }
+    const turnLimitSeconds = getLiveTurnLimitSeconds(m.phase);
+    const elapsedSec = Math.floor((Date.now() - m.turnStartedAt) / 1e3);
+    const turnSecondsLeft = m.phase === "BIDDING" || m.phase === "KITTY_DISCARD" || m.phase === "PLAYING" ? Math.max(0, Math.min(turnLimitSeconds, turnLimitSeconds - elapsedSec)) : 0;
+    return {
+      roomId: m.roomId,
+      tierId: m.tierId,
+      title: m.title,
+      jokerMode: m.jokerMode,
+      antiCheat: m.antiCheat,
+      currency: m.currency,
+      entryCoins: m.entryCoins,
+      entryUsdt: m.entryUsdt,
+      targetScore: m.targetScore,
+      phase: m.phase,
+      status: m.status,
+      roundNumber: m.roundNumber,
+      dealerSeat: toRel(m.dealerSeat),
+      turnSeat: toRel(m.turnSeat),
+      turnSecondsLeft,
+      turnLimitSeconds,
+      bidderSeat: m.bidderSeat !== null ? toRel(m.bidderSeat) : null,
+      currentBid: m.currentBid,
+      passedSeats: m.passedSeats.map(toRel),
+      seatBids: relSeatBids,
+      trumpSuit: m.trumpSuit,
+      myHand: sortHand2(m.hands[myAbsSeat], m.trumpSuit),
+      handCounts: [0, 1, 2, 3].map((rel) => m.hands[(myAbsSeat + rel) % 4].length),
+      kitty: canSeeKitty ? m.kitty : [],
+      kittySize: getKittySize2(m.jokerMode),
+      trickCards: m.trickCards.map((tc) => ({ seat: toRel(tc.seat), card: tc.card })),
+      tricksPlayed: m.tricksPlayed,
+      myTricks: myTeamIsA ? m.tricksTeamA : m.tricksTeamB,
+      oppTricks: myTeamIsA ? m.tricksTeamB : m.tricksTeamA,
+      myScore: myTeamIsA ? m.scoreTeamA : m.scoreTeamB,
+      oppScore: myTeamIsA ? m.scoreTeamB : m.scoreTeamA,
+      myCumulative: myTeamIsA ? m.cumulativeA : m.cumulativeB,
+      oppCumulative: myTeamIsA ? m.cumulativeB : m.cumulativeA,
+      lastTrickWinnerSeat: m.lastTrickWinnerSeat !== null ? toRel(m.lastTrickWinnerSeat) : null,
+      lastCompletedTrick: m.lastCompletedTrick && Date.now() - m.lastCompletedTrick.at < 3500 ? {
+        cards: m.lastCompletedTrick.cards.map((tc) => ({
+          seat: toRel(tc.seat),
+          card: tc.card
+        })),
+        winnerSeat: toRel(m.lastCompletedTrick.winnerSeat),
+        points: m.lastCompletedTrick.points,
+        at: m.lastCompletedTrick.at
+      } : null,
+      lastHandSummary: m.lastHandSummary ? {
+        bidderSeat: toRel(m.lastHandSummary.bidderSeat),
+        bid: m.lastHandSummary.bid,
+        made: m.lastHandSummary.made,
+        wasShelem: m.lastHandSummary.wasShelem,
+        myDelta: myTeamIsA ? m.lastHandSummary.deltaA : m.lastHandSummary.deltaB,
+        oppDelta: myTeamIsA ? m.lastHandSummary.deltaB : m.lastHandSummary.deltaA
+      } : null,
+      winnerIsMe: m.winnerTeam ? m.winnerTeam === "A" === myTeamIsA : null,
+      nextHandReadySeats: m.nextHandReadySeats.map(toRel),
+      moveLogs: m.moveLogs.map((log) => ({
+        ...log,
+        winnerSeat: typeof log.winnerSeat === "number" ? toRel(log.winnerSeat) : void 0,
+        cards: log.cards.map((c) => ({
+          ...c,
+          seat: typeof c.seat === "number" ? toRel(c.seat) : void 0
+        }))
+      })),
+      seats: [0, 1, 2, 3].map((rel) => {
+        const s = m.seats[(myAbsSeat + rel) % 4];
+        const acc = db.accounts[s.userId];
+        const pingMs = acc?.pingUpdatedAt && Date.now() - acc.pingUpdatedAt < 6e4 ? acc.pingMs : void 0;
+        return {
+          seat: rel,
+          userId: s.userId,
+          name: s.name,
+          handle: s.handle,
+          avatarUrl: s.avatarUrl,
+          level: acc?.level ?? s.level,
+          isVip: s.isVip,
+          pingMs
+        };
+      }),
+      chat: m.chat.slice(-40).map((c) => ({ ...c, seat: toRel(c.seat) })),
+      updatedAt: m.updatedAt
+    };
+  };
+  app.post("/api/matches/live/start", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const roomId = String((req.body || {}).roomId || "");
+    const room = db.rooms[roomId];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    if (!room.seats.some((s) => s.userId === account.userId)) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const m = ensureLiveMatchForRoom(room);
+    if (!m) {
+      res.status(409).json({ error: "\u0628\u0631\u0627\u06CC \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC \u0628\u0627\u06CC\u062F \u0647\u0631 \u06F4 \u0635\u0646\u062F\u0644\u06CC \u062A\u0648\u0633\u0637 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0648\u0627\u0642\u0639\u06CC \u067E\u0631 \u0634\u0648\u062F." });
+      return;
+    }
+    saveDb(db);
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.get("/api/matches/live/:roomId", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u0632\u0646\u062F\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    advanceLiveTurnTimeoutIfNeeded(m);
+    const view = serializeLiveMatchForUser(m, account.userId);
+    if (!view) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    res.json({ match: view });
+  });
+  app.post("/api/matches/live/:roomId/bid", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const { action, amount } = req.body || {};
+    const err = applyLiveBidAction(m, mySeat, action || "BID", amount);
+    if (err) {
+      res.status(err.includes("\u0646\u0627\u0645\u0639\u062A\u0628\u0631") ? 400 : 409).json({ error: err });
+      return;
+    }
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.post("/api/matches/live/:roomId/discard", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const { cardIds, trumpSuit } = req.body || {};
+    const err = applyLiveDiscard(m, mySeat, cardIds, trumpSuit);
+    if (err) {
+      res.status(err.includes("\u062D\u0627\u06A9\u0645") ? 403 : 400).json({ error: err });
+      return;
+    }
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.post("/api/matches/live/:roomId/play", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const cardId = String((req.body || {}).cardId || "");
+    const err = applyLiveCardPlay(m, mySeat, cardId);
+    if (err) {
+      res.status(err.includes("\u0646\u0648\u0628\u062A") ? 409 : 400).json({ error: err });
+      return;
+    }
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.post("/api/matches/live/:roomId/next-hand", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0 || m.phase !== "HAND_OVER") {
+      res.status(409).json({ error: "\u0627\u0644\u0627\u0646 \u0627\u0645\u06A9\u0627\u0646 \u0631\u0641\u062A\u0646 \u0628\u0647 \u062F\u0633\u062A \u0628\u0639\u062F \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (!m.nextHandReadySeats.includes(mySeat)) {
+      m.nextHandReadySeats.push(mySeat);
+    }
+    if (m.nextHandReadySeats.length >= 4) {
+      m.roundNumber += 1;
+      m.dealerSeat = (m.dealerSeat + 1) % 4;
+      dealLiveHand(m);
+    }
+    m.updatedAt = Date.now();
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.post("/api/matches/live/:roomId/chat", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const text = String((req.body || {}).text || "").trim().slice(0, 140);
+    if (!text) {
+      res.status(400).json({ error: "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645 \u062E\u0627\u0644\u06CC \u0627\u0633\u062A." });
+      return;
+    }
+    m.chat.push({
+      id: `mc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      seat: mySeat,
+      sender: account.displayName,
+      text,
+      time: nowHm()
+    });
+    if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
+    m.updatedAt = Date.now();
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.get("/api/notifications", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const mine = db.notifications.filter((n) => n.userId === account.userId).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
+    res.json({
+      notifications: mine,
+      unreadCount: mine.filter((n) => !n.read).length
+    });
+  });
+  app.post("/api/notifications/read-all", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    for (const n of db.notifications) {
+      if (n.userId === account.userId) n.read = true;
+    }
+    saveDb(db);
+    res.json({ ok: true });
+  });
+  app.post("/api/notifications/:notifId/read", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const id = String(req.params.notifId || "");
+    const n = db.notifications.find((x) => x.id === id && x.userId === account.userId);
+    if (n) {
+      n.read = true;
+      saveDb(db);
+    }
+    res.json({ ok: true });
+  });
+  const getUserPresenceStatus = (acc) => {
+    const now = Date.now();
+    const last = acc.lastActiveAt || 0;
+    const inLiveMatch = Array.from(liveMatches.values()).some(
+      (m) => m.status === "active" && m.seats.some((s) => s.userId === acc.userId)
+    );
+    const inPlayingRoom = Object.values(db.rooms).some(
+      (r) => r.status === "playing" && r.seats.some((s) => s.userId === acc.userId)
+    );
+    if (inLiveMatch || inPlayingRoom) return "in_game";
+    const inActiveRoom = Object.values(db.rooms).some(
+      (r) => r.status === "waiting" && r.seats.some((s) => s.userId === acc.userId && now - (s.lastSeenAt || r.updatedAt) <= ROOM_SEAT_STALE_MS)
+    );
+    if (inActiveRoom || now - last <= 9e4) return "online";
+    if (now - last <= 20 * 6e4) return "recent";
+    return "offline";
+  };
+  pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+  const roomPruneTimer = setInterval(() => {
+    pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
+  }, 15e3);
+  if (typeof roomPruneTimer.unref === "function") roomPruneTimer.unref();
+  app.get("/api/users/lookup", requireAuth, (req, res) => {
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) {
+      res.json({ users: [] });
+      return;
+    }
+    const me = req.authAccount;
+    const norm = (q.startsWith("@") ? q.slice(1) : q).toLowerCase();
+    const digits = normalizePhone(q);
+    const users = Object.values(db.accounts).filter((a) => a.userId !== me.userId).filter(
+      (a) => a.handle.toLowerCase().includes("@" + norm) || digits.length >= 6 && a.phone && normalizePhone(a.phone).includes(digits)
+    ).slice(0, 10).map((a) => ({
+      userId: a.userId,
+      handle: a.handle,
+      displayName: a.displayName,
+      avatarUrl: a.avatarUrl,
+      level: a.level ?? 0,
+      isVip: Boolean(a.isVip),
+      status: getUserPresenceStatus(a),
+      lastActiveAt: a.lastActiveAt || a.createdAt
+    }));
+    res.json({ users });
+  });
+  app.post("/api/friends/presence", requireAuth, (req, res) => {
+    const me = req.authAccount;
+    const body = req.body || {};
+    const seenIds = /* @__PURE__ */ new Set();
+    const results = [];
+    const addAccount = (acc) => {
+      if (!acc || acc.userId === me.userId || seenIds.has(acc.userId)) return;
+      seenIds.add(acc.userId);
+      results.push({
+        userId: acc.userId,
+        handle: acc.handle,
+        displayName: acc.displayName,
+        avatarUrl: acc.avatarUrl,
+        level: acc.level ?? 0,
+        isVip: Boolean(acc.isVip),
+        status: getUserPresenceStatus(acc),
+        lastActiveAt: acc.lastActiveAt || acc.createdAt
+      });
+    };
+    for (const fid of me.friends || []) {
+      addAccount(db.accounts[fid]);
+    }
+    if (Array.isArray(body.handles)) {
+      for (const raw of body.handles.slice(0, 50)) {
+        const clean = String(raw || "").trim();
+        if (!clean) continue;
+        const norm = clean.startsWith("@") ? clean : `@${clean}`;
+        const uid = db.handleIndex[norm.toLowerCase()];
+        if (uid) addAccount(db.accounts[uid]);
+      }
+    }
+    const rank = {
+      in_game: 0,
+      online: 1,
+      recent: 2,
+      offline: 3
+    };
+    results.sort((a, b) => rank[a.status] - rank[b.status] || (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
+    res.json({ friends: results });
+  });
+  app.get("/api/users/profile/:handle", requireAuth, (req, res) => {
+    const me = req.authAccount;
+    const raw = decodeURIComponent(req.params.handle || "").trim();
+    const norm = raw.startsWith("@") ? raw : `@${raw}`;
+    const targetId = db.handleIndex[norm.toLowerCase()];
+    const target = targetId ? db.accounts[targetId] : void 0;
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const wins = target.defaultWins || 0;
+    const losses = target.defaultLosses || 0;
+    res.json({
+      profile: {
+        id: target.userId,
+        displayName: target.displayName,
+        handle: target.handle,
+        bio: target.bio || "",
+        avatarUrl: target.avatarUrl || "/assets/av-1.jpg",
+        level: target.level ?? 0,
+        isVip: isAccountVipActive(target),
+        phoneVerified: Boolean(target.phoneVerified),
+        gamesPlayed: wins + losses,
+        wins,
+        losses,
+        shelemCount: target.shelemCount || 0,
+        leaguePoints: target.leaguePoints || { weekly: 0, monthly: 0, seasonal: 0 },
+        status: getUserPresenceStatus(target),
+        isFriend: (me.friends || []).includes(target.userId)
+      }
+    });
+  });
+  const makeThreadKey = (a, b) => a < b ? `${a}::${b}` : `${b}::${a}`;
+  const dmWaiters = /* @__PURE__ */ new Map();
+  const dmRateBuckets = /* @__PURE__ */ new Map();
+  const formatDmTimeFa = (ts) => new Date(ts).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" });
+  const buildFriendListView = (me) => {
+    const partnerIds = new Set(me.friends || []);
+    const threadStats = /* @__PURE__ */ new Map();
+    for (const msg of db.directMessages) {
+      if (msg.fromUserId !== me.userId && msg.toUserId !== me.userId) continue;
+      const otherId = msg.fromUserId === me.userId ? msg.toUserId : msg.fromUserId;
+      partnerIds.add(otherId);
+      const prev = threadStats.get(otherId);
+      const isUnread = msg.toUserId === me.userId && !msg.read;
+      if (!prev) {
+        threadStats.set(otherId, {
+          lastText: msg.text,
+          lastAt: msg.createdAt,
+          unread: isUnread ? 1 : 0
+        });
+      } else {
+        if (msg.createdAt >= prev.lastAt) {
+          prev.lastText = msg.text;
+          prev.lastAt = msg.createdAt;
+        }
+        if (isUnread) prev.unread += 1;
+      }
+    }
+    const list = Array.from(partnerIds).filter((uid) => uid !== me.userId && Boolean(db.accounts[uid])).map((uid) => {
+      const acc = db.accounts[uid];
+      const st = threadStats.get(uid);
+      const pres = getUserPresenceStatus(acc);
+      const wins = acc.defaultWins || 0;
+      const losses = acc.defaultLosses || 0;
+      return {
+        id: acc.userId,
+        name: acc.displayName,
+        handle: acc.handle,
+        avatarUrl: acc.avatarUrl || "",
+        level: acc.level ?? 0,
+        isVip: isAccountVipActive(acc),
+        status: pres === "in_game" ? "in_game" : pres === "online" ? "online" : "offline",
+        lastMessage: st ? st.lastText : "",
+        lastTime: st ? formatDmTimeFa(st.lastAt) : "",
+        lastMessageAt: st ? st.lastAt : 0,
+        unread: st ? st.unread : 0,
+        avatarSeed: (acc.displayName || acc.handle)[0]?.toUpperCase() || "U",
+        phoneVerified: Boolean(acc.phoneVerified),
+        gamesPlayed: wins + losses,
+        wins,
+        shelemCount: acc.shelemCount || 0
+      };
+    });
+    list.sort((a, b) => {
+      if (b.lastMessageAt !== a.lastMessageAt) return b.lastMessageAt - a.lastMessageAt;
+      const rank = { in_game: 0, online: 1, offline: 2 };
+      return rank[a.status] - rank[b.status];
+    });
+    return list;
+  };
+  const notifyDmWaiters = (userId, msg, sender) => {
+    const waiters = dmWaiters.get(userId);
+    if (!waiters || waiters.size === 0) return;
+    dmWaiters.delete(userId);
+    const payload = {
+      messages: [
+        {
+          id: msg.id,
+          fromUserId: msg.fromUserId,
+          fromHandle: sender.handle,
+          fromName: sender.displayName,
+          toUserId: msg.toUserId,
+          text: msg.text,
+          createdAt: msg.createdAt,
+          time: formatDmTimeFa(msg.createdAt)
+        }
+      ]
+    };
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      if (!w.res.headersSent) {
+        w.res.json(payload);
+      }
+    }
+  };
+  app.get("/api/friends", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    res.json({ friends: buildFriendListView(account) });
+  });
+  app.post("/api/friends/add", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const raw = String((req.body || {}).handle || "").trim();
+    const norm = raw.startsWith("@") ? raw : `@${raw}`;
+    const id = db.handleIndex[norm.toLowerCase()];
+    const target = id ? db.accounts[id] : void 0;
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u0628\u0627 \u0627\u06CC\u0646 \u0634\u0646\u0627\u0633\u0647 \u062F\u0631 \u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    if (target.userId === account.userId) {
+      res.status(400).json({ error: "\u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062E\u0648\u062F\u062A\u0627\u0646 \u0631\u0627 \u0627\u0636\u0627\u0641\u0647 \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (!account.friends) account.friends = [];
+    if (!account.friends.includes(target.userId)) account.friends.push(target.userId);
+    saveDb(db);
+    const friendView = buildFriendListView(account).find((f) => f.id === target.userId);
+    res.json({ ok: true, friends: account.friends.length, friend: friendView });
+  });
+  app.post("/api/friends/remove", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const raw = String((req.body || {}).handle || "").trim();
+    const norm = raw.startsWith("@") ? raw : `@${raw}`;
+    const id = db.handleIndex[norm.toLowerCase()];
+    if (id && account.friends) {
+      account.friends = account.friends.filter((f) => f !== id);
+      saveDb(db);
+    }
+    res.json({ ok: true });
+  });
+  app.get("/api/messages/threads", requireAuth, (req, res) => {
+    res.json({ threads: buildFriendListView(req.authAccount) });
+  });
+  app.get("/api/messages/wait", requireAuth, (req, res) => {
+    const me = req.authAccount;
+    const afterRaw = Number(req.query.after || 0);
+    const after = Number.isFinite(afterRaw) ? afterRaw : 0;
+    const pending = db.directMessages.filter((m) => m.toUserId === me.userId && m.createdAt > after).sort((a, b) => a.createdAt - b.createdAt).slice(-30).map((m) => {
+      const sender = db.accounts[m.fromUserId];
+      return {
+        id: m.id,
+        fromUserId: m.fromUserId,
+        fromHandle: sender?.handle || "",
+        fromName: sender?.displayName || "\u0628\u0627\u0632\u06CC\u06A9\u0646",
+        toUserId: m.toUserId,
+        text: m.text,
+        createdAt: m.createdAt,
+        time: formatDmTimeFa(m.createdAt)
+      };
+    });
+    if (pending.length > 0) {
+      res.json({ messages: pending });
+      return;
+    }
+    let waiters = dmWaiters.get(me.userId);
+    if (!waiters) {
+      waiters = /* @__PURE__ */ new Set();
+      dmWaiters.set(me.userId, waiters);
+    }
+    const waiter = {
+      res,
+      timer: setTimeout(() => {
+        const set = dmWaiters.get(me.userId);
+        if (set) {
+          set.delete(waiter);
+          if (set.size === 0) dmWaiters.delete(me.userId);
+        }
+        if (!res.headersSent) res.json({ messages: [] });
+      }, 12e3)
+    };
+    waiters.add(waiter);
+    req.on("close", () => {
+      clearTimeout(waiter.timer);
+      const set = dmWaiters.get(me.userId);
+      if (set) {
+        set.delete(waiter);
+        if (set.size === 0) dmWaiters.delete(me.userId);
+      }
+    });
+  });
+  app.get("/api/messages/:handle", requireAuth, (req, res) => {
+    const me = req.authAccount;
+    const raw = decodeURIComponent(req.params.handle || "").trim();
+    const norm = raw.startsWith("@") ? raw : `@${raw}`;
+    const targetId = db.handleIndex[norm.toLowerCase()];
+    const target = targetId ? db.accounts[targetId] : void 0;
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const key = makeThreadKey(me.userId, target.userId);
+    let dirty = false;
+    const messages = db.directMessages.filter((m) => m.threadKey === key).sort((a, b) => a.createdAt - b.createdAt).slice(-150).map((m) => {
+      if (m.toUserId === me.userId && !m.read) {
+        m.read = true;
+        dirty = true;
+      }
+      return {
+        id: m.id,
+        fromUserId: m.fromUserId,
+        toUserId: m.toUserId,
+        fromMe: m.fromUserId === me.userId,
+        text: m.text,
+        createdAt: m.createdAt,
+        time: formatDmTimeFa(m.createdAt),
+        read: m.read
+      };
+    });
+    if (dirty) saveDb(db);
+    res.json({ messages });
+  });
+  app.post("/api/messages/:handle", requireAuth, (req, res) => {
+    const me = req.authAccount;
+    const raw = decodeURIComponent(req.params.handle || "").trim();
+    const norm = raw.startsWith("@") ? raw : `@${raw}`;
+    const targetId = db.handleIndex[norm.toLowerCase()];
+    const target = targetId ? db.accounts[targetId] : void 0;
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u0645\u0642\u0635\u062F \u062F\u0631 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    if (target.userId === me.userId) {
+      res.status(400).json({ error: "\u0627\u0645\u06A9\u0627\u0646 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645 \u0628\u0647 \u062E\u0648\u062F\u062A\u0627\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+      return;
+    }
+    const now = Date.now();
+    const recent = (dmRateBuckets.get(me.userId) || []).filter((t) => now - t < 1e4);
+    if (recent.length >= 25) {
+      res.status(429).json({ error: "\u062A\u0639\u062F\u0627\u062F \u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0632\u06CC\u0627\u062F \u0627\u0633\u062A\u061B \u0644\u0637\u0641\u0627\u064B \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u0635\u0628\u0631 \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    recent.push(now);
+    dmRateBuckets.set(me.userId, recent);
+    const text = String((req.body || {}).text || "").replace(/\s+/g, " ").trim().slice(0, 500);
+    if (!text) {
+      res.status(400).json({ error: "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645 \u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u062E\u0627\u0644\u06CC \u0628\u0627\u0634\u062F." });
+      return;
+    }
+    const msg = {
+      id: `dm_${now}_${crypto.randomBytes(4).toString("hex")}`,
+      threadKey: makeThreadKey(me.userId, target.userId),
+      fromUserId: me.userId,
+      toUserId: target.userId,
+      text,
+      createdAt: now,
+      read: false
+    };
+    db.directMessages.push(msg);
+    if (db.directMessages.length > 2500) {
+      db.directMessages.splice(0, db.directMessages.length - 2500);
+    }
+    db.notifications.push({
+      id: `ntf_dm_${now}_${crypto.randomBytes(3).toString("hex")}`,
+      userId: target.userId,
+      type: "INFO",
+      fromUserId: me.userId,
+      fromName: me.displayName,
+      message: `\u067E\u06CC\u0627\u0645 \u062C\u062F\u06CC\u062F \u0627\u0632 ${me.displayName} (${me.handle}): ${text.slice(0, 80)}`,
+      createdAt: now,
+      read: false
+    });
+    if (db.notifications.length > 800) {
+      db.notifications.splice(0, db.notifications.length - 800);
+    }
+    saveDb(db);
+    notifyDmWaiters(target.userId, msg, me);
+    res.json({
+      ok: true,
+      message: {
+        id: msg.id,
+        fromUserId: msg.fromUserId,
+        toUserId: msg.toUserId,
+        fromMe: true,
+        text: msg.text,
+        createdAt: msg.createdAt,
+        time: formatDmTimeFa(msg.createdAt),
+        read: false
+      }
+    });
+  });
+  const rtcRooms = /* @__PURE__ */ new Map();
+  const rtcPrune = () => {
+    const now = Date.now();
+    for (const [roomId, room] of rtcRooms) {
+      for (const [pid, p] of room) {
+        if (now - p.lastSeen > 45e3) room.delete(pid);
+      }
+      if (room.size === 0) rtcRooms.delete(roomId);
+    }
+  };
+  const rtcPruneTimer = setInterval(rtcPrune, 2e4);
+  if (typeof rtcPruneTimer.unref === "function") rtcPruneTimer.unref();
+  const rtcPeersOf = (roomId, except) => Array.from(rtcRooms.get(roomId)?.values() || []).filter((p) => p.peerId !== except).map((p) => ({ peerId: p.peerId, userId: p.userId, displayName: p.displayName }));
+  const rtcFlush = (roomId, peer, res) => {
+    const msgs = peer.messages;
+    peer.messages = [];
+    const payload = { messages: msgs, peers: rtcPeersOf(roomId, peer.peerId), seq: peer.seq };
+    if (res) {
+      try {
+        res.json(payload);
+      } catch {
+      }
+    }
+  };
+  const rtcDeliver = (roomId, to, from, data) => {
+    const peer = rtcRooms.get(roomId)?.get(to);
+    if (!peer) return false;
+    peer.seq += 1;
+    peer.messages.push({ seq: peer.seq, from, data });
+    if (peer.messages.length > 200) peer.messages.splice(0, peer.messages.length - 200);
+    if (peer.waiter) {
+      const w = peer.waiter;
+      peer.waiter = void 0;
+      clearTimeout(w.timer);
+      rtcFlush(roomId, peer, w.res);
+    }
+    return true;
+  };
+  app.get("/api/rtc/ice", requireAuth, (req, res) => {
+    const secret = String(process.env.TURN_SECRET || "");
+    const host = String(process.env.TURN_HOST || "shelem.ccmaker.ir");
+    const tlsHost = String(process.env.TURN_TLS_HOST || "turn.ccmaker.ir");
+    const publicIp = String(process.env.TURN_PUBLIC_IP || "40.233.70.119");
+    const iceServers = [];
+    if (secret) {
+      const ttl = 3600;
+      const user = (req.authAccount?.userId || "player").slice(0, 24);
+      const username = `${Math.floor(Date.now() / 1e3) + ttl}:${user}`;
+      const credential = crypto.createHmac("sha1", secret).update(username).digest("base64");
+      iceServers.push({
+        urls: [
+          `turn:${host}:3478?transport=udp`,
+          `turn:${host}:3478?transport=tcp`,
+          `turn:${publicIp}:3478?transport=udp`,
+          `turn:${publicIp}:3478?transport=tcp`,
+          `turns:${tlsHost}:5349?transport=tcp`
+        ],
+        username,
+        credential
+      });
+      iceServers.push({ urls: [`stun:${host}:3478`, `stun:${publicIp}:3478`] });
+    } else {
+      iceServers.push({ urls: ["stun:stun.l.google.com:19302"] });
+    }
+    res.json({ iceServers });
+  });
+  app.post("/api/rtc/join", requireAuth, (req, res) => {
+    const { roomId, peerId, displayName } = req.body || {};
+    if (!roomId || !peerId) {
+      res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u0627\u062A\u0627\u0642 \u0648 \u0647\u0645\u062A\u0627 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A." });
+      return;
+    }
+    rtcPrune();
+    let room = rtcRooms.get(roomId);
+    if (!room) {
+      room = /* @__PURE__ */ new Map();
+      rtcRooms.set(roomId, room);
+    }
+    const acc = req.authAccount;
+    const name = String(displayName || acc.displayName || acc.handle || "\u0628\u0627\u0632\u06CC\u06A9\u0646");
+    const prev = room.get(peerId);
+    if (prev && prev.userId !== acc.userId) {
+      res.status(403).json({ error: "\u0627\u06CC\u0646 \u0634\u0646\u0627\u0633\u0647 \u0647\u0645\u062A\u0627 \u0645\u062A\u0639\u0644\u0642 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0633\u062A." });
+      return;
+    }
+    if (prev?.waiter) {
+      clearTimeout(prev.waiter.timer);
+      rtcFlush(roomId, prev, prev.waiter.res);
+    }
+    const peers = rtcPeersOf(roomId, peerId);
+    room.set(peerId, {
+      peerId,
+      userId: acc.userId,
+      displayName: name,
+      messages: [],
+      seq: 0,
+      lastSeen: Date.now()
+    });
+    for (const p of room.values()) {
+      if (p.peerId !== peerId) {
+        rtcDeliver(roomId, p.peerId, peerId, {
+          type: "peer-joined",
+          peer: { peerId, userId: acc.userId, displayName: name }
+        });
+      }
+    }
+    res.json({ peerId, peers });
+  });
+  app.post("/api/rtc/signal", requireAuth, (req, res) => {
+    const { roomId, from, to, data } = req.body || {};
+    if (!roomId || !from || !to) {
+      res.status(400).json({ error: "\u067E\u0627\u0631\u0627\u0645\u062A\u0631\u0647\u0627\u06CC \u0633\u06CC\u06AF\u0646\u0627\u0644\u06CC\u0646\u06AF \u0646\u0627\u0642\u0635 \u0627\u0633\u062A." });
+      return;
+    }
+    const sender = rtcRooms.get(roomId)?.get(from);
+    if (!sender || sender.userId !== req.authAccount.userId) {
+      res.status(403).json({ error: "\u0647\u0648\u06CC\u062A \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0633\u06CC\u06AF\u0646\u0627\u0644 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+      return;
+    }
+    sender.lastSeen = Date.now();
+    res.json({ ok: rtcDeliver(roomId, to, from, data) });
+  });
+  app.get("/api/rtc/poll", requireAuth, (req, res) => {
+    const roomId = String(req.query.roomId || "");
+    const peerId = String(req.query.peerId || "");
+    const peer = rtcRooms.get(roomId)?.get(peerId);
+    if (!peer) {
+      res.json({ messages: [], peers: [], gone: true });
+      return;
+    }
+    if (peer.userId !== req.authAccount.userId) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0647\u0645\u062A\u0627 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    peer.lastSeen = Date.now();
+    if (peer.messages.length > 0) {
+      rtcFlush(roomId, peer, res);
+      return;
+    }
+    if (peer.waiter) {
+      clearTimeout(peer.waiter.timer);
+      const prevRes = peer.waiter.res;
+      peer.waiter = void 0;
+      rtcFlush(roomId, peer, prevRes);
+    }
+    const timer = setTimeout(() => {
+      if (peer.waiter?.res === res) {
+        peer.waiter = void 0;
+        rtcFlush(roomId, peer, res);
+      }
+    }, 12e3);
+    peer.waiter = { res, timer };
+    req.on("close", () => {
+      if (peer.waiter?.res === res) {
+        clearTimeout(peer.waiter.timer);
+        peer.waiter = void 0;
+      }
+    });
+  });
+  app.post("/api/rtc/leave", requireAuth, (req, res) => {
+    const { roomId, peerId } = req.body || {};
+    if (!roomId || !peerId) {
+      res.json({ ok: true });
+      return;
+    }
+    const room = rtcRooms.get(roomId);
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+    const prev = room.get(peerId);
+    if (!prev) {
+      res.json({ ok: true });
+      return;
+    }
+    if (prev.userId !== req.authAccount.userId) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0647\u0645\u062A\u0627 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (prev.waiter) {
+      clearTimeout(prev.waiter.timer);
+      try {
+        prev.waiter.res.json({ messages: [], peers: [], gone: true });
+      } catch {
+      }
+    }
+    room.delete(peerId);
+    if (room.size === 0) rtcRooms.delete(roomId);
+    for (const p of room.values()) {
+      rtcDeliver(roomId, p.peerId, peerId, { type: "peer-left", peerId });
+    }
+    res.json({ ok: true });
+  });
+  const publicAssetsDir = path.resolve(APP_ROOT, "public/assets");
+  app.use(
+    "/assets",
+    express.static(publicAssetsDir, {
+      maxAge: "365d",
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    })
+  );
+  app.use(
+    "/mediapipe",
+    express.static(path.resolve(APP_ROOT, "public/mediapipe"), {
+      maxAge: "365d",
+      immutable: true,
+      setHeaders: (res, filePath) => {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        if (filePath.endsWith(".wasm")) {
+          res.setHeader("Content-Type", "application/wasm");
+        } else if (filePath.endsWith(".js")) {
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        } else if (filePath.endsWith(".task")) {
+          res.setHeader("Content-Type", "application/octet-stream");
+        }
+      }
+    })
+  );
+  app.use(
+    "/models",
+    express.static(path.resolve(APP_ROOT, "public/models"), {
+      maxAge: "365d",
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    })
+  );
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa"
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(APP_ROOT, "dist");
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith("index.html") || filePath.endsWith("sw.js")) {
+            res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          } else if (/\.(png|jpe?g|webp|svg|woff2?|wasm|task)$/i.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        }
+      })
+    );
+    app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
+      res.sendFile(path.join(distDir, "index.html"));
+    });
+  }
+  app.use((err, _req, res, _next) => {
+    if (err instanceof SyntaxError && "body" in err) {
+      res.status(400).json({ error: "\u0633\u0627\u062E\u062A\u0627\u0631 \u062F\u0627\u062F\u0647 \u0627\u0631\u0633\u0627\u0644\u06CC (JSON) \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    console.error("Unhandled server error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({ error: "\u062E\u0637\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0633\u0631\u0648\u0631. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
+  });
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Shelem Live server running on http://0.0.0.0:${PORT}`);
+  });
+}
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
