@@ -24,6 +24,8 @@ interface ShelemNativeModule {
   listCachedAssets(): Promise<string[]>;
   downloadAsset(url: string, relPath: string): Promise<boolean>;
   pingMs(url: string): Promise<number | null>;
+  setSpeakerphoneOn(enabled: boolean): Promise<boolean>;
+  resetAudioMode(): Promise<boolean>;
   pickImage(): Promise<{ dataUrl: string; width: number; height: number }>;
   cropAvatar(options: {
     dataUrl: string;
@@ -129,6 +131,24 @@ export const ShelemNative = {
       return typeof ms === 'number' && isFinite(ms) && ms > 0 ? ms : null;
     } catch {
       return null;
+    }
+  },
+  /** Route WebRTC remote voice to Android loudspeaker and ensure audible volume. */
+  async setSpeakerphoneOn(enabled: boolean): Promise<void> {
+    if (!native || Platform.OS !== 'android') return;
+    try {
+      await native.setSpeakerphoneOn(enabled);
+    } catch {
+      // ignore
+    }
+  },
+  /** Restore normal Android audio routing when leaving a voice room. */
+  async resetAudioMode(): Promise<void> {
+    if (!native || Platform.OS !== 'android') return;
+    try {
+      await native.resetAudioMode();
+    } catch {
+      // ignore
     }
   },
   /**

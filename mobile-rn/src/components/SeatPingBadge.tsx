@@ -13,39 +13,70 @@ export interface SeatPingBadgeProps {
  * Tiny network latency chip rendered on top of a seat's camera / avatar.
  * Green ≤ 90ms, amber ≤ 180ms, red above. Hidden while no measurement exists.
  */
-export function SeatPingBadge({ pingMs, fontSize = 9, style }: SeatPingBadgeProps) {
+export function SeatPingBadge({ pingMs, fontSize = 8.5, style }: SeatPingBadgeProps) {
   if (typeof pingMs !== 'number' || !isFinite(pingMs) || pingMs <= 0) return null;
   const ms = Math.max(1, Math.round(pingMs));
-  const color = ms > 180 ? '#f87171' : ms > 90 ? '#fbbf24' : '#4ade80';
-  const dot = Math.max(4, fontSize * 0.52);
+  const tier = ms > 180 ? 1 : ms > 90 ? 2 : 3;
+  const color = tier === 1 ? '#f87171' : tier === 2 ? '#fbbf24' : '#34d399';
+  const borderColor =
+    tier === 1
+      ? 'rgba(248, 113, 113, 0.42)'
+      : tier === 2
+        ? 'rgba(251, 191, 36, 0.38)'
+        : 'rgba(52, 211, 153, 0.38)';
+  const barW = Math.max(2, Math.round(fontSize * 0.24));
+  const barHeights = [
+    Math.max(3, Math.round(fontSize * 0.42)),
+    Math.max(5, Math.round(fontSize * 0.68)),
+    Math.max(7, Math.round(fontSize * 0.94)),
+  ];
+
   return (
     <View
       pointerEvents="none"
       style={[
         styles.wrap,
         {
-          paddingHorizontal: fontSize * 0.42,
-          paddingVertical: fontSize * 0.12,
-          borderRadius: fontSize * 1.2,
-          gap: fontSize * 0.28,
+          paddingHorizontal: Math.max(4, fontSize * 0.5),
+          paddingVertical: Math.max(1.5, fontSize * 0.18),
+          borderRadius: Math.max(6, fontSize * 0.95),
+          gap: Math.max(3, fontSize * 0.34),
+          borderColor,
         },
         style,
       ]}
     >
-      <View style={{ width: dot, height: dot, borderRadius: dot / 2, backgroundColor: color }} />
+      <View style={styles.barsRow}>
+        {barHeights.map((h, i) => {
+          const on = i < tier;
+          return (
+            <View
+              key={i}
+              style={{
+                width: barW,
+                height: h,
+                borderRadius: 1,
+                backgroundColor: on ? color : 'rgba(255,255,255,0.2)',
+              }}
+            />
+          );
+        })}
+      </View>
       <Text
         numberOfLines={1}
         style={{
-          color,
+          color: '#f8fafc',
           fontSize,
-          lineHeight: fontSize * 1.22,
+          lineHeight: fontSize * 1.18,
           fontWeight: '800',
-          textShadowColor: 'rgba(0,0,0,0.85)',
+          letterSpacing: 0.15,
+          textShadowColor: 'rgba(0,0,0,0.8)',
           textShadowOffset: { width: 0, height: 1 },
-          textShadowRadius: 2,
+          textShadowRadius: 1.5,
         }}
       >
-        {toFa(ms)}ms
+        {toFa(ms)}
+        <Text style={{ color, fontSize: Math.max(6.5, fontSize * 0.8), fontWeight: '700' }}>ms</Text>
       </Text>
     </View>
   );
@@ -55,9 +86,13 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(4, 20, 14, 0.78)',
+    backgroundColor: 'rgba(3, 16, 12, 0.82)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  barsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 1.5,
   },
 });
 

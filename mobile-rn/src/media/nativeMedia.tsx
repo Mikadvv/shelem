@@ -3,9 +3,97 @@ import { Platform } from 'react-native';
 import { MediaStream, RTCPeerConnection, RTCView, mediaDevices } from 'react-native-webrtc';
 import { APP_CONFIG } from '../config/env';
 import { getAuthToken } from '../api/client';
+import { ShelemNative } from '../native/ShelemNative';
 import { t } from '../i18n';
 
 declare const require: (id: string) => any;
+
+const LOW_BW_VIDEO_CONSTRAINTS = {
+  facingMode: 'user',
+  width: { ideal: 160, max: 160 },
+  height: { ideal: 160, max: 160 },
+  frameRate: { ideal: 10, max: 12 },
+};
+
+const OPUS_LOW_BW_FMTP =
+  'minptime=10;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=18000;maxplaybackrate=16000;cbr=0';
+
+/**
+ * Tunes outgoing/incoming SDP for clear, minimal-traffic voice (Opus ~18kbps DTX mono)
+ * and capped low-resolution video (~95 kbps max).
+ */
+function tuneSdpForLowBandwidthOpus(sdp: string | undefined): string {
+  if (!sdp) return '';
+  const lines = sdp.split('\r\n');
+  let opusPt: string | null = null;
+  for (const line of lines) {
+    const m = /^a=rtpmap:(\d+)\s+opus\/48000/i.exec(line);
+    if (m) {
+      opusPt = m[1];
+      break;
+    }
+  }
+  const out: string[] = [];
+  let inVideo = false;
+  let videoBpsAdded = false;
+  let opusFmtpSeen = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.startsWith('m=video')) {
+      inVideo = true;
+      videoBpsAdded = false;
+      out.push(line);
+      continue;
+    }
+    if (line.startsWith('m=')) {
+      inVideo = false;
+    }
+    if (inVideo && !videoBpsAdded && line.startsWith('c=')) {
+      out.push(line);
+      out.push('b=AS:95');
+      videoBpsAdded = true;
+      continue;
+    }
+    if (opusPt && line.startsWith(`a=fmtp:${opusPt} `)) {
+      opusFmtpSeen = true;
+      out.push(`a=fmtp:${opusPt} ${OPUS_LOW_BW_FMTP}`);
+      continue;
+    }
+    out.push(line);
+  }
+  if (opusPt && !opusFmtpSeen) {
+    const rtpmapIdx = out.findIndex((l) => l.startsWith(`a=rtpmap:${opusPt} `));
+    if (rtpmapIdx >= 0) {
+      out.splice(rtpmapIdx + 1, 0, `a=fmtp:${opusPt} ${OPUS_LOW_BW_FMTP}`);
+    }
+  }
+  return out.join('\r\n');
+}
+
+async function applyLowBandwidthSenderParams(pc: any): Promise<void> {
+  try {
+    const senders = pc?.getSenders?.() || [];
+    for (const sender of senders) {
+      const kind = sender?.track?.kind;
+      if (!kind || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+        continue;
+      }
+      const params = sender.getParameters() || {};
+      if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      if (kind === 'video') {
+        params.encodings[0].maxBitrate = 90000;
+        params.encodings[0].maxFramerate = 12;
+      } else if (kind === 'audio') {
+        params.encodings[0].maxBitrate = 20000;
+      }
+      await sender.setParameters(params).catch(() => {});
+    }
+  } catch {
+    // ignore unsupported sender parameter fields on older devices
+  }
+}
 
 /** PermissionsAndroid is not available on every platform; load it lazily. */
 function getPermissionsAndroid(): any {
@@ -23,6 +111,7 @@ export interface RtcRemotePeer {
   displayName: string;
   stream: any;
   camOn: boolean;
+  micOn?: boolean;
 }
 
 export const VOICE_AUDIO_CONSTRAINTS: any = {
@@ -92,10 +181,11 @@ export async function acquireLocalMedia(opts: {
       audio: wantAudio
         ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         : false,
-      video: wantVideo
-        ? { facingMode: 'user', width: 480, height: 480, frameRate: 24 }
-        : false,
+      video: wantVideo ? LOW_BW_VIDEO_CONSTRAINTS : false,
     } as any);
+    if (wantAudio) {
+      void ShelemNative.setSpeakerphoneOn(true);
+    }
     return stream;
   } catch {
     return null;
@@ -112,14 +202,29 @@ export function useRtcRoom(opts: {
   displayName: string;
   localStream: any;
   camOn?: boolean;
-}): { remotes: RtcRemotePeer[]; status: 'idle' | 'connecting' | 'live' | 'error'; error: string | null } {
+  micOn?: boolean;
+}): {
+  remotes: RtcRemotePeer[];
+  audioLevels: Record<string, number>;
+  localAudioLevel: number;
+  transport: 'livekit' | 'relay';
+  status: 'idle' | 'connecting' | 'live' | 'error';
+  error: string | null;
+} {
   const { roomId, enabled, displayName, localStream } = opts;
   const derivedCamOn =
     typeof opts.camOn === 'boolean'
       ? opts.camOn
       : Boolean(localStream?.getVideoTracks?.().some((tr: any) => tr.readyState === 'live' && tr.enabled));
+  const derivedMicOn =
+    typeof opts.micOn === 'boolean'
+      ? opts.micOn
+      : Boolean(localStream?.getAudioTracks?.().some((tr: any) => tr.readyState === 'live' && tr.enabled));
 
   const [remotes, setRemotes] = useState<RtcRemotePeer[]>([]);
+  const [audioLevels, setAudioLevels] = useState<Record<string, number>>({});
+  const [localAudioLevel, setLocalAudioLevel] = useState(0);
+  const [transport, setTransport] = useState<'livekit' | 'relay'>('relay');
   const [status, setStatus] = useState<'idle' | 'connecting' | 'live' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
   const peerIdRef = useRef('p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36));
@@ -127,6 +232,8 @@ export function useRtcRoom(opts: {
   localRef.current = localStream;
   const camOnRef = useRef<boolean>(derivedCamOn);
   camOnRef.current = derivedCamOn;
+  const micOnRef = useRef<boolean>(derivedMicOn);
+  micOnRef.current = derivedMicOn;
   const entriesRef = useRef<Map<string, any> | null>(null);
   const emitRef = useRef<((to: string, data: any) => Promise<void>) | null>(null);
   const makeOfferRef = useRef<((entry: any) => Promise<void>) | null>(null);
@@ -135,6 +242,8 @@ export function useRtcRoom(opts: {
     if (!enabled || !roomId) {
       setStatus('idle');
       setRemotes([]);
+      setAudioLevels({});
+      setLocalAudioLevel(0);
       setError(null);
       entriesRef.current = null;
       emitRef.current = null;
@@ -181,6 +290,7 @@ export function useRtcRoom(opts: {
           displayName: e.displayName,
           stream: e.stream,
           camOn: e.camOn,
+          micOn: e.micOn,
         }))
       );
     };
@@ -196,16 +306,20 @@ export function useRtcRoom(opts: {
           // ignore
         }
       }
+      void applyLowBandwidthSenderParams(pc);
     };
 
     const makeOffer = async (entry: any) => {
       try {
         const offer = await entry.pc.createOffer();
-        await entry.pc.setLocalDescription(offer);
+        const tunedSdp = tuneSdpForLowBandwidthOpus(offer?.sdp);
+        await entry.pc.setLocalDescription({ type: 'offer', sdp: tunedSdp || offer.sdp });
+        await applyLowBandwidthSenderParams(entry.pc);
         await emit(entry.peerId, {
           type: 'offer',
-          sdp: entry.pc.localDescription?.sdp || offer.sdp,
+          sdp: entry.pc.localDescription?.sdp || tunedSdp || offer.sdp,
           camOn: camOnRef.current,
+          micOn: micOnRef.current,
         });
       } catch {
         // ignore
@@ -229,7 +343,8 @@ export function useRtcRoom(opts: {
         stream: new MediaStream(),
         pendingCandidates: [],
         remoteDescSet: false,
-        camOn: true,
+        camOn: false,
+        micOn: false,
       };
       entries.set(info.peerId, entry);
       addLocalTracks(pc);
@@ -260,7 +375,9 @@ export function useRtcRoom(opts: {
       pc.onconnectionstatechange = () => {
         if (!cancelled && pc.connectionState === 'connected') {
           setStatus('live');
-          void emit(info.peerId, { type: 'media-state', camOn: camOnRef.current });
+          void ShelemNative.setSpeakerphoneOn(true);
+          void applyLowBandwidthSenderParams(pc);
+          void emit(info.peerId, { type: 'media-state', camOn: camOnRef.current, micOn: micOnRef.current });
         }
       };
       publish();
@@ -286,7 +403,7 @@ export function useRtcRoom(opts: {
         if (!info?.peerId || info.peerId === peerId) return;
         const entry = ensurePeer({ peerId: info.peerId, userId: info.userId, displayName: info.displayName });
         if (peerId < info.peerId) await makeOffer(entry);
-        void emit(entry.peerId, { type: 'media-state', camOn: camOnRef.current });
+        void emit(entry.peerId, { type: 'media-state', camOn: camOnRef.current, micOn: micOnRef.current });
         return;
       }
       if (data.type === 'peer-left') {
@@ -304,15 +421,24 @@ export function useRtcRoom(opts: {
       }
       if (data.type === 'media-state') {
         const entry = entries.get(msg.from);
-        if (entry && typeof data.camOn === 'boolean') {
-          entry.camOn = data.camOn;
-          publish();
+        if (entry) {
+          let changed = false;
+          if (typeof data.camOn === 'boolean' && entry.camOn !== data.camOn) {
+            entry.camOn = data.camOn;
+            changed = true;
+          }
+          if (typeof data.micOn === 'boolean' && entry.micOn !== data.micOn) {
+            entry.micOn = data.micOn;
+            changed = true;
+          }
+          if (changed) publish();
         }
         return;
       }
       if (data.type === 'offer') {
         const entry = ensurePeer({ peerId: msg.from });
         if (typeof data.camOn === 'boolean') entry.camOn = data.camOn;
+        if (typeof data.micOn === 'boolean') entry.micOn = data.micOn;
         try {
           if (entry.pc.signalingState !== 'stable') {
             if (peerId < msg.from) return;
@@ -322,11 +448,14 @@ export function useRtcRoom(opts: {
           entry.remoteDescSet = true;
           await drainCandidates(entry);
           const answer = await entry.pc.createAnswer();
-          await entry.pc.setLocalDescription(answer);
+          const tunedSdp = tuneSdpForLowBandwidthOpus(answer?.sdp);
+          await entry.pc.setLocalDescription({ type: 'answer', sdp: tunedSdp || answer.sdp });
+          await applyLowBandwidthSenderParams(entry.pc);
           await emit(entry.peerId, {
             type: 'answer',
-            sdp: entry.pc.localDescription?.sdp || answer.sdp,
+            sdp: entry.pc.localDescription?.sdp || tunedSdp || answer.sdp,
             camOn: camOnRef.current,
+            micOn: micOnRef.current,
           });
           publish();
         } catch {
@@ -338,10 +467,12 @@ export function useRtcRoom(opts: {
         const entry = entries.get(msg.from);
         if (!entry) return;
         if (typeof data.camOn === 'boolean') entry.camOn = data.camOn;
+        if (typeof data.micOn === 'boolean') entry.micOn = data.micOn;
         try {
           await entry.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
           entry.remoteDescSet = true;
           await drainCandidates(entry);
+          await applyLowBandwidthSenderParams(entry.pc);
           publish();
         } catch {
           // ignore
@@ -411,10 +542,65 @@ export function useRtcRoom(opts: {
       }
     };
 
+    // Poll real WebRTC audioLevel stats for equalizer / pulsing frame rings
+    const levelTimer = setInterval(async () => {
+      if (cancelled || entries.size === 0) return;
+      const nextLevels: Record<string, number> = {};
+      let localMax = 0;
+      for (const entry of entries.values()) {
+        if (!entry.pc || typeof entry.pc.getStats !== 'function') continue;
+        try {
+          const stats = await entry.pc.getStats();
+          if (!stats) continue;
+          let remoteLvl = 0;
+          const iter = typeof stats.forEach === 'function' ? stats : Object.values(stats);
+          iter.forEach((report: any) => {
+            if (!report) return;
+            if (report.type === 'inbound-rtp' && report.kind === 'audio') {
+              const lvl = typeof report.audioLevel === 'number' ? report.audioLevel : 0;
+              if (lvl > remoteLvl) remoteLvl = lvl;
+            } else if (report.type === 'media-source' && report.kind === 'audio') {
+              const lvl = typeof report.audioLevel === 'number' ? report.audioLevel : 0;
+              if (lvl > localMax) localMax = lvl;
+            } else if (report.type === 'ssrc' && report.mediaType === 'audio') {
+              const raw = Number(report.audioOutputLevel || report.audioInputLevel || 0);
+              if (raw > 0) {
+                const norm = Math.min(1, raw / 32768);
+                if (report.id?.includes('recv')) remoteLvl = Math.max(remoteLvl, norm);
+                else localMax = Math.max(localMax, norm);
+              }
+            }
+          });
+          if (entry.userId) nextLevels[entry.userId] = Math.min(1, remoteLvl * 2.2);
+        } catch {
+          // ignore transient stats read error
+        }
+      }
+      if (!cancelled) {
+        setAudioLevels(nextLevels);
+        setLocalAudioLevel(micOnRef.current ? Math.min(1, localMax * 2.2) : 0);
+      }
+    }, 240);
+
     (async () => {
       try {
         setStatus('connecting');
         setError(null);
+        void ShelemNative.setSpeakerphoneOn(true);
+        // Probe LiveKit SFU availability on the server (uses tuned P2P/TURN fallback when unconfigured)
+        try {
+          const lk: any = await rtcFetch('/api/livekit/token', {
+            method: 'POST',
+            body: JSON.stringify({ roomId }),
+          });
+          if (lk?.enabled && lk?.url && lk?.token) {
+            setTransport('livekit');
+          } else {
+            setTransport('relay');
+          }
+        } catch {
+          setTransport('relay');
+        }
         const ice: any = await rtcFetch('/api/rtc/ice', { method: 'GET' });
         iceServers = ice.iceServers || [];
         const joined: any = await rtcFetch('/api/rtc/join', {
@@ -434,6 +620,7 @@ export function useRtcRoom(opts: {
 
     return () => {
       cancelled = true;
+      clearInterval(levelTimer);
       entriesRef.current = null;
       emitRef.current = null;
       makeOfferRef.current = null;
@@ -446,6 +633,9 @@ export function useRtcRoom(opts: {
       }
       entries.clear();
       setRemotes([]);
+      setAudioLevels({});
+      setLocalAudioLevel(0);
+      void ShelemNative.resetAudioMode();
       void rtcFetch('/api/rtc/leave', {
         method: 'POST',
         body: JSON.stringify({ roomId, peerId }),
@@ -488,11 +678,14 @@ export function useRtcRoom(opts: {
         }
       }
       if (needsOffer && makeOffer) void makeOffer(entry);
-      else if (emit) void emit(entry.peerId, { type: 'media-state', camOn: derivedCamOn });
+      else {
+        void applyLowBandwidthSenderParams(pc);
+        if (emit) void emit(entry.peerId, { type: 'media-state', camOn: derivedCamOn, micOn: derivedMicOn });
+      }
     }
-  }, [localStream, derivedCamOn]);
+  }, [localStream, derivedCamOn, derivedMicOn]);
 
-  return { remotes, status, error };
+  return { remotes, audioLevels, localAudioLevel, transport, status, error };
 }
 
 /** Native video surface (RTCView) clipped to the seat frame radius. */

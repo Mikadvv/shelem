@@ -1,7 +1,7 @@
 import { t, loadI18n, useI18n } from "./src/i18n";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Modal, Platform, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { checkSession, declineRoomInvite, enterMatchEscrow, enterRoom, fetchAppConfig, fetchFriends, fetchNotifications, fetchWalletSummary, loginOrResumeSession, logoutSession, markAllNotificationsRead, markNotificationRead, pingServerMs, restoreAuthToken, settleMatchOnServer, type AppConfigResponse } from './src/api/client';
+import { checkSession, declineRoomInvite, enterMatchEscrow, enterRoom, fetchActiveMatch, fetchAppConfig, fetchFriends, fetchNotifications, fetchWalletSummary, loginOrResumeSession, logoutSession, markAllNotificationsRead, markNotificationRead, pingServerMs, restoreAuthToken, settleMatchOnServer, type AppConfigResponse } from './src/api/client';
 import { downloadMissingAssets, type AssetPrepProgress } from './src/data/assetCache';
 import { CheatReportModal, CoinFlyOverlay, MatchReplayModal, type PublicPlayerInspectPayload, type ReplayModalPayload, UserProfileModal } from './src/components/ExtraModals';
 import { MenuDrawerModal, NotificationsModal } from './src/components/MenuAndNotifications';
@@ -20,7 +20,7 @@ import { TablesScreen } from './src/screens/TablesScreen';
 import { WaitingRoomScreen } from './src/screens/WaitingRoomScreen';
 import { COLORS } from './src/theme';
 import { APP_CONFIG } from './src/config/env';
-import type { AppRoute, FriendItem, NotificationItem, RoomView, TableTier, TransactionItem, UserAccount } from './src/types';
+import type { ActiveMatchSummary, AppRoute, FriendItem, NotificationItem, RoomView, TableTier, TransactionItem, UserAccount } from './src/types';
 function makeGuestAccount(): UserAccount {
   return {
     userId: 'guest_local',
@@ -88,6 +88,7 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState<RoomView | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeTier, setActiveTier] = useState<TableTier | null>(null);
+  const [activeMatchSummary, setActiveMatchSummary] = useState<ActiveMatchSummary | null>(null);
   const [gameMode, setGameMode] = useState<'live' | 'practice'>('practice');
   const [practiceGameType, setPracticeGameType] = useState<'shelem' | 'hokm'>('shelem');
   const [practiceMode, setPracticeMode] = useState<'online' | 'offline'>('online');
@@ -308,12 +309,33 @@ export default function App() {
       if (alive) void pingServerMs();
     };
     tick();
-    const pingTimer = setInterval(tick, 20000);
+    const pingTimer = setInterval(tick, 5000);
     return () => {
       alive = false;
       clearInterval(pingTimer);
     };
   }, [route]);
+  useEffect(() => {
+    if (user.isGuest || route !== 'LOBBY') {
+      if (user.isGuest) setActiveMatchSummary(null);
+      return;
+    }
+    let alive = true;
+    const loadActive = async () => {
+      try {
+        const res = await fetchActiveMatch();
+        if (alive) setActiveMatchSummary(res.activeMatch || null);
+      } catch {
+        // transient
+      }
+    };
+    void loadActive();
+    const timer = setInterval(() => void loadActive(), 12000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [user.isGuest, user.userId, route]);
   useEffect(() => {
     if (user.isGuest || route === 'LOGIN') return;
     void refreshFriends();
@@ -519,7 +541,11 @@ export default function App() {
         if (next === 'PROFILE') void refreshWallet();
         setRoute(next);
       }} onOpenNotifications={() => setNotifOpen(true)} onOpenMenu={() => setMenuOpen(true)} onOpenSettings={() => setSettingsOpen(true)} onOpenWallet={() => openWallet('exchange')} onRequestAuth={() => setRoute('LOGIN')}>
-              {route === 'LOBBY' && <LobbyScreen user={user} onOpenTables={() => setRoute('TABLES')} onOpenLeagues={() => setRoute('LEAGUES')} onStartPractice={joker => {
+              {route === 'LOBBY' && <LobbyScreen user={user} activeMatch={activeMatchSummary} onResumeActiveMatch={match => {
+          setActiveRoomId(match.roomId);
+          setGameMode('live');
+          setRoute('GAME');
+        }} onOpenTables={() => setRoute('TABLES')} onOpenLeagues={() => setRoute('LEAGUES')} onStartPractice={joker => {
           setPracticeJoker(joker);
           setGameMode('practice');
           setRoute('GAME');

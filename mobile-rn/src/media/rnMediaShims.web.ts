@@ -33,18 +33,26 @@ export function useRtcRoom(options: {
   displayName: string;
   localStream: MediaStream | null;
   camOn?: boolean;
-}): { remotes: Array<{
-  peerId: string;
-  userId: string;
-  displayName: string;
-  stream: MediaStream | null;
-  camOn: boolean;
-}> } {
+  micOn?: boolean;
+}): {
+  remotes: Array<{
+    peerId: string;
+    userId: string;
+    displayName: string;
+    stream: MediaStream | null;
+    camOn: boolean;
+    micOn?: boolean;
+  }>;
+  audioLevels?: Record<string, number>;
+  localAudioLevel?: number;
+  transport?: 'livekit' | 'relay';
+} {
   setWebApiToken(getRnAuthToken());
-  return useWebRtcRoom(options);
+  const res = useWebRtcRoom(options);
+  return { ...res, audioLevels: {}, localAudioLevel: 0, transport: 'relay' };
 }
 
-/** Browser camera/mic acquisition (with echo-safe audio processing). */
+/** Browser camera/mic acquisition (low bandwidth 160x160@12fps + echo-safe audio). */
 export async function acquireLocalMedia(opts: {
   wantVideo?: boolean;
   wantAudio?: boolean;
@@ -55,7 +63,14 @@ export async function acquireLocalMedia(opts: {
   if (!wantVideo && !wantAudio) return null;
   try {
     const fresh = await navigator.mediaDevices.getUserMedia({
-      video: wantVideo ? { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } } : false,
+      video: wantVideo
+        ? {
+            facingMode: 'user',
+            width: { ideal: 160, max: 160 },
+            height: { ideal: 160, max: 160 },
+            frameRate: { ideal: 10, max: 12 },
+          }
+        : false,
       audio: wantAudio ? VOICE_AUDIO_CONSTRAINTS : false,
     });
     return fresh.getAudioTracks().length > 0 ? attachEchoSafeAudioToStream(fresh) : fresh;

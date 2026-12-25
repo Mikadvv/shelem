@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { APP_CONFIG } from '../config/env';
 import { ShelemNative } from '../native/ShelemNative';
-import type { BaseSuit, Card, DirectMessage, FriendItem, GameType, LiveMatchView, NotificationItem, PublicProfile, RoomView, RuleVoteChoice, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
+import type { ActiveMatchSummary, BaseSuit, Card, DirectMessage, FriendItem, GameType, LiveMatchView, NotificationItem, PublicProfile, RoomView, RuleVoteChoice, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
 let authToken: string | null = null;
 let latestServerPingMs: number | null = null;
 const TOKEN_PREF_KEY = 'shelem_auth_token';
@@ -774,6 +774,33 @@ export async function enterMatchEscrow(payload: {
   return apiRequest('/api/matches/escrow-enter', {
     method: 'POST',
     body: JSON.stringify(payload)
+  });
+}
+export async function fetchActiveMatch(): Promise<{
+  activeMatch: ActiveMatchSummary | null;
+}> {
+  return apiRequest('/api/matches/active', {
+    method: 'GET'
+  });
+}
+export async function setRoomMediaPermission(roomId: string, allow: boolean): Promise<{
+  room: RoomView;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/media-permission`, {
+    method: 'POST',
+    body: JSON.stringify({ allow })
+  });
+}
+export async function fetchLiveKitToken(roomId: string): Promise<{
+  enabled: boolean;
+  url?: string;
+  roomName?: string;
+  token?: string;
+  canPublish: boolean;
+}> {
+  return apiRequest('/api/livekit/token', {
+    method: 'POST',
+    body: JSON.stringify({ roomId })
   });
 }
 export async function settleMatchOnServer(payload: {

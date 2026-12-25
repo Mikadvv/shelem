@@ -1,9 +1,10 @@
 import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
-import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
+import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import { SeatPingBadge } from '../components/SeatPingBadge';
+import { VoiceLevelRing } from '../components/VoiceLevelRing';
 import { getAbsoluteAssetUri, uiAsset } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot } from '../media/LiveMediaBridge';
 import { formatCoins, formatUsdt, toFa } from '../theme';
@@ -88,27 +89,37 @@ export function WaitingRoomScreen({
   const [chatOpen, setChatOpen] = useState(true);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [emoteOpen, setEmoteOpen] = useState(false);
-  const [micOn, setMicOn] = useState(Boolean(tier?.requiresCameraMic));
-  const [camOn, setCamOn] = useState(Boolean(tier?.requiresCameraMic));
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [mediaPermBusy, setMediaPermBusy] = useState(false);
+  const mediaAllowed = Boolean(room.mediaAllowed);
   const [myPingMs, setMyPingMs] = useState<number | null>(() => getLatestServerPingMs());
   useEffect(() => {
     const id = setInterval(() => setMyPingMs(getLatestServerPingMs()), 5000);
     return () => clearInterval(id);
   }, []);
+  useEffect(() => {
+    if (!mediaAllowed && (micOn || camOn)) {
+      setMicOn(false);
+      setCamOn(false);
+    }
+  }, [mediaAllowed, micOn, camOn]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const {
     localDisplayStream,
     remotePeerByUserId,
+    audioLevels,
+    localAudioLevel,
     requestMedia
   } = useLiveSeatMedia({
     userId: user.userId,
     roomId: room.id,
-    rtcEnabled: true,
-    camOn,
-    micOn,
+    rtcEnabled: mediaAllowed,
+    camOn: mediaAllowed && camOn,
+    micOn: mediaAllowed && micOn,
     displayName: user.displayName,
     activeSkin: user.activeSkin || 'none',
-    autoRequest: Boolean(tier?.requiresCameraMic),
+    autoRequest: false,
     handoffOnMatchStartRef: enteredGameRef
   });
   const [readyCountdown, setReadyCountdown] = useState(READY_TIMEOUT_SECONDS);
@@ -344,6 +355,23 @@ export function WaitingRoomScreen({
       setRuleBusy(false);
     }
   };
+  const handleToggleMediaPermission = async () => {
+    if (mediaPermBusy) return;
+    if (isCustomRoom && !isRoomHost) {
+      showToast('اجازه دوربین و میکروفون این میز فقط توسط میزبان تنظیم می‌شود.');
+      return;
+    }
+    const currentVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
+    setMediaPermBusy(true);
+    try {
+      const res = await setRoomMediaPermission(room.id, !currentVote);
+      onRoomUpdated(res.room);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تغییر مجوز مدیا ناموفق بود.');
+    } finally {
+      setMediaPermBusy(false);
+    }
+  };
   const handleHostKick = async (serverSeatIdx: number, name: string) => {
     if (allFourReady) return;
     try {
@@ -556,6 +584,10 @@ export function WaitingRoomScreen({
   const isMajorityConflict =
     Boolean(lockedRule) && (myRuleVote ? myRuleVote !== lockedRule : true);
   const isVoteTie = voteCounts.joker === 2 && voteCounts.classic === 2;
+  const mediaConsentCount = room.mediaConsentCount ?? 0;
+  const mediaRequiredCount = room.mediaRequiredCount ?? joinedCount;
+  const myMediaVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
+  const mediaLockDisabled = isCustomRoom && !isRoomHost;
   const spinDeg = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg']
@@ -801,6 +833,24 @@ export function WaitingRoomScreen({
               ) : null}
             </View>
           )}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            disabled={mediaPermBusy || mediaLockDisabled}
+            onPress={() => void handleToggleMediaPermission()}
+            style={[
+              styles.mediaPermBtn,
+              mediaAllowed && styles.mediaPermBtnOn,
+              mediaLockDisabled && styles.ruleVoteBtnDisabled,
+            ]}>
+            <View style={[styles.mediaPermBox, myMediaVote && styles.mediaPermBoxChecked]}>
+              {myMediaVote ? <Text style={styles.mediaPermCheck}>✓</Text> : null}
+            </View>
+            <Text style={[styles.mediaPermText, mediaAllowed && styles.mediaPermTextOn]}>
+              {isCustomRoom
+                ? `اجازه دوربین و میکروفون${!isRoomHost ? ' (فقط میزبان)' : ''}`
+                : `اجازه دوربین و میکروفون (${toFa(mediaConsentCount)}/${toFa(mediaRequiredCount)})`}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* .m-compass at table center (50%, 42.41%) */}
@@ -1000,6 +1050,19 @@ export function WaitingRoomScreen({
                 overflow: 'hidden'
               }, isReady && styles.seatReadyGlow]}>
                       <SeatMediaSlot stream={seatInfo?.userId ? remotePeerByUserId.get(seatInfo.userId)?.stream : undefined} camOn={seatInfo?.userId ? remotePeerByUserId.get(seatInfo.userId)?.camOn : false} fallbackAvatarUri={displayAvatar} fallbackAlt={displayName} shape="circle" borderRadius={seatRingSize / 2} />
+                      <VoiceLevelRing
+                        level={seatInfo?.userId ? audioLevels[seatInfo.userId] || 0 : 0}
+                        active={Boolean(
+                          mediaAllowed &&
+                          seatInfo?.userId &&
+                          !remotePeerByUserId.get(seatInfo.userId)?.camOn &&
+                          (remotePeerByUserId.get(seatInfo.userId)?.micOn || (audioLevels[seatInfo.userId] || 0) > 0.025)
+                        )}
+                        shape="circle"
+                        width={seatRingSize}
+                        height={seatRingSize}
+                        borderRadius={seatRingSize / 2}
+                      />
                     </View>
 
                     {/* ping chip over the camera / avatar */}
@@ -1156,6 +1219,14 @@ export function WaitingRoomScreen({
             overflow: 'hidden'
           }, myReady && styles.seatReadyGlow]}>
               <SeatMediaSlot stream={localDisplayStream} camOn={camOn} fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} fallbackAlt={user.displayName} shape="circle" borderRadius={meRingSize / 2} muted />
+              <VoiceLevelRing
+                level={localAudioLevel}
+                active={Boolean(mediaAllowed && micOn && !camOn)}
+                shape="circle"
+                width={meRingSize}
+                height={meRingSize}
+                borderRadius={meRingSize / 2}
+              />
             </View>
 
             {/* ping chip over the camera / avatar */}
@@ -1351,6 +1422,10 @@ export function WaitingRoomScreen({
 
         {/* #dshChatMic: left 59.877% */}
         <TouchableOpacity onPress={async () => {
+        if (!mediaAllowed) {
+          showToast('اجازه دوربین و میکروفون هنوز برای این میز فعال نشده است.');
+          return;
+        }
         const next = !micOn;
         setMicOn(next);
         if (next) {
@@ -1360,13 +1435,18 @@ export function WaitingRoomScreen({
           });
         }
       }} style={[styles.ctBtn, {
-        left: '59.877%'
+        left: '59.877%',
+        opacity: mediaAllowed ? 1 : 0.45
       }]} accessibilityLabel={t("k1rtnkjr")}>
-          {!micOn && <View style={styles.ctSlash} />}
+          {(!mediaAllowed || !micOn) && <View style={styles.ctSlash} />}
         </TouchableOpacity>
 
         {/* #dshChatCam: left 69.599% */}
         <TouchableOpacity onPress={async () => {
+        if (!mediaAllowed) {
+          showToast('اجازه دوربین و میکروفون هنوز برای این میز فعال نشده است.');
+          return;
+        }
         const next = !camOn;
         setCamOn(next);
         if (next) {
@@ -1376,9 +1456,10 @@ export function WaitingRoomScreen({
           });
         }
       }} style={[styles.ctBtn, {
-        left: '69.599%'
+        left: '69.599%',
+        opacity: mediaAllowed ? 1 : 0.45
       }]} accessibilityLabel={t("k1stlalj")}>
-          {!camOn && <View style={styles.ctSlash} />}
+          {(!mediaAllowed || !camOn) && <View style={styles.ctSlash} />}
         </TouchableOpacity>
 
         {/* #dshChatEmoji: left 79.321% */}
@@ -1621,6 +1702,50 @@ const styles = StyleSheet.create({
     right: 10,
     zIndex: 14,
     alignItems: 'center',
+    gap: 5,
+  },
+  mediaPermBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(5, 20, 18, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(203, 213, 225, 0.34)',
+  },
+  mediaPermBtnOn: {
+    backgroundColor: 'rgba(6, 78, 59, 0.9)',
+    borderColor: 'rgba(52, 211, 153, 0.65)',
+  },
+  mediaPermBox: {
+    width: 14,
+    height: 14,
+    borderRadius: 3.5,
+    borderWidth: 1.5,
+    borderColor: '#cbd5e1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  mediaPermBoxChecked: {
+    backgroundColor: '#10b981',
+    borderColor: '#a7f3d0',
+  },
+  mediaPermCheck: {
+    color: '#032016',
+    fontSize: 10,
+    fontWeight: '900',
+    lineHeight: 11,
+  },
+  mediaPermText: {
+    color: '#e2e8f0',
+    fontSize: 9.8,
+    fontWeight: '800',
+  },
+  mediaPermTextOn: {
+    color: '#d1fae5',
   },
   ruleBadge: {
     paddingHorizontal: 12,

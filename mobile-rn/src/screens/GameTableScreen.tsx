@@ -4,6 +4,7 @@ import { Animated, Easing, Image, ImageBackground, Modal, PanResponder, Platform
 import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat } from '../api/client';
 import { CardView } from '../components/CardView';
 import { SeatPingBadge } from '../components/SeatPingBadge';
+import { VoiceLevelRing } from '../components/VoiceLevelRing';
 import { CardBackId, getAbsoluteAssetUri, getCardBackUri, TABLE_THEME_OPTIONS, TableThemeId, uiAsset } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot, stopSharedRawStream } from '../media/LiveMediaBridge';
 import { HOKM_TARGET_ROUNDS, HOKM_TARGET_TRICKS, chooseHokmAiCard, chooseHokmTrump, dealHokmStages, evaluateHokmHandResult, getHokmLegalCards, isHokmCardPlayable, resolveHokmTrickWinner } from '../game/hokmEngine';
@@ -171,6 +172,8 @@ function SeatFrame({
   onPress,
   stream,
   camOn,
+  micOn,
+  audioLevel,
   pingMs
 }: {
   seatIdx: number;
@@ -187,6 +190,8 @@ function SeatFrame({
   onPress?: () => void;
   stream?: MediaStream | null;
   camOn?: boolean;
+  micOn?: boolean;
+  audioLevel?: number;
   pingMs?: number | null;
 }) {
   const width = W * 0.28932;
@@ -260,6 +265,14 @@ function SeatFrame({
         backgroundColor: '#0d2b22'
       }}>
           <SeatMediaSlot stream={stream} camOn={camOn} fallbackAvatarUri={avatarUri} fallbackAlt={name} shape="roundedSquare" borderRadius={avatarRadius} muted={seatIdx === 0} />
+          <VoiceLevelRing
+            level={audioLevel || 0}
+            active={Boolean(!camOn && (micOn || (audioLevel || 0) > 0.025))}
+            shape="roundedSquare"
+            width={portraitW}
+            height={portraitH}
+            borderRadius={avatarRadius}
+          />
         </View>
         {/* Outer border: silver → gold on this seat's turn */}
         <View pointerEvents="none" style={{
@@ -1222,16 +1235,25 @@ export function GameTableScreen({
   const hokmBatchBRef = useRef<[Card[], Card[], Card[], Card[]]>([[], [], [], []]);
   const hokmTrumpBusyRef = useRef(false);
   const isLive = mode === 'live';
+  const mediaAllowed = isLive ? Boolean(liveMatch?.mediaAllowed) : true;
+  useEffect(() => {
+    if (isLive && !mediaAllowed && (micOn || camOn)) {
+      setMicOn(false);
+      setCamOn(false);
+    }
+  }, [isLive, mediaAllowed, micOn, camOn]);
   const {
     localDisplayStream,
     remotePeerByUserId,
+    audioLevels,
+    localAudioLevel,
     requestMedia
   } = useLiveSeatMedia({
     userId: user.userId,
     roomId: isLive ? roomId || null : null,
-    rtcEnabled: Boolean(isLive && roomId),
-    camOn,
-    micOn,
+    rtcEnabled: Boolean(isLive && roomId && mediaAllowed),
+    camOn: Boolean(mediaAllowed && camOn),
+    micOn: Boolean(mediaAllowed && micOn),
     displayName: user.displayName,
     activeSkin: user.activeSkin || 'none',
     autoRequest: false
@@ -2630,7 +2652,7 @@ export function GameTableScreen({
           left: W * 0.3553,
           top: W * 0.256
         }}>
-            <SeatFrame seatIdx={2} name={isLive ? liveMatch?.seats?.[2]?.name || t("k38ai21") : t("kr5n0p")} level={2} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[2]?.avatarUrl : '/assets/av-2.jpg')} tricksCount={isLive ? liveMatch?.myTricks ?? 0 : tricksTeamA} isTurn={activeTurnSeat === 2 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 2} isDealer={!isLive && dealerSeat === 2 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[2] : undefined} bubble={seatBubbles[2]} W={W} onPress={() => inspectSeat(2)} stream={isLive && liveMatch?.seats?.[2]?.userId ? remotePeerByUserId.get(liveMatch.seats[2].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[2]?.userId ? remotePeerByUserId.get(liveMatch.seats[2].userId)?.camOn : false} pingMs={isLive ? liveMatch?.seats?.[2]?.pingMs : undefined} />
+            <SeatFrame seatIdx={2} name={isLive ? liveMatch?.seats?.[2]?.name || t("k38ai21") : t("kr5n0p")} level={2} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[2]?.avatarUrl : '/assets/av-2.jpg')} tricksCount={isLive ? liveMatch?.myTricks ?? 0 : tricksTeamA} isTurn={activeTurnSeat === 2 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 2} isDealer={!isLive && dealerSeat === 2 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[2] : undefined} bubble={seatBubbles[2]} W={W} onPress={() => inspectSeat(2)} stream={isLive && liveMatch?.seats?.[2]?.userId ? remotePeerByUserId.get(liveMatch.seats[2].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[2]?.userId ? remotePeerByUserId.get(liveMatch.seats[2].userId)?.camOn : false} micOn={isLive && mediaAllowed && liveMatch?.seats?.[2]?.userId ? Boolean(remotePeerByUserId.get(liveMatch.seats[2].userId)?.micOn) : false} audioLevel={isLive && mediaAllowed && liveMatch?.seats?.[2]?.userId ? audioLevels[liveMatch.seats[2].userId] || 0 : 0} pingMs={isLive ? liveMatch?.seats?.[2]?.pingMs : undefined} />
           </View>
 
           <View style={{
@@ -2639,7 +2661,7 @@ export function GameTableScreen({
           left: W * 0.002,
           top: W * 0.65
         }}>
-            <SeatFrame seatIdx={3} name={isLive ? liveMatch?.seats?.[3]?.name || t("k1r61tpe") : t("k1r61tpe")} level={3} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[3]?.avatarUrl : '/assets/av-3.jpg')} isTurn={activeTurnSeat === 3 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 3} isDealer={!isLive && dealerSeat === 3 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[3] : undefined} bubble={seatBubbles[3]} W={W} onPress={() => inspectSeat(3)} stream={isLive && liveMatch?.seats?.[3]?.userId ? remotePeerByUserId.get(liveMatch.seats[3].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[3]?.userId ? remotePeerByUserId.get(liveMatch.seats[3].userId)?.camOn : false} pingMs={isLive ? liveMatch?.seats?.[3]?.pingMs : undefined} />
+            <SeatFrame seatIdx={3} name={isLive ? liveMatch?.seats?.[3]?.name || t("k1r61tpe") : t("k1r61tpe")} level={3} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[3]?.avatarUrl : '/assets/av-3.jpg')} isTurn={activeTurnSeat === 3 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 3} isDealer={!isLive && dealerSeat === 3 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[3] : undefined} bubble={seatBubbles[3]} W={W} onPress={() => inspectSeat(3)} stream={isLive && liveMatch?.seats?.[3]?.userId ? remotePeerByUserId.get(liveMatch.seats[3].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[3]?.userId ? remotePeerByUserId.get(liveMatch.seats[3].userId)?.camOn : false} micOn={isLive && mediaAllowed && liveMatch?.seats?.[3]?.userId ? Boolean(remotePeerByUserId.get(liveMatch.seats[3].userId)?.micOn) : false} audioLevel={isLive && mediaAllowed && liveMatch?.seats?.[3]?.userId ? audioLevels[liveMatch.seats[3].userId] || 0 : 0} pingMs={isLive ? liveMatch?.seats?.[3]?.pingMs : undefined} />
           </View>
 
           <View style={{
@@ -2648,7 +2670,7 @@ export function GameTableScreen({
           right: W * 0.002,
           top: W * 0.65
         }}>
-            <SeatFrame seatIdx={1} name={isLive ? liveMatch?.seats?.[1]?.name || t("k1r61tpd") : t("k1r61tpd")} level={4} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[1]?.avatarUrl : '/assets/av-1.jpg')} tricksCount={isLive ? liveMatch?.oppTricks ?? 0 : tricksTeamB} isTurn={activeTurnSeat === 1 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 1} isDealer={!isLive && dealerSeat === 1 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[1] : undefined} bubble={seatBubbles[1]} W={W} onPress={() => inspectSeat(1)} stream={isLive && liveMatch?.seats?.[1]?.userId ? remotePeerByUserId.get(liveMatch.seats[1].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[1]?.userId ? remotePeerByUserId.get(liveMatch.seats[1].userId)?.camOn : false} pingMs={isLive ? liveMatch?.seats?.[1]?.pingMs : undefined} />
+            <SeatFrame seatIdx={1} name={isLive ? liveMatch?.seats?.[1]?.name || t("k1r61tpd") : t("k1r61tpd")} level={4} avatarUri={getAbsoluteAssetUri(isLive ? liveMatch?.seats?.[1]?.avatarUrl : '/assets/av-1.jpg')} tricksCount={isLive ? liveMatch?.oppTricks ?? 0 : tricksTeamB} isTurn={activeTurnSeat === 1 && phase !== 'HAND_OVER'} isHakem={activeBidderSeat === 1} isDealer={!isLive && dealerSeat === 1 && (phase === 'DEALING' || phase === 'BIDDING')} bidTag={!isLive && phase === 'BIDDING' ? seatBids[1] : undefined} bubble={seatBubbles[1]} W={W} onPress={() => inspectSeat(1)} stream={isLive && liveMatch?.seats?.[1]?.userId ? remotePeerByUserId.get(liveMatch.seats[1].userId)?.stream : undefined} camOn={isLive && liveMatch?.seats?.[1]?.userId ? remotePeerByUserId.get(liveMatch.seats[1].userId)?.camOn : false} micOn={isLive && mediaAllowed && liveMatch?.seats?.[1]?.userId ? Boolean(remotePeerByUserId.get(liveMatch.seats[1].userId)?.micOn) : false} audioLevel={isLive && mediaAllowed && liveMatch?.seats?.[1]?.userId ? audioLevels[liveMatch.seats[1].userId] || 0 : 0} pingMs={isLive ? liveMatch?.seats?.[1]?.pingMs : undefined} />
           </View>
 
           {/* ---------------- FACE-DOWN KITTY (DEALING & BIDDING) ---------------- */}
@@ -2805,7 +2827,7 @@ export function GameTableScreen({
           left: W * 0.3553,
           bottom: W * 0.422
         }}>
-            <SeatFrame seatIdx={0} name={user.displayName} level={user.level} avatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} isTurn={myTurn || isMyLiveDiscard || isMyPracticeDiscard || showPracticeBid || showLiveBid || showHokmTrumpPicker} isHakem={activeBidderSeat === 0} isDealer={!isLive && dealerSeat === 0 && (phase === 'DEALING' || phase === 'BIDDING')} bubble={seatBubbles[0]} W={W} onPress={() => inspectSeat(0)} stream={localDisplayStream} camOn={camOn} pingMs={isLive ? liveMatch?.seats?.[0]?.pingMs : undefined} />
+            <SeatFrame seatIdx={0} name={user.displayName} level={user.level} avatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} isTurn={myTurn || isMyLiveDiscard || isMyPracticeDiscard || showPracticeBid || showLiveBid || showHokmTrumpPicker} isHakem={activeBidderSeat === 0} isDealer={!isLive && dealerSeat === 0 && (phase === 'DEALING' || phase === 'BIDDING')} bubble={seatBubbles[0]} W={W} onPress={() => inspectSeat(0)} stream={localDisplayStream} camOn={camOn} micOn={Boolean(mediaAllowed && micOn)} audioLevel={mediaAllowed ? localAudioLevel : 0} pingMs={isLive ? liveMatch?.seats?.[0]?.pingMs : undefined} />
           </View>
 
           {/* ---------------- ARCHED FANNED PLAYER HAND (.hand + .slot) ---------------- */}
@@ -2851,6 +2873,10 @@ export function GameTableScreen({
             }]} textAlign="right" onSubmitEditing={() => void handleChatSend()} />
 
               <TouchableOpacity onPress={async () => {
+              if (isLive && !mediaAllowed) {
+                showTapHint('اجازه دوربین و میکروفون برای این میز فعال نشده است.');
+                return;
+              }
               const next = !micOn;
               setMicOn(next);
               showBubble(0, next ? t("kews08t") : t("kr9yc5c"));
@@ -2861,12 +2887,17 @@ export function GameTableScreen({
                 });
               }
             }} style={[styles.ctBtn, {
-              left: '59.877%'
+              left: '59.877%',
+              opacity: isLive && !mediaAllowed ? 0.45 : 1
             }]} accessibilityLabel={t("k1rtnkjr")}>
-                {!micOn ? <View style={styles.ctSlash} /> : null}
+                {((isLive && !mediaAllowed) || !micOn) ? <View style={styles.ctSlash} /> : null}
               </TouchableOpacity>
 
               <TouchableOpacity onPress={async () => {
+              if (isLive && !mediaAllowed) {
+                showTapHint('اجازه دوربین و میکروفون برای این میز فعال نشده است.');
+                return;
+              }
               const next = !camOn;
               setCamOn(next);
               showBubble(0, next ? t("k1xh4nl") : t("kfl7jmo"));
@@ -2877,9 +2908,10 @@ export function GameTableScreen({
                 });
               }
             }} style={[styles.ctBtn, {
-              left: '69.599%'
+              left: '69.599%',
+              opacity: isLive && !mediaAllowed ? 0.45 : 1
             }]} accessibilityLabel={t("k1stlalj")}>
-                {!camOn ? <View style={styles.ctSlash} /> : null}
+                {((isLive && !mediaAllowed) || !camOn) ? <View style={styles.ctSlash} /> : null}
               </TouchableOpacity>
 
               <TouchableOpacity onPress={() => {

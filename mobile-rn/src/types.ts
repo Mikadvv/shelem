@@ -171,6 +171,7 @@ export interface RoomSeat {
   pingMs?: number;
   ready: boolean;
   ruleVote?: RuleVoteChoice | null;
+  mediaVote?: boolean;
   invitedUserId?: string | null;
   invitedBy?: string | null;
   invitedName?: string;
@@ -205,6 +206,11 @@ export interface RoomView {
   ruleVoteCounts?: { joker: number; classic: number };
   ruleTieBreakerNote?: string | null;
   ruleLockedByMajority?: RuleVoteChoice | null;
+  allowMedia?: boolean;
+  mediaVotes?: Record<string, boolean>;
+  mediaConsentCount?: number;
+  mediaRequiredCount?: number;
+  mediaAllowed?: boolean;
   targetScore?: number;
   targetRounds?: number;
   antiCheat?: boolean;
@@ -232,6 +238,7 @@ export interface LiveMatchView {
   gameType?: GameType;
   jokerMode: boolean;
   antiCheat?: boolean;
+  mediaAllowed?: boolean;
   currency: 'COINS' | 'USDT';
   entryCoins: number;
   entryUsdt: number;
@@ -322,6 +329,26 @@ export interface TransactionItem {
   direction: 'IN' | 'OUT';
   note?: string;
   status?: string;
+}
+
+export interface ActiveMatchSummary {
+  roomId: string;
+  title: string;
+  tierId: string;
+  gameType: GameType;
+  jokerMode: boolean;
+  currency: 'COINS' | 'USDT';
+  entryCoins: number;
+  entryUsdt: number;
+  phase: LiveMatchView['phase'];
+  roundNumber: number;
+  turnSecondsLeft: number;
+  isMyTurn: boolean;
+  myScore: number;
+  oppScore: number;
+  myRounds?: number;
+  oppRounds?: number;
+  updatedAt: number;
 }
 
 export type AppRoute =

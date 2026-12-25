@@ -2,14 +2,17 @@ import { t } from "../i18n";
 import React, { useState } from 'react';
 import { Image, ImageBackground, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { uiAsset } from '../data/tables';
-import type { UserAccount } from '../types';
+import { toFa } from '../theme';
+import type { ActiveMatchSummary, UserAccount } from '../types';
 interface LobbyScreenProps {
   user: UserAccount;
+  activeMatch?: ActiveMatchSummary | null;
+  onResumeActiveMatch?: (match: ActiveMatchSummary) => void;
   onOpenTables: () => void;
   onOpenLeagues: () => void;
   onStartPractice: (jokerMode: boolean) => void;
-  onOpenFriends: () => void;
-  onOpenMarket: () => void;
+  onOpenFriends?: () => void;
+  onOpenMarket?: () => void;
   onOpenRewards: () => void;
   onOpenWheel: () => void;
   onOpenReferral: () => void;
@@ -34,10 +37,10 @@ function getSLides(): any[] {
 }
 export function LobbyScreen({
   user,
+  activeMatch = null,
+  onResumeActiveMatch,
   onOpenTables,
   onOpenLeagues,
-  onOpenFriends,
-  onOpenMarket,
   onOpenWheel,
   onOpenReferral,
   onOpenPractice,
@@ -264,56 +267,83 @@ export function LobbyScreen({
         </TouchableOpacity>
       </View>
 
-      {/* Bottom 3 Quick Actions (h-q1, h-q2, h-q3) */}
-      <View style={[styles.quickRow, {
-      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k))
+      {/* Invite Friends (left, under Spin Wheel) + Resume Active Game (right, under Free Practice) */}
+      <View style={[styles.midRow, {
+      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k)),
+      alignItems: 'center'
     }]}>
-        <TouchableOpacity activeOpacity={0.85} onPress={onOpenMarket} style={styles.qItem}>
-          <Image source={{
-          uri: uiAsset('/ui-h/h-q1.png'),
-          cache: 'force-cache'
-        }} style={{
-          width: W * 0.20 * k,
-          height: baseQImgH * k
-        }} resizeMode="contain" />
-          <Text style={[styles.qTitle, {
-          fontSize: Math.max(9.5, 11.5 * k)
-        }]}>{t("kynv9qt")}</Text>
-          <Text style={[styles.qSub, {
-          fontSize: Math.max(8.5, 10.5 * k)
-        }]}>{t("k1n87tzn")}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity activeOpacity={0.85} onPress={onOpenReferral} style={styles.qItem}>
+        <TouchableOpacity activeOpacity={0.85} onPress={onOpenReferral} style={styles.inviteLeftItem}>
           <Image source={{
           uri: uiAsset('/ui-h/h-q2.png'),
           cache: 'force-cache'
         }} style={{
-          width: W * 0.215 * k,
-          height: baseQImgH * k
+          width: W * 0.195 * k,
+          height: baseQImgH * 0.92 * k
         }} resizeMode="contain" />
           <Text style={[styles.qTitle, {
-          fontSize: Math.max(9.5, 11.5 * k)
+          fontSize: Math.max(9.5, 11 * k)
         }]}>{t("keyhc4g")}</Text>
           <Text style={[styles.qSub, {
-          fontSize: Math.max(8.5, 10.5 * k)
+          fontSize: Math.max(8, 9.8 * k)
         }]}>{t("k1cgvd80")}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity activeOpacity={0.85} onPress={onOpenFriends} style={styles.qItem}>
-          <Image source={{
-          uri: uiAsset('/ui-h/h-q3.png'),
-          cache: 'force-cache'
-        }} style={{
-          width: W * 0.19 * k,
-          height: baseQImgH * k
-        }} resizeMode="contain" />
-          <Text style={[styles.qTitle, {
-          fontSize: Math.max(9.5, 11.5 * k)
-        }]}>{t("k195yun2")}</Text>
-          <Text style={[styles.qSub, {
-          fontSize: Math.max(8.5, 10.5 * k)
-        }]}>{t("k61he41")}</Text>
+        <TouchableOpacity
+          activeOpacity={activeMatch ? 0.88 : 1}
+          disabled={!activeMatch || !onResumeActiveMatch}
+          onPress={() => {
+            if (activeMatch && onResumeActiveMatch) onResumeActiveMatch(activeMatch);
+          }}
+          style={[
+            styles.resumePlate,
+            {
+              width: W * 0.51 * k,
+              height: W * 0.185 * k,
+              borderRadius: Math.max(12, W * 0.035 * k),
+            },
+            !activeMatch && styles.resumePlateDisabled,
+          ]}>
+          <View
+            style={[
+              styles.resumeIconBadge,
+              {
+                width: Math.max(32, W * 0.11 * k),
+                height: Math.max(32, W * 0.11 * k),
+                borderRadius: Math.max(16, W * 0.055 * k),
+              },
+              !activeMatch && styles.resumeIconBadgeDisabled,
+            ]}>
+            <Text
+              style={[
+                styles.resumeIconText,
+                { fontSize: Math.max(15, W * 0.052 * k) },
+                !activeMatch && styles.resumeIconTextDisabled,
+              ]}>
+              ↺
+            </Text>
+          </View>
+          <View style={styles.resumeTextCol}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.lp4Title,
+                { fontSize: Math.max(9.5, W * 0.033 * k) },
+                !activeMatch && styles.resumeTextDisabled,
+              ]}>
+              ادامه بازی قبلی
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.resumeSub,
+                { fontSize: Math.max(7.8, W * 0.0235 * k) },
+                !activeMatch && styles.resumeSubDisabled,
+              ]}>
+              {activeMatch
+                ? `${activeMatch.gameType === 'hokm' ? 'حکم' : 'شلم'} · دست ${toFa(activeMatch.roundNumber || 1)}${activeMatch.isMyTurn ? ' (نوبت شما)' : ''}`
+                : 'بازی فعالی وجود ندارد'}
+            </Text>
+          </View>
         </TouchableOpacity>
       </View>
 
@@ -443,14 +473,66 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 2
   },
-  quickRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'flex-start'
-  },
-  qItem: {
+  inviteLeftItem: {
     alignItems: 'center',
-    width: '31%'
+    justifyContent: 'center',
+    width: '28%',
+  },
+  resumePlate: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    gap: 10,
+    backgroundColor: '#0c3b2e',
+    borderWidth: 2,
+    borderColor: '#e8bd63',
+    shadowColor: '#e8bd63',
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  resumePlateDisabled: {
+    backgroundColor: 'rgba(10, 28, 24, 0.72)',
+    borderColor: 'rgba(148, 163, 184, 0.32)',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  resumeIconBadge: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(232, 189, 99, 0.2)',
+    borderWidth: 1.5,
+    borderColor: '#f5d87d',
+  },
+  resumeIconBadgeDisabled: {
+    backgroundColor: 'rgba(148, 163, 184, 0.1)',
+    borderColor: 'rgba(148, 163, 184, 0.28)',
+  },
+  resumeIconText: {
+    color: '#ffe8a3',
+    fontWeight: '900',
+  },
+  resumeIconTextDisabled: {
+    color: '#64748b',
+  },
+  resumeTextCol: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resumeTextDisabled: {
+    color: '#94a3b8',
+  },
+  resumeSub: {
+    color: '#a7f3d0',
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  resumeSubDisabled: {
+    color: '#64748b',
   },
   qTitle: {
     color: '#fdf8ef',

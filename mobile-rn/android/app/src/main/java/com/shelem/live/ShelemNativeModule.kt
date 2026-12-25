@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.media.AudioManager
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.ContactsContract
@@ -74,6 +75,46 @@ class ShelemNativeModule(reactContext: ReactApplicationContext) : ReactContextBa
         } catch (_: Exception) {
         }
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Voice call audio routing (fixes quiet earpiece playback in react-native-webrtc)
+  // ---------------------------------------------------------------------------
+  @ReactMethod
+  fun setSpeakerphoneOn(enabled: Boolean, promise: Promise) {
+    try {
+      val am = reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      if (enabled) {
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        @Suppress("DEPRECATION")
+        am.isSpeakerphoneOn = true
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+        val target = (maxVol * 0.85f).toInt().coerceAtLeast(1)
+        if (curVol < target) {
+          am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, target, 0)
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        am.isSpeakerphoneOn = false
+      }
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun resetAudioMode(promise: Promise) {
+    try {
+      val am = reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      @Suppress("DEPRECATION")
+      am.isSpeakerphoneOn = false
+      am.mode = AudioManager.MODE_NORMAL
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
     }
   }
 

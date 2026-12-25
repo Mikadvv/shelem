@@ -86,6 +86,7 @@ export function useLiveSeatMedia({
     displayName,
     localStream: effectiveLocalStream,
     camOn: activeCamOn,
+    micOn: Boolean(micOn && rawStream?.getAudioTracks().some((t) => t.readyState === 'live')),
   });
 
   const remotePeerByUserId = useMemo(() => {
@@ -126,12 +127,22 @@ export function useLiveSeatMedia({
       let fresh: MediaStream | null = null;
       if (wantVideo && wantAudio) {
         fresh = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+          video: {
+            facingMode: 'user',
+            width: { ideal: 160, max: 160 },
+            height: { ideal: 160, max: 160 },
+            frameRate: { ideal: 10, max: 12 },
+          },
           audio: VOICE_AUDIO_CONSTRAINTS,
         });
       } else if (wantVideo) {
         fresh = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+          video: {
+            facingMode: 'user',
+            width: { ideal: 160, max: 160 },
+            height: { ideal: 160, max: 160 },
+            frameRate: { ideal: 10, max: 12 },
+          },
           audio: false,
         });
       } else {
@@ -202,6 +213,9 @@ export function useLiveSeatMedia({
     compositedStream,
     remotePeers: rtc.remotes,
     remotePeerByUserId,
+    audioLevels: (rtc as any).audioLevels || {},
+    localAudioLevel: Number((rtc as any).localAudioLevel || 0),
+    transport: ((rtc as any).transport || 'relay') as 'livekit' | 'relay',
     requestMedia,
   };
 }

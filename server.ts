@@ -377,6 +377,7 @@ interface RoomSeat {
   invitedBy?: string | null;
   invitedAt?: number;
   ruleVote?: 'joker' | 'classic' | null;
+  mediaVote?: boolean;
 }
 
 interface RoomRecord {
@@ -394,6 +395,8 @@ interface RoomRecord {
   jokerMode?: boolean;
   ruleVotes?: Record<string, 'joker' | 'classic'>;
   ruleLockedByMajority?: 'joker' | 'classic' | null;
+  allowMedia?: boolean;
+  mediaVotes?: Record<string, boolean>;
   inviteCode: string;
   hostUserId: string;
   seatInviters?: Record<string, string>;
@@ -3409,6 +3412,7 @@ async function startServer() {
       invitedName: inv ? inv.displayName : '',
       invitedHandle: inv ? inv.handle : '',
       ruleVote: seat.userId && room.ruleVotes ? room.ruleVotes[seat.userId] || null : null,
+      mediaVote: Boolean(seat.userId && room.mediaVotes ? room.mediaVotes[seat.userId] : false),
     };
   };
   const computeRoomRuleVoteCounts = (room: RoomRecord) => {
@@ -3423,6 +3427,30 @@ async function startServer() {
     }
     return { joker, classic };
   };
+  const computeRoomMediaState = (room: RoomRecord) => {
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    const activeIds = room.seats.map((s) => s.userId).filter(Boolean) as string[];
+    const votes = room.mediaVotes || {};
+    const activeMediaVotes: Record<string, boolean> = {};
+    let yes = 0;
+    for (const uid of activeIds) {
+      const agreed = Boolean(votes[uid]);
+      activeMediaVotes[uid] = agreed;
+      if (agreed) yes += 1;
+    }
+    const allowMedia = Boolean(room.allowMedia);
+    const mediaAllowed = isCustom
+      ? allowMedia
+      : activeIds.length > 0 && yes === activeIds.length;
+    return {
+      isCustom,
+      allowMedia,
+      mediaVotes: activeMediaVotes,
+      mediaConsentCount: yes,
+      mediaRequiredCount: activeIds.length,
+      mediaAllowed,
+    };
+  };
   const roomView = (room: RoomRecord) => {
     const gameType: 'shelem' | 'hokm' =
       room.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
@@ -3434,7 +3462,8 @@ async function startServer() {
         if (activeIds.has(uid)) activeVotes[uid] = choice;
       }
     }
-    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    const mediaState = computeRoomMediaState(room);
+    const isCustom = mediaState.isCustom;
     const locked =
       gameType === 'shelem' && !isCustom
         ? ruleVoteCounts.joker >= 3
@@ -3464,6 +3493,11 @@ async function startServer() {
       ruleVoteCounts,
       ruleLockedByMajority: locked,
       ruleTieBreakerNote,
+      allowMedia: mediaState.allowMedia,
+      mediaVotes: mediaState.mediaVotes,
+      mediaConsentCount: mediaState.mediaConsentCount,
+      mediaRequiredCount: mediaState.mediaRequiredCount,
+      mediaAllowed: mediaState.mediaAllowed,
       inviteCode: room.inviteCode,
       hostUserId: room.hostUserId,
       seatInviters: room.seatInviters || {},
@@ -3812,6 +3846,58 @@ async function startServer() {
     res.json({ room: roomView(room) });
   });
 
+  /** Media (camera & microphone) permission toggle: default OFF, host-controlled on custom rooms, unanimous on official rooms. */
+  app.post('/api/rooms/:roomId/media-permission', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const room = db.rooms[String(req.params.roomId || '')];
+    if (!room) {
+      res.status(404).json({ error: 'اتاق یافت نشد.' });
+      return;
+    }
+    const seat = room.seats.find((s) => s.userId === account.userId);
+    if (!seat) {
+      res.status(403).json({ error: 'شما عضو این میز نیستید.' });
+      return;
+    }
+    if (room.status !== 'waiting') {
+      res.status(409).json({ error: 'پس از شروع بازی امکان تغییر مجوز دوربین و میکروفون نیست.' });
+      return;
+    }
+    const allow = Boolean((req.body || {}).allow);
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (isCustom) {
+      if (room.hostUserId !== account.userId) {
+        res.status(403).json({ error: 'در میزهای خصوصی فقط سازنده میز مجوز دوربین و میکروفون را تعیین می‌کند.' });
+        return;
+      }
+      room.allowMedia = allow;
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: 'قانون میز',
+        text: allow
+          ? 'میزبان اجازه روشن کردن دوربین و میکروفون را در این میز فعال کرد.'
+          : 'میزبان اجازه دوربین و میکروفون را غیرفعال کرد.',
+        kind: 'rule',
+      });
+    } else {
+      if (!room.mediaVotes) room.mediaVotes = {};
+      room.mediaVotes[account.userId] = allow;
+      seat.mediaVote = allow;
+      const ms = computeRoomMediaState(room);
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: 'مجوز رسانه',
+        text: allow
+          ? `${account.displayName} با فعال شدن دوربین و میکروفون موافقت کرد (${ms.mediaConsentCount}/${ms.mediaRequiredCount}).`
+          : `${account.displayName} موافقت با دوربین و میکروفون را لغو کرد.`,
+        kind: 'rule',
+      });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+
   /** Official Shelem table rule voting (3 votes lock rule; 2v2 resolved by Ace draw at start). */
   app.post('/api/rooms/:roomId/vote-rule', requireAuth, (req: AuthedRequest, res: Response) => {
     const account = req.authAccount!;
@@ -3954,6 +4040,9 @@ async function startServer() {
       if (counts.joker < 3 && counts.classic < 3) {
         room.ruleLockedByMajority = null;
       }
+    }
+    if (room.mediaVotes?.[account.userId] !== undefined) {
+      delete room.mediaVotes[account.userId];
     }
     const occupied = room.seats.filter((s) => s.userId).length;
     if (occupied === 0) {
@@ -4128,8 +4217,12 @@ async function startServer() {
     if (seat.userId && room.seatInviters?.[seat.userId]) {
       delete room.seatInviters[seat.userId];
     }
+    if (seat.userId && room.mediaVotes?.[seat.userId] !== undefined) {
+      delete room.mediaVotes[seat.userId];
+    }
     seat.userId = null;
     seat.ready = false;
+    seat.mediaVote = undefined;
     seat.lastSeenAt = undefined;
     seat.invitedUserId = null;
     seat.invitedBy = null;
@@ -4174,6 +4267,7 @@ async function startServer() {
     jokerMode: boolean;
     ruleTieBreaker?: AceTieBreakerResult | null;
     antiCheat: boolean;
+    mediaAllowed: boolean;
     currency: AssetSymbol;
     entryCoins: number;
     entryUsdt: number;
@@ -4393,6 +4487,7 @@ async function startServer() {
       jokerMode,
       ruleTieBreaker,
       antiCheat: Boolean(customTable?.antiCheat),
+      mediaAllowed: computeRoomMediaState(room).mediaAllowed,
       currency: room.currency,
       entryCoins: room.entryCoins,
       entryUsdt: room.entryUsdt,
@@ -4988,6 +5083,7 @@ async function startServer() {
           }
         : null,
       antiCheat: m.antiCheat,
+      mediaAllowed: Boolean(m.mediaAllowed),
       currency: m.currency,
       entryCoins: m.entryCoins,
       entryUsdt: m.entryUsdt,
@@ -5081,6 +5177,48 @@ async function startServer() {
       updatedAt: m.updatedAt,
     };
   };
+
+  /** Resume active match endpoint: lets players return after app crash/close/power-off. */
+  app.get('/api/matches/active', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    let found: LiveMatchState | null = null;
+    for (const m of liveMatches.values()) {
+      if (m.status === 'active' && m.phase !== 'MATCH_OVER') {
+        if (m.seats.some((s) => s.userId === account.userId)) {
+          found = m;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      for (const room of Object.values(db.rooms)) {
+        if (room.status === 'playing' && room.seats.some((s) => s.userId === account.userId)) {
+          found = ensureLiveMatchForRoom(room);
+          if (found && found.status === 'active') break;
+          found = null;
+        }
+      }
+    }
+    if (!found) {
+      res.json({ activeMatch: null });
+      return;
+    }
+    res.json({
+      activeMatch: {
+        roomId: found.roomId,
+        tierId: found.tierId,
+        title: found.title,
+        gameType: found.gameType,
+        jokerMode: found.jokerMode,
+        currency: found.currency,
+        entryCoins: found.entryCoins,
+        entryUsdt: found.entryUsdt,
+        roundNumber: found.roundNumber,
+        phase: found.phase,
+        mediaAllowed: Boolean(found.mediaAllowed),
+      },
+    });
+  });
 
   app.post('/api/matches/live/start', requireAuth, (req: AuthedRequest, res: Response) => {
     const account = req.authAccount!;
@@ -5848,6 +5986,97 @@ async function startServer() {
       iceServers.push({ urls: ['stun:stun.l.google.com:19302'] });
     }
     res.json({ iceServers });
+  });
+
+  // LiveKit SFU JWT token minting (standard HS256 JWT; zero hardcoded secrets).
+  // Enforces room mediaAllowed permission before granting publish rights.
+  const b64Url = (input: Buffer | string) =>
+    Buffer.from(input)
+      .toString('base64')
+      .replace(/=+$/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+
+  const createLiveKitToken = (opts: {
+    apiKey: string;
+    apiSecret: string;
+    identity: string;
+    name: string;
+    roomName: string;
+    canPublish: boolean;
+    canSubscribe: boolean;
+    ttlSec?: number;
+  }): string => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = b64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payload = b64Url(
+      JSON.stringify({
+        iss: opts.apiKey,
+        sub: opts.identity,
+        name: opts.name,
+        nbf: now - 5,
+        exp: now + (opts.ttlSec ?? 7200),
+        video: {
+          roomJoin: true,
+          room: opts.roomName,
+          canPublish: opts.canPublish,
+          canSubscribe: opts.canSubscribe,
+          canPublishData: opts.canPublish,
+        },
+      })
+    );
+    const sig = b64Url(
+      crypto.createHmac('sha256', opts.apiSecret).update(`${header}.${payload}`).digest()
+    );
+    return `${header}.${payload}.${sig}`;
+  };
+
+  app.post('/api/livekit/token', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const roomId = String((req.body || {}).roomId || '').trim();
+    if (!roomId) {
+      res.status(400).json({ error: 'شناسه اتاق لازم است.' });
+      return;
+    }
+    const room = db.rooms[roomId];
+    const match = liveMatches.get(roomId);
+    const isMember = Boolean(
+      room?.seats.some((s) => s.userId === account.userId) ||
+        match?.seats.some((s) => s.userId === account.userId)
+    );
+    if (!isMember) {
+      res.status(403).json({ error: 'شما عضو این میز نیستید.' });
+      return;
+    }
+    const mediaAllowed = match
+      ? Boolean(match.mediaAllowed)
+      : room
+      ? computeRoomMediaState(room).mediaAllowed
+      : false;
+
+    const url = String(process.env.LIVEKIT_URL || '').trim();
+    const apiKey = String(process.env.LIVEKIT_API_KEY || '').trim();
+    const apiSecret = String(process.env.LIVEKIT_API_SECRET || '').trim();
+    if (!url || !apiKey || !apiSecret) {
+      res.json({ enabled: false, canPublish: mediaAllowed });
+      return;
+    }
+    const token = createLiveKitToken({
+      apiKey,
+      apiSecret,
+      identity: account.userId,
+      name: account.displayName || account.handle || 'بازیکن',
+      roomName: `shelem_${roomId}`,
+      canPublish: mediaAllowed,
+      canSubscribe: true,
+    });
+    res.json({
+      enabled: true,
+      url,
+      roomName: `shelem_${roomId}`,
+      token,
+      canPublish: mediaAllowed,
+    });
   });
 
   // Join a room: registers the peer and returns the peers already inside.

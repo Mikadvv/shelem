@@ -3673,7 +3673,8 @@ async function startServer() {
       invitedBy: seat.invitedBy || null,
       invitedName: inv ? inv.displayName : "",
       invitedHandle: inv ? inv.handle : "",
-      ruleVote: seat.userId && room.ruleVotes ? room.ruleVotes[seat.userId] || null : null
+      ruleVote: seat.userId && room.ruleVotes ? room.ruleVotes[seat.userId] || null : null,
+      mediaVote: Boolean(seat.userId && room.mediaVotes ? room.mediaVotes[seat.userId] : false)
     };
   };
   const computeRoomRuleVoteCounts = (room) => {
@@ -3688,6 +3689,28 @@ async function startServer() {
     }
     return { joker, classic };
   };
+  const computeRoomMediaState = (room) => {
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    const activeIds = room.seats.map((s) => s.userId).filter(Boolean);
+    const votes = room.mediaVotes || {};
+    const activeMediaVotes = {};
+    let yes = 0;
+    for (const uid of activeIds) {
+      const agreed = Boolean(votes[uid]);
+      activeMediaVotes[uid] = agreed;
+      if (agreed) yes += 1;
+    }
+    const allowMedia = Boolean(room.allowMedia);
+    const mediaAllowed = isCustom ? allowMedia : activeIds.length > 0 && yes === activeIds.length;
+    return {
+      isCustom,
+      allowMedia,
+      mediaVotes: activeMediaVotes,
+      mediaConsentCount: yes,
+      mediaRequiredCount: activeIds.length,
+      mediaAllowed
+    };
+  };
   const roomView = (room) => {
     const gameType = room.gameType || (room.tierId.startsWith("hokm_") ? "hokm" : "shelem");
     const ruleVoteCounts = computeRoomRuleVoteCounts(room);
@@ -3698,7 +3721,8 @@ async function startServer() {
         if (activeIds.has(uid)) activeVotes[uid] = choice;
       }
     }
-    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    const mediaState = computeRoomMediaState(room);
+    const isCustom = mediaState.isCustom;
     const locked = gameType === "shelem" && !isCustom ? ruleVoteCounts.joker >= 3 ? "joker" : ruleVoteCounts.classic >= 3 ? "classic" : null : null;
     const ruleTieBreakerNote = gameType === "shelem" && !isCustom && ruleVoteCounts.joker === 2 && ruleVoteCounts.classic === 2 ? "\u062A\u0633\u0627\u0648\u06CC \u06F2 \u0628\u0647 \u06F2 \u2014 \u062F\u0631 \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC \u0628\u0627 \u067E\u062E\u0634 \u06A9\u0627\u0631\u062A \u062A\u06A9\u060C \u0646\u0648\u0639 \u0628\u0627\u0632\u06CC \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u0634\u0648\u062F." : void 0;
     return {
@@ -3718,6 +3742,11 @@ async function startServer() {
       ruleVoteCounts,
       ruleLockedByMajority: locked,
       ruleTieBreakerNote,
+      allowMedia: mediaState.allowMedia,
+      mediaVotes: mediaState.mediaVotes,
+      mediaConsentCount: mediaState.mediaConsentCount,
+      mediaRequiredCount: mediaState.mediaRequiredCount,
+      mediaAllowed: mediaState.mediaAllowed,
       inviteCode: room.inviteCode,
       hostUserId: room.hostUserId,
       seatInviters: room.seatInviters || {},
@@ -3990,6 +4019,52 @@ async function startServer() {
     saveDb(db);
     res.json({ room: roomView(room) });
   });
+  app.post("/api/rooms/:roomId/media-permission", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const seat = room.seats.find((s) => s.userId === account.userId);
+    if (!seat) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    if (room.status !== "waiting") {
+      res.status(409).json({ error: "\u067E\u0633 \u0627\u0632 \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC \u0627\u0645\u06A9\u0627\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062C\u0648\u0632 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const allow = Boolean((req.body || {}).allow);
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    if (isCustom) {
+      if (room.hostUserId !== account.userId) {
+        res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u062E\u0635\u0648\u0635\u06CC \u0641\u0642\u0637 \u0633\u0627\u0632\u0646\u062F\u0647 \u0645\u06CC\u0632 \u0645\u062C\u0648\u0632 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F." });
+        return;
+      }
+      room.allowMedia = allow;
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: "\u0642\u0627\u0646\u0648\u0646 \u0645\u06CC\u0632",
+        text: allow ? "\u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u062C\u0627\u0632\u0647 \u0631\u0648\u0634\u0646 \u06A9\u0631\u062F\u0646 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0641\u0639\u0627\u0644 \u06A9\u0631\u062F." : "\u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u062C\u0627\u0632\u0647 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u06A9\u0631\u062F.",
+        kind: "rule"
+      });
+    } else {
+      if (!room.mediaVotes) room.mediaVotes = {};
+      room.mediaVotes[account.userId] = allow;
+      seat.mediaVote = allow;
+      const ms = computeRoomMediaState(room);
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
+        text: allow ? `${account.displayName} \u0628\u0627 \u0641\u0639\u0627\u0644 \u0634\u062F\u0646 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${ms.mediaConsentCount}/${ms.mediaRequiredCount}).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F.`,
+        kind: "rule"
+      });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
   app.post("/api/rooms/:roomId/vote-rule", requireAuth, (req, res) => {
     const account = req.authAccount;
     const room = db.rooms[String(req.params.roomId || "")];
@@ -4129,6 +4204,9 @@ async function startServer() {
       if (counts.joker < 3 && counts.classic < 3) {
         room.ruleLockedByMajority = null;
       }
+    }
+    if (room.mediaVotes?.[account.userId] !== void 0) {
+      delete room.mediaVotes[account.userId];
     }
     const occupied = room.seats.filter((s) => s.userId).length;
     if (occupied === 0) {
@@ -4288,8 +4366,12 @@ async function startServer() {
     if (seat.userId && room.seatInviters?.[seat.userId]) {
       delete room.seatInviters[seat.userId];
     }
+    if (seat.userId && room.mediaVotes?.[seat.userId] !== void 0) {
+      delete room.mediaVotes[seat.userId];
+    }
     seat.userId = null;
     seat.ready = false;
+    seat.mediaVote = void 0;
     seat.lastSeenAt = void 0;
     seat.invitedUserId = null;
     seat.invitedBy = null;
@@ -4448,6 +4530,7 @@ async function startServer() {
       jokerMode,
       ruleTieBreaker,
       antiCheat: Boolean(customTable?.antiCheat),
+      mediaAllowed: computeRoomMediaState(room).mediaAllowed,
       currency: room.currency,
       entryCoins: room.entryCoins,
       entryUsdt: room.entryUsdt,
@@ -4987,6 +5070,7 @@ async function startServer() {
         chosenJokerMode: m.ruleTieBreaker.chosenJokerMode
       } : null,
       antiCheat: m.antiCheat,
+      mediaAllowed: Boolean(m.mediaAllowed),
       currency: m.currency,
       entryCoins: m.entryCoins,
       entryUsdt: m.entryUsdt,
@@ -5068,6 +5152,46 @@ async function startServer() {
       updatedAt: m.updatedAt
     };
   };
+  app.get("/api/matches/active", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    let found = null;
+    for (const m of liveMatches.values()) {
+      if (m.status === "active" && m.phase !== "MATCH_OVER") {
+        if (m.seats.some((s) => s.userId === account.userId)) {
+          found = m;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      for (const room of Object.values(db.rooms)) {
+        if (room.status === "playing" && room.seats.some((s) => s.userId === account.userId)) {
+          found = ensureLiveMatchForRoom(room);
+          if (found && found.status === "active") break;
+          found = null;
+        }
+      }
+    }
+    if (!found) {
+      res.json({ activeMatch: null });
+      return;
+    }
+    res.json({
+      activeMatch: {
+        roomId: found.roomId,
+        tierId: found.tierId,
+        title: found.title,
+        gameType: found.gameType,
+        jokerMode: found.jokerMode,
+        currency: found.currency,
+        entryCoins: found.entryCoins,
+        entryUsdt: found.entryUsdt,
+        roundNumber: found.roundNumber,
+        phase: found.phase,
+        mediaAllowed: Boolean(found.mediaAllowed)
+      }
+    });
+  });
   app.post("/api/matches/live/start", requireAuth, (req, res) => {
     const account = req.authAccount;
     const roomId = String((req.body || {}).roomId || "");
@@ -5720,6 +5844,72 @@ async function startServer() {
       iceServers.push({ urls: ["stun:stun.l.google.com:19302"] });
     }
     res.json({ iceServers });
+  });
+  const b64Url = (input) => Buffer.from(input).toString("base64").replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  const createLiveKitToken = (opts) => {
+    const now = Math.floor(Date.now() / 1e3);
+    const header = b64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+    const payload = b64Url(
+      JSON.stringify({
+        iss: opts.apiKey,
+        sub: opts.identity,
+        name: opts.name,
+        nbf: now - 5,
+        exp: now + (opts.ttlSec ?? 7200),
+        video: {
+          roomJoin: true,
+          room: opts.roomName,
+          canPublish: opts.canPublish,
+          canSubscribe: opts.canSubscribe,
+          canPublishData: opts.canPublish
+        }
+      })
+    );
+    const sig = b64Url(
+      crypto.createHmac("sha256", opts.apiSecret).update(`${header}.${payload}`).digest()
+    );
+    return `${header}.${payload}.${sig}`;
+  };
+  app.post("/api/livekit/token", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const roomId = String((req.body || {}).roomId || "").trim();
+    if (!roomId) {
+      res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u0627\u062A\u0627\u0642 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A." });
+      return;
+    }
+    const room = db.rooms[roomId];
+    const match = liveMatches.get(roomId);
+    const isMember = Boolean(
+      room?.seats.some((s) => s.userId === account.userId) || match?.seats.some((s) => s.userId === account.userId)
+    );
+    if (!isMember) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const mediaAllowed = match ? Boolean(match.mediaAllowed) : room ? computeRoomMediaState(room).mediaAllowed : false;
+    const url = String(process.env.LIVEKIT_URL || "").trim();
+    const apiKey = String(process.env.LIVEKIT_API_KEY || "").trim();
+    const apiSecret = String(process.env.LIVEKIT_API_SECRET || "").trim();
+    if (!url || !apiKey || !apiSecret) {
+      res.json({ enabled: false, canPublish: mediaAllowed });
+      return;
+    }
+    const token = createLiveKitToken({
+      apiKey,
+      apiSecret,
+      identity: account.userId,
+      name: account.displayName || account.handle || "\u0628\u0627\u0632\u06CC\u06A9\u0646",
+      roomName: `shelem_${roomId}`,
+      canPublish: mediaAllowed,
+      canSubscribe: true
+    });
+    res.json({
+      enabled: true,
+      url,
+      roomName: `shelem_${roomId}`,
+      token,
+      canPublish: mediaAllowed
+    });
   });
   app.post("/api/rtc/join", requireAuth, (req, res) => {
     const { roomId, peerId, displayName } = req.body || {};

@@ -60,23 +60,25 @@ jobs:
 
       - name: Copy APK to versioned filename
         run: |
-          cp mobile-rn/android/app/build/outputs/apk/release/app-release.apk shelem-hokm-v1.0.8.apk
+          cp mobile-rn/android/app/build/outputs/apk/release/app-release.apk shelem-hokm-v1.0.9.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: shelem-hokm-v1.0.8-apk
-          path: shelem-hokm-v1.0.8.apk
+          name: shelem-hokm-v1.0.9-apk
+          path: shelem-hokm-v1.0.9.apk
 
-      - name: Publish GitHub Release v1.0.8
+      - name: Publish GitHub Release v1.0.9
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.8
-          name: Shelem & Hokm v1.0.8
+          tag_name: v1.0.9
+          name: Shelem & Hokm v1.0.9
           body: |
-            - Added full Hokm (حکم) game mode alongside Shelem (شلم)
-            - Custom Shelem host rule toggle & Official Shelem 3-vote lock + 2v2 Ace tie-breaker
-            - Unified pro Hokm AI bot (offline, online practice, and server-side timeout failover)
-            - Android Persian-locale RTL fixes & Poco square-pot fix
-          files: shelem-hokm-v1.0.8.apk
+            - Low-bandwidth Opus mono audio (18 kbps DTX/FEC) & Android speakerphone voice boost
+            - Capped 160x160 @ 10-12 fps camera stream (~90 kbps max) + LiveKit SFU JWT endpoint with fallback
+            - Compact voice level equalizer ring on circular and rounded-square seat frames
+            - Waiting room camera/mic permission checkbox (off by default; unanimous for official, host-only for custom)
+            - Redesigned ping badge with 3 signal bars & 5-second live updates
+            - Lobby redesign with Resume Active Game (ادامه بازی قبلی) recovery button
+          files: shelem-hokm-v1.0.9.apk
