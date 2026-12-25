@@ -1,13 +1,13 @@
 import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
-import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomReady, startLiveMatch } from '../api/client';
+import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { getAbsoluteAssetUri, uiAsset } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot } from '../media/LiveMediaBridge';
 import { formatCoins, formatUsdt, toFa } from '../theme';
-import type { FriendItem, RoomView, TableTier, UserAccount } from '../types';
+import type { FriendItem, GameType, RoomView, RuleVoteChoice, TableTier, UserAccount } from '../types';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const READY_TIMEOUT_SECONDS = 20;
 const QUICK_WAITING_PHRASES = ['سلام به همه! 👋', 'بزن بریم شلم!', 'لطفاً تیک وسط میز رو بزنید ✅', 'موفق باشید 👑'];
@@ -48,7 +48,7 @@ interface WaitingRoomScreenProps {
 }
 interface LocalLogEntry {
   id: string;
-  kind: 'join' | 'ready' | 'kick' | 'chat';
+  kind: 'join' | 'ready' | 'kick' | 'chat' | 'rule';
   sender?: string;
   text: string;
   time: string;
@@ -319,6 +319,31 @@ export function WaitingRoomScreen({
       showToast(err instanceof Error ? err.message : t("k8g6txg"));
     }
   };
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const handleHostSetRule = async (nextJoker: boolean) => {
+    if (ruleBusy || !isRoomHost) return;
+    setRuleBusy(true);
+    try {
+      const res = await setRoomRule(room.id, nextJoker);
+      onRoomUpdated(res.room);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تغییر حالت بازی ناموفق بود.');
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+  const handleVoteRule = async (choice: RuleVoteChoice) => {
+    if (ruleBusy) return;
+    setRuleBusy(true);
+    try {
+      const res = await voteRoomRule(room.id, choice);
+      onRoomUpdated(res.room);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ثبت رای ناموفق بود.');
+    } finally {
+      setRuleBusy(false);
+    }
+  };
   const handleHostKick = async (serverSeatIdx: number, name: string) => {
     if (allFourReady) return;
     try {
@@ -516,6 +541,21 @@ export function WaitingRoomScreen({
   const compassH = compassSize * (362 / 365);
   const centerBtnW = allFourReady ? W * 0.24 : W * 0.19;
   const centerBtnH = centerBtnW * (133 / 130);
+  // Explicit pixel square radii so Poco/MIUI HyperOS never renders circular pot/ring as a square.
+  const centerDiscSize = Math.round(Math.min(centerBtnW, centerBtnH) * 0.72);
+  const centerRingSize = Math.round(Math.max(centerBtnW, centerBtnH) + 4);
+  const roomGameType: GameType =
+    room.gameType || tier?.gameType || (room.tierId?.startsWith('hokm_') ? 'hokm' : 'shelem');
+  const isCustomRoom = Boolean(
+    room.isCustom || room.isPrivate || tier?.isCustom || room.tierId?.startsWith('tbl_')
+  );
+  const activeJokerMode = Boolean(room.jokerMode ?? tier?.jokerMode ?? true);
+  const voteCounts = room.ruleVoteCounts || { joker: 0, classic: 0 };
+  const myRuleVote: RuleVoteChoice | null = room.ruleVotes?.[user.userId] || null;
+  const lockedRule = room.ruleLockedByMajority || null;
+  const isMajorityConflict =
+    Boolean(lockedRule) && (myRuleVote ? myRuleVote !== lockedRule : true);
+  const isVoteTie = voteCounts.joker === 2 && voteCounts.classic === 2;
   const spinDeg = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg']
@@ -631,7 +671,7 @@ export function WaitingRoomScreen({
         }]} numberOfLines={1}>{t("k9j8n7f")}{' '}
             {currency === 'USDT' ? `${toFa(entryFee.toFixed(2))} ₮` : t("k199eqa9", {
             a0: toFa(entryFee)
-          })}{t("k1wmxwjh")}{toFa(targetScore)}
+          })}{roomGameType === 'hokm' ? ' · ۷ دور' : `${t("k1wmxwjh")}${toFa(targetScore)}`}
             {antiCheatActive ? t("khrthf0") : ''} · {toFa(readyCount)}/{toFa(4)}{t("kcivj5s")}{' '}
           </Text>
         </View>
@@ -668,6 +708,100 @@ export function WaitingRoomScreen({
               {camOn && micOn ? t("k31nxqx") : t("k1147miq")}
             </Text>
           </View>}
+
+        {/* Rule Bar: Simple badge for Hokm, Host toggle for Custom Shelem, Vote bar for Official Shelem */}
+        <View style={[styles.ruleBarWrap, { top: W * 0.016 }]} pointerEvents="box-none">
+          {roomGameType === 'hokm' ? (
+            <View style={styles.ruleBadge}>
+              <Text style={styles.ruleBadgeText}>حکم · ۷ دست / ۷ دور</Text>
+            </View>
+          ) : isCustomRoom ? (
+            <View style={styles.ruleVoteRow}>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={!isRoomHost || ruleBusy}
+                onPress={() => void handleHostSetRule(false)}
+                style={[
+                  styles.ruleVoteBtn,
+                  !activeJokerMode && styles.ruleVoteBtnActive,
+                  !isRoomHost && styles.ruleVoteBtnDisabled,
+                ]}>
+                <Text style={[styles.ruleVoteText, !activeJokerMode && styles.ruleVoteTextActive]}>
+                  کلاسیک
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={!isRoomHost || ruleBusy}
+                onPress={() => void handleHostSetRule(true)}
+                style={[
+                  styles.ruleVoteBtn,
+                  activeJokerMode && styles.ruleVoteBtnActive,
+                  !isRoomHost && styles.ruleVoteBtnDisabled,
+                ]}>
+                <Text style={[styles.ruleVoteText, activeJokerMode && styles.ruleVoteTextActive]}>
+                  با جوکر
+                </Text>
+              </TouchableOpacity>
+              {!isRoomHost && (
+                <Text style={styles.ruleHintInline}>فقط میزبان</Text>
+              )}
+            </View>
+          ) : (
+            <View style={styles.ruleOfficialBox}>
+              <View style={styles.ruleVoteRow}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  disabled={ruleBusy || lockedRule === 'joker'}
+                  onPress={() => void handleVoteRule('classic')}
+                  style={[
+                    styles.ruleVoteBtn,
+                    myRuleVote === 'classic' && styles.ruleVoteBtnActive,
+                    lockedRule === 'classic' && styles.ruleVoteBtnLocked,
+                    lockedRule === 'joker' && styles.ruleVoteBtnDisabled,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.ruleVoteText,
+                      (myRuleVote === 'classic' || lockedRule === 'classic') && styles.ruleVoteTextActive,
+                    ]}>
+                    کلاسیک ({toFa(voteCounts.classic)})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  disabled={ruleBusy || lockedRule === 'classic'}
+                  onPress={() => void handleVoteRule('joker')}
+                  style={[
+                    styles.ruleVoteBtn,
+                    myRuleVote === 'joker' && styles.ruleVoteBtnActive,
+                    lockedRule === 'joker' && styles.ruleVoteBtnLocked,
+                    lockedRule === 'classic' && styles.ruleVoteBtnDisabled,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.ruleVoteText,
+                      (myRuleVote === 'joker' || lockedRule === 'joker') && styles.ruleVoteTextActive,
+                    ]}>
+                    با جوکر ({toFa(voteCounts.joker)})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              {isMajorityConflict && lockedRule ? (
+                <View style={styles.ruleNoticeRow}>
+                  <TouchableOpacity onPress={() => void handleCancel()} style={styles.ruleLeaveBtn}>
+                    <Text style={styles.ruleLeaveBtnText}>خروج</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.ruleNoticeText} numberOfLines={2}>
+                    اکثریت «{lockedRule === 'joker' ? 'با جوکر' : 'کلاسیک'}» انتخاب کردند؛ می‌توانید بمانید یا خارج شوید.
+                  </Text>
+                </View>
+              ) : isVoteTie ? (
+                <Text style={styles.ruleTieText}>تساوی ۲ به ۲ — تعیین با تک‌آس</Text>
+              ) : null}
+            </View>
+          )}
+        </View>
 
         {/* .m-compass at table center (50%, 42.41%) */}
         <Image source={{
@@ -758,20 +892,29 @@ export function WaitingRoomScreen({
             opacity: 0.92
           } : undefined]} resizeMode="stretch" />
 
-            {/* Countdown indicator border ring when all 4 joined */}
+            {/* Countdown indicator border ring when all 4 joined (square pixel dimensions for Poco) */}
             {isFourJoined && !allFourReady && <View pointerEvents="none" style={{
             position: 'absolute',
-            left: -2,
-            right: -2,
-            top: -2,
-            bottom: -2,
-            borderRadius: centerBtnW,
+            left: (centerBtnW - centerRingSize) / 2,
+            top: (centerBtnH - centerRingSize) / 2,
+            width: centerRingSize,
+            height: centerRingSize,
+            borderRadius: centerRingSize / 2,
             borderWidth: 3,
             borderColor: myReady ? '#34d399' : readyCountdown <= 6 ? '#ff7a6a' : '#ffe083'
           }} />}
 
             <View style={styles.centerInnerWrap} pointerEvents="none">
-              <View style={[styles.centerInnerDisc, allFourReady && styles.centerInnerPotDisc]}>
+              <View style={[
+                styles.centerInnerDisc,
+                {
+                  width: centerDiscSize,
+                  height: centerDiscSize,
+                  borderRadius: centerDiscSize / 2,
+                  overflow: 'hidden',
+                },
+                allFourReady && styles.centerInnerPotDisc,
+              ]}>
                 {allFourReady ? <>
                     <Text style={[styles.potLbl, {
                   fontSize: W * 0.023
@@ -1343,6 +1486,7 @@ export function WaitingRoomScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    direction: 'ltr',
     backgroundColor: '#051319',
     overflow: 'hidden'
   },
@@ -1462,9 +1606,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   centerInnerDisc: {
-    width: '72%',
-    height: '72%',
-    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2
@@ -1473,6 +1614,115 @@ const styles = StyleSheet.create({
     backgroundColor: '#d9a436',
     borderWidth: 1.5,
     borderColor: '#fff0b8'
+  },
+  ruleBarWrap: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    zIndex: 14,
+    alignItems: 'center',
+  },
+  ruleBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(6, 26, 22, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.55)',
+  },
+  ruleBadgeText: {
+    color: '#f6df9d',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  ruleOfficialBox: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  ruleVoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(5, 20, 18, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(229, 195, 118, 0.42)',
+  },
+  ruleVoteBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.28)',
+  },
+  ruleVoteBtnActive: {
+    backgroundColor: '#d4a337',
+    borderColor: '#fff0b8',
+  },
+  ruleVoteBtnLocked: {
+    backgroundColor: '#10b981',
+    borderColor: '#a7f3d0',
+  },
+  ruleVoteBtnDisabled: {
+    opacity: 0.48,
+  },
+  ruleVoteText: {
+    color: '#e5eef5',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  ruleVoteTextActive: {
+    color: '#1b1102',
+  },
+  ruleHintInline: {
+    color: '#c9d7e4',
+    fontSize: 9.5,
+    fontWeight: '700',
+    marginLeft: 2,
+  },
+  ruleNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(120, 53, 15, 0.94)',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+    maxWidth: '94%',
+  },
+  ruleNoticeText: {
+    color: '#fef3c7',
+    fontSize: 10,
+    fontWeight: '700',
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  ruleLeaveBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#b91c1c',
+  },
+  ruleLeaveBtnText: {
+    color: '#fff',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  ruleTieText: {
+    color: '#fde68a',
+    fontSize: 10,
+    fontWeight: '800',
+    backgroundColor: 'rgba(15, 32, 48, 0.9)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.5)',
   },
   centerCheck: {
     color: '#fffdf0',
@@ -1624,7 +1874,7 @@ const styles = StyleSheet.create({
   plusBtn: {
     width: '100%',
     height: '100%',
-    borderRadius: 999,
+    borderRadius: 64,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(212, 175, 55, 0.2)'

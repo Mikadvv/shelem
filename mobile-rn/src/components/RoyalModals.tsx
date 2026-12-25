@@ -1093,11 +1093,13 @@ export function PracticeModeModal({
   visible: boolean;
   onClose: () => void;
   onStart: (opts: {
+    gameType: 'shelem' | 'hokm';
     jokerMode: boolean;
     targetScore: number;
     practiceMode: 'online' | 'offline';
   }) => void;
 }) {
+  const [gameType, setGameType] = useState<'shelem' | 'hokm'>('shelem');
   const [jokerMode, setJokerMode] = useState(true);
   const [targetScore, setTargetScore] = useState(500);
   const [practiceMode, setPracticeMode] = useState<'online' | 'offline'>('online');
@@ -1107,6 +1109,16 @@ export function PracticeModeModal({
         <View style={styles.card}>
           <ModalHeader title={t("k145bg56")} onClose={onClose} />
           <View style={styles.bodyPad}>
+            <Text style={styles.fieldLabel}>انتخاب بازی:</Text>
+            <View style={styles.twoRow}>
+              <TouchableOpacity style={[styles.choiceBtn, gameType === 'hokm' && styles.choiceActive]} onPress={() => setGameType('hokm')}>
+                <Text style={styles.choiceText}>حکم (۷ دور)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.choiceBtn, gameType === 'shelem' && styles.choiceActive]} onPress={() => setGameType('shelem')}>
+                <Text style={styles.choiceText}>شلم</Text>
+              </TouchableOpacity>
+            </View>
+
             <Text style={styles.fieldLabel}>{t("kjmgc94")}</Text>
             <View style={styles.twoRow}>
               <TouchableOpacity style={[styles.choiceBtn, practiceMode === 'offline' && styles.choiceActive]} onPress={() => setPracticeMode('offline')}>
@@ -1120,43 +1132,59 @@ export function PracticeModeModal({
               {practiceMode === 'online' ? t("k12zup39") : t("k12n4me7")}
             </Text>
 
-            <Text style={styles.fieldLabel}>{t("kvwaj5f")}</Text>
-            <View style={styles.twoRow}>
-              <TouchableOpacity style={[styles.choiceBtn, !jokerMode && styles.choiceActive]} onPress={() => {
-              setJokerMode(false);
-              setTargetScore(500);
-            }}>
-                <Text style={styles.choiceText}>{t("k119r685")}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.choiceBtn, jokerMode && styles.choiceActive]} onPress={() => {
-              setJokerMode(true);
-              setTargetScore(500);
-            }}>
-                <Text style={styles.choiceText}>{t("k1uapk85")}</Text>
-              </TouchableOpacity>
-            </View>
+            {gameType === 'shelem' ? (
+              <>
+                <Text style={styles.fieldLabel}>{t("kvwaj5f")}</Text>
+                <View style={styles.twoRow}>
+                  <TouchableOpacity style={[styles.choiceBtn, !jokerMode && styles.choiceActive]} onPress={() => {
+                  setJokerMode(false);
+                  setTargetScore(500);
+                }}>
+                    <Text style={styles.choiceText}>{t("k119r685")}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.choiceBtn, jokerMode && styles.choiceActive]} onPress={() => {
+                  setJokerMode(true);
+                  setTargetScore(500);
+                }}>
+                    <Text style={styles.choiceText}>{t("k1uapk85")}</Text>
+                  </TouchableOpacity>
+                </View>
 
-            <Text style={styles.fieldLabel}>{t("k6b2f8b")}{toFa(targetScore)}{t("kzsdvur")}</Text>
-            <View style={styles.fiveRow}>
-              {presets.map(score => <TouchableOpacity key={score} style={[styles.scorePill, targetScore === score && styles.scorePillActive]} onPress={() => setTargetScore(score)}>
-                  <Text style={[styles.scorePillText, targetScore === score && {
-                color: '#211404'
-              }]}>
-                    {toFa(score)}
-                  </Text>
-                </TouchableOpacity>)}
-            </View>
+                <Text style={styles.fieldLabel}>{t("k6b2f8b")}{toFa(targetScore)}{t("kzsdvur")}</Text>
+                <View style={styles.fiveRow}>
+                  {presets.map(score => <TouchableOpacity key={score} style={[styles.scorePill, targetScore === score && styles.scorePillActive]} onPress={() => setTargetScore(score)}>
+                      <Text style={[styles.scorePillText, targetScore === score && {
+                    color: '#211404'
+                  }]}>
+                        {toFa(score)}
+                      </Text>
+                    </TouchableOpacity>)}
+                </View>
+              </>
+            ) : (
+              <View style={{ backgroundColor: 'rgba(212,175,55,0.1)', borderRadius: 12, padding: 10, borderWidth: 1, borderColor: 'rgba(212,175,55,0.3)', marginTop: 6, marginBottom: 4 }}>
+                <Text style={{ color: '#f5d87d', fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+                  قوانین حکم ۴ نفره
+                </Text>
+                <Text style={{ color: '#d7ebe2', fontSize: 11, lineHeight: 18, textAlign: 'right', marginTop: 3 }}>
+                  پخش ۵ برگ ← انتخاب حکم ← ۲ دور ۴ برگی (۱۳ برگ) · ۷ دست برنده دور · ۷ دور برنده بازی · کوت (+۲ دور) و سپر کوت (+۳ دور)
+                </Text>
+              </View>
+            )}
 
             <TouchableOpacity style={styles.emeraldBtn} onPress={() => {
             onClose();
             onStart({
-              jokerMode,
-              targetScore,
+              gameType,
+              jokerMode: gameType === 'hokm' ? false : jokerMode,
+              targetScore: gameType === 'hokm' ? 7 : targetScore,
               practiceMode
             });
           }}>
-              <Text style={styles.emeraldBtnText}>{t("k2cj1b9")}{practiceMode === 'online' ? t("k1kdokoa") : t("k1ka5hd1")} ·{' '}
-                {jokerMode ? t("kjypfky") : t("kaub1q0")}{t("kym7825")}{toFa(targetScore)})
+              <Text style={styles.emeraldBtnText}>
+                {gameType === 'hokm'
+                  ? `شروع تمرین حکم (${practiceMode === 'online' ? t("k1kdokoa") : t("k1ka5hd1")} · ۷ دور)`
+                  : `${t("k2cj1b9")}${practiceMode === 'online' ? t("k1kdokoa") : t("k1ka5hd1")} · ${jokerMode ? t("kjypfky") : t("kaub1q0")}${t("kym7825")}${toFa(targetScore)})`}
               </Text>
             </TouchableOpacity>
           </View>

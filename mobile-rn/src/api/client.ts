@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { APP_CONFIG } from '../config/env';
 import { ShelemNative } from '../native/ShelemNative';
-import type { BaseSuit, Card, DirectMessage, FriendItem, LiveMatchView, NotificationItem, PublicProfile, RoomView, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
+import type { BaseSuit, Card, DirectMessage, FriendItem, GameType, LiveMatchView, NotificationItem, PublicProfile, RoomView, RuleVoteChoice, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
 let authToken: string | null = null;
 let latestServerPingMs: number | null = null;
 const TOKEN_PREF_KEY = 'shelem_auth_token';
@@ -230,12 +230,15 @@ export async function fetchRoomsSummary(): Promise<{
 }
 export async function enterRoom(payload: {
   tierId?: string;
+  gameType?: GameType;
+  targetRounds?: number;
   title?: string;
   entryCoins?: number;
   entryUsdt?: number;
   currency?: 'COINS' | 'USDT';
   isPractice?: boolean;
   isPrivate?: boolean;
+  jokerMode?: boolean;
   inviteCode?: string;
   roomId?: string;
   createNew?: boolean;
@@ -263,6 +266,22 @@ export async function setRoomReady(roomId: string, ready: boolean): Promise<{
     body: JSON.stringify({
       ready
     })
+  });
+}
+export async function setRoomRule(roomId: string, jokerMode: boolean): Promise<{
+  room: RoomView;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/rule`, {
+    method: 'POST',
+    body: JSON.stringify({ jokerMode }),
+  });
+}
+export async function voteRoomRule(roomId: string, vote: RuleVoteChoice): Promise<{
+  room: RoomView;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/vote-rule`, {
+    method: 'POST',
+    body: JSON.stringify({ vote }),
   });
 }
 export async function sendRoomChat(roomId: string, text: string): Promise<{
@@ -380,6 +399,14 @@ export async function discardLiveMatch(roomId: string, payload: {
   return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/discard`, {
     method: 'POST',
     body: JSON.stringify(payload)
+  });
+}
+export async function chooseLiveHokmTrump(roomId: string, trumpSuit: BaseSuit): Promise<{
+  match: LiveMatchView;
+}> {
+  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/trump`, {
+    method: 'POST',
+    body: JSON.stringify({ trumpSuit }),
   });
 }
 export async function playLiveMatchCard(roomId: string, cardId: string): Promise<{
@@ -840,6 +867,40 @@ export async function requestServerBotPlayCard(payload: {
     body: JSON.stringify(payload)
   });
 }
+export async function requestServerHokmBotTrump(payload: {
+  initial5: Card[];
+}): Promise<{
+  trumpSuit: BaseSuit;
+}> {
+  return apiRequest('/api/bot/hokm-trump', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+export async function requestServerHokmBotPlayCard(payload: {
+  hand: Card[];
+  trick: Array<{ seat: number; card: Card }>;
+  trumpSuit: BaseSuit;
+  seat: number;
+  context?: {
+    playedHistory: Array<{
+      trickNumber: number;
+      seat: number;
+      card: Card;
+    }>;
+    hakemSeat: number;
+    tricksTeamA: number;
+    tricksTeamB: number;
+    trickIndex: number;
+  };
+}): Promise<{
+  card: Card;
+}> {
+  return apiRequest('/api/bot/hokm-play', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
 export interface ServerLeagueConfigResponse {
   schemaVersion?: string;
   updatedAt?: number;
@@ -970,6 +1031,8 @@ export interface ServerTablePayload {
   hostUserId?: string;
   hostHandle?: string;
   title: string;
+  gameType?: GameType;
+  targetRounds?: number;
   mediaMode: 'REQUIRED' | 'OPTIONAL' | 'OFF';
   jokerMode: boolean;
   targetScore: number;
@@ -992,6 +1055,8 @@ export async function fetchPublicTables(): Promise<{
 }
 export async function createCustomTable(payload: {
   title: string;
+  gameType?: GameType;
+  targetRounds?: number;
   mediaMode: 'REQUIRED' | 'OPTIONAL' | 'OFF';
   jokerMode: boolean;
   targetScore: number;

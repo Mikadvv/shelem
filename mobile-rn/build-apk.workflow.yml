@@ -1,0 +1,82 @@
+name: Build Android Release APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile-rn/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: mobile-rn/package-lock.json
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Restore Release Keystore (optional secret)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > mobile-rn/android/app/shelem.keystore
+            echo "Restored release keystore from secret."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set; Gradle will fall back to debug signing."
+          fi
+
+      - name: Install mobile-rn dependencies
+        working-directory: mobile-rn
+        run: npm ci
+
+      - name: Build Android Release APK
+        working-directory: mobile-rn/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Copy APK to versioned filename
+        run: |
+          cp mobile-rn/android/app/build/outputs/apk/release/app-release.apk shelem-hokm-v1.0.8.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shelem-hokm-v1.0.8-apk
+          path: shelem-hokm-v1.0.8.apk
+
+      - name: Publish GitHub Release v1.0.8
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.8
+          name: Shelem & Hokm v1.0.8
+          body: |
+            - Added full Hokm (حکم) game mode alongside Shelem (شلم)
+            - Custom Shelem host rule toggle & Official Shelem 3-vote lock + 2v2 Ace tie-breaker
+            - Unified pro Hokm AI bot (offline, online practice, and server-side timeout failover)
+            - Android Persian-locale RTL fixes & Poco square-pot fix
+          files: shelem-hokm-v1.0.8.apk

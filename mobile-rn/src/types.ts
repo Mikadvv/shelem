@@ -124,10 +124,15 @@ export interface PublicProfile {
   isFriend: boolean;
 }
 
+export type GameType = 'shelem' | 'hokm';
+export type RuleVoteChoice = 'joker' | 'classic';
+export type HokmKotType = 'none' | 'kot' | 'separeh_kot';
+
 export interface TableTier {
   id: string;
   title: string;
   subtitle: string;
+  gameType?: GameType;
   currency: 'COINS' | 'USDT';
   currencyMode?: 'COINS' | 'USDT' | 'EITHER';
   entryFee: number;
@@ -138,10 +143,12 @@ export interface TableTier {
   requiresCameraMic?: boolean;
   mediaMode?: 'OPTIONAL' | 'REQUIRED' | 'OFF';
   targetScore: number;
+  targetRounds?: number;
   antiCheat?: boolean;
   inviteCode?: string;
   isHost?: boolean;
   isPublic?: boolean;
+  isCustom?: boolean;
   playersOnline?: number;
   maxPlayers?: number;
   theme?: 'emerald' | 'gold' | 'bronze';
@@ -163,6 +170,7 @@ export interface RoomSeat {
   isVip?: boolean;
   pingMs?: number;
   ready: boolean;
+  ruleVote?: RuleVoteChoice | null;
   invitedUserId?: string | null;
   invitedBy?: string | null;
   invitedName?: string;
@@ -175,23 +183,30 @@ export interface RoomChatMessage {
   sender: string;
   text: string;
   time: string;
-  kind: 'chat' | 'join' | 'ready' | 'kick';
+  kind: 'chat' | 'join' | 'ready' | 'kick' | 'rule';
 }
 
 export interface RoomView {
   id: string;
   tierId: string;
   title: string;
+  gameType?: GameType;
   entryCoins: number;
   entryUsdt: number;
   currency: 'COINS' | 'USDT';
   isPractice?: boolean;
   isPrivate?: boolean;
+  isCustom?: boolean;
   inviteCode: string;
   hostUserId: string;
   seatInviters?: Record<string, string>;
   jokerMode?: boolean;
+  ruleVotes?: Record<string, RuleVoteChoice>;
+  ruleVoteCounts?: { joker: number; classic: number };
+  ruleTieBreakerNote?: string | null;
+  ruleLockedByMajority?: RuleVoteChoice | null;
   targetScore?: number;
+  targetRounds?: number;
   antiCheat?: boolean;
   seats: RoomSeat[];
   messages: RoomChatMessage[];
@@ -214,13 +229,15 @@ export interface LiveMatchView {
   roomId: string;
   tierId: string;
   title: string;
+  gameType?: GameType;
   jokerMode: boolean;
   antiCheat?: boolean;
   currency: 'COINS' | 'USDT';
   entryCoins: number;
   entryUsdt: number;
   targetScore: number;
-  phase: 'BIDDING' | 'KITTY_DISCARD' | 'PLAYING' | 'HAND_OVER' | 'MATCH_OVER' | 'FINISHED';
+  targetRounds?: number;
+  phase: 'BIDDING' | 'KITTY_DISCARD' | 'HOKM_TRUMP' | 'PLAYING' | 'HAND_OVER' | 'MATCH_OVER' | 'FINISHED';
   status: string;
   roundNumber: number;
   dealerSeat: number;
@@ -228,6 +245,7 @@ export interface LiveMatchView {
   turnSecondsLeft: number;
   turnLimitSeconds: number;
   bidderSeat: number | null;
+  hakemSeat?: number | null;
   currentBid: number;
   passedSeats: number[];
   seatBids: Record<number, string>;
@@ -244,6 +262,8 @@ export interface LiveMatchView {
   oppScore: number;
   myCumulative: number;
   oppCumulative: number;
+  myRounds?: number;
+  oppRounds?: number;
   lastTrickWinnerSeat: number | null;
   lastCompletedTrick: {
     cards: Array<{ seat: number; card: Card }>;
@@ -256,8 +276,17 @@ export interface LiveMatchView {
     bid: number;
     made: boolean;
     wasShelem: boolean;
+    kotType?: HokmKotType;
+    winnerIsMe?: boolean;
+    roundsAwarded?: number;
     myDelta: number;
     oppDelta: number;
+  } | null;
+  ruleTieBreaker?: {
+    winnerSeat: number;
+    winnerName: string;
+    aceCard: Card;
+    chosenJokerMode: boolean;
   } | null;
   winnerIsMe: boolean | null;
   nextHandReadySeats: number[];

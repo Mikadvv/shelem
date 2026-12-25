@@ -23,6 +23,24 @@ import {
   resolveTrickWinner,
   sortHand,
 } from './src/utils/shelemEngine.ts';
+import {
+  HOKM_TARGET_ROUNDS,
+  HOKM_TARGET_TRICKS,
+  chooseHokmAiCard,
+  chooseHokmTrump,
+  dealHokmStages,
+  evaluateHokmHandResult,
+  isHokmBaseSuit,
+  isHokmCardPlayable,
+  resolveHokmTrickWinner,
+  runAceDrawSeat,
+  sortHokmHand,
+  type AceTieBreakerResult,
+  type HokmBaseSuit,
+  type HokmBotContext,
+  type HokmKotType,
+  type HokmPlayedRecord,
+} from './server/hokmBotEngine.ts';
 import type { Card as GameCard, Suit as GameSuit, TrickMoveLog } from './src/types/shelem.ts';
 
 dotenv.config();
@@ -67,6 +85,11 @@ const DEFAULT_TABLE_XP_RULES: Record<string, { win: number; loss: number }> = {
   pro_joker: { loss: 3, win: 9 },
   shah_heavy: { loss: 4, win: 12 },
   vip_usdt: { loss: 5, win: 15 },
+  hokm_starter: { loss: 1, win: 3 },
+  hokm_classic: { loss: 2, win: 6 },
+  hokm_pro: { loss: 3, win: 9 },
+  hokm_shah: { loss: 4, win: 12 },
+  hokm_vip_usdt: { loss: 5, win: 15 },
 };
 
 function getXpRequiredForLevel(level: number): number {
@@ -342,7 +365,7 @@ interface RoomChatMessage {
   sender: string;
   text: string;
   time: string;
-  kind: 'chat' | 'join' | 'ready' | 'kick';
+  kind: 'chat' | 'join' | 'ready' | 'kick' | 'rule';
 }
 
 interface RoomSeat {
@@ -353,17 +376,24 @@ interface RoomSeat {
   invitedUserId?: string | null;
   invitedBy?: string | null;
   invitedAt?: number;
+  ruleVote?: 'joker' | 'classic' | null;
 }
 
 interface RoomRecord {
   id: string;
   tierId: string;
+  gameType?: 'shelem' | 'hokm';
+  targetRounds?: number;
   title: string;
   entryCoins: number;
   entryUsdt: number;
   currency: AssetSymbol;
   isPractice: boolean;
   isPrivate?: boolean;
+  isCustom?: boolean;
+  jokerMode?: boolean;
+  ruleVotes?: Record<string, 'joker' | 'classic'>;
+  ruleLockedByMajority?: 'joker' | 'classic' | null;
   inviteCode: string;
   hostUserId: string;
   seatInviters?: Record<string, string>;
@@ -394,6 +424,8 @@ interface ServerTableRecord {
   hostUserId: string;
   hostHandle: string;
   title: string;
+  gameType?: 'shelem' | 'hokm';
+  targetRounds?: number;
   mediaMode: MediaMode;
   jokerMode: boolean;
   targetScore: number;
@@ -2830,6 +2862,46 @@ async function startServer() {
     }
   });
 
+  app.post('/api/bot/hokm-trump', (req: Request, res: Response) => {
+    try {
+      const { initial5 } = req.body as { initial5?: GameCard[] };
+      if (!Array.isArray(initial5) || initial5.length < 1 || initial5.length > 13) {
+        res.status(400).json({ error: 'آرایه ۵ برگ ابتدایی برای انتخاب حکم معتبر نیست.' });
+        return;
+      }
+      const trumpSuit = chooseHokmTrump(initial5);
+      res.json({ trumpSuit });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در انتخاب حکم ربات' });
+    }
+  });
+
+  app.post('/api/bot/hokm-play', (req: Request, res: Response) => {
+    try {
+      const { hand, trick, trumpSuit, seat, context } = req.body as {
+        hand?: GameCard[];
+        trick?: Array<{ seat: number; card: GameCard }>;
+        trumpSuit?: HokmBaseSuit;
+        seat?: number;
+        context?: HokmBotContext;
+      };
+      if (
+        !Array.isArray(hand) ||
+        hand.length === 0 ||
+        !Array.isArray(trick) ||
+        !isHokmBaseSuit(trumpSuit) ||
+        typeof seat !== 'number'
+      ) {
+        res.status(400).json({ error: 'ورودی تصمیم‌گیری ربات حکم نامعتبر است.' });
+        return;
+      }
+      const card = chooseHokmAiCard(hand, trick, trumpSuit, seat, context);
+      res.json({ card });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در انتخاب برگ ربات حکم' });
+    }
+  });
+
   // 13. Custom Room Creation & Public Tables Listing (scrypt password hashing + Anti-Cheat 1 USDT Fee)
   app.get('/api/tables/public', (_req: Request, res: Response) => {
     pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
@@ -2846,6 +2918,8 @@ async function startServer() {
       const account = req.authAccount!;
       const {
         title,
+        gameType = 'shelem',
+        targetRounds = HOKM_TARGET_ROUNDS,
         mediaMode = 'OPTIONAL',
         jokerMode = true,
         targetScore = 500,
@@ -2857,6 +2931,8 @@ async function startServer() {
         password,
       } = req.body as {
         title?: string;
+        gameType?: 'shelem' | 'hokm';
+        targetRounds?: number;
         mediaMode?: MediaMode;
         jokerMode?: boolean;
         targetScore?: number;
@@ -2868,9 +2944,25 @@ async function startServer() {
         password?: string;
       };
 
+      const cleanGameType: 'shelem' | 'hokm' = gameType === 'hokm' ? 'hokm' : 'shelem';
       const cleanIsPublic = Boolean(isPublic);
-      const cleanTitle = (title || (cleanIsPublic ? 'میز عمومی شاه' : 'میز خصوصی شاه')).trim().slice(0, 48);
-      const validTarget = Math.max(165, Math.min(2000, Math.round(Number(targetScore) || 500)));
+      const defaultName =
+        cleanGameType === 'hokm'
+          ? cleanIsPublic
+            ? 'میز عمومی حکم'
+            : 'میز خصوصی حکم'
+          : cleanIsPublic
+          ? 'میز عمومی شاه'
+          : 'میز خصوصی شاه';
+      const cleanTitle = (title || defaultName).trim().slice(0, 48);
+      const validTarget =
+        cleanGameType === 'hokm'
+          ? HOKM_TARGET_ROUNDS
+          : Math.max(165, Math.min(2000, Math.round(Number(targetScore) || 500)));
+      const cleanTargetRounds =
+        cleanGameType === 'hokm'
+          ? Math.max(1, Math.min(7, Math.round(Number(targetRounds) || HOKM_TARGET_ROUNDS)))
+          : undefined;
       const cleanCoins = Math.max(0, Math.round(Number(entryCoins) || 0));
       const cleanUsdt = Math.max(0, Math.round((Number(entryUsdt) || 0) * 100) / 100);
       const useAntiCheat = Boolean(antiCheat);
@@ -2926,8 +3018,10 @@ async function startServer() {
         hostUserId: account.userId,
         hostHandle: account.handle,
         title: cleanTitle,
+        gameType: cleanGameType,
+        targetRounds: cleanTargetRounds,
         mediaMode: mediaMode === 'REQUIRED' || mediaMode === 'OFF' ? mediaMode : 'OPTIONAL',
-        jokerMode: Boolean(jokerMode),
+        jokerMode: cleanGameType === 'hokm' ? false : Boolean(jokerMode),
         targetScore: validTarget,
         currencyMode: currencyMode === 'USDT' || currencyMode === 'EITHER' ? currencyMode : 'COINS',
         entryCoins: cleanCoins,
@@ -3314,26 +3408,72 @@ async function startServer() {
       invitedBy: seat.invitedBy || null,
       invitedName: inv ? inv.displayName : '',
       invitedHandle: inv ? inv.handle : '',
+      ruleVote: seat.userId && room.ruleVotes ? room.ruleVotes[seat.userId] || null : null,
     };
   };
-  const roomView = (room: RoomRecord) => ({
-    id: room.id,
-    tierId: room.tierId,
-    title: room.title,
-    entryCoins: room.entryCoins,
-    entryUsdt: room.entryUsdt,
-    currency: room.currency,
-    isPractice: room.isPractice,
-    isPrivate: Boolean(room.isPrivate),
-    inviteCode: room.inviteCode,
-    hostUserId: room.hostUserId,
-    seatInviters: room.seatInviters || {},
-    status: room.status,
-    seats: room.seats.map((s) => roomSeatView(room, s)),
-    messages: (room.messages || []).slice(-40),
-    occupied: room.seats.filter((s) => s.userId).length,
-    createdAt: room.createdAt,
-  });
+  const computeRoomRuleVoteCounts = (room: RoomRecord) => {
+    const activeIds = new Set(room.seats.map((s) => s.userId).filter(Boolean) as string[]);
+    const votes = room.ruleVotes || {};
+    let joker = 0;
+    let classic = 0;
+    for (const [uid, choice] of Object.entries(votes)) {
+      if (!activeIds.has(uid)) continue;
+      if (choice === 'joker') joker += 1;
+      else if (choice === 'classic') classic += 1;
+    }
+    return { joker, classic };
+  };
+  const roomView = (room: RoomRecord) => {
+    const gameType: 'shelem' | 'hokm' =
+      room.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+    const ruleVoteCounts = computeRoomRuleVoteCounts(room);
+    const activeVotes: Record<string, 'joker' | 'classic'> = {};
+    if (room.ruleVotes) {
+      const activeIds = new Set(room.seats.map((s) => s.userId).filter(Boolean) as string[]);
+      for (const [uid, choice] of Object.entries(room.ruleVotes)) {
+        if (activeIds.has(uid)) activeVotes[uid] = choice;
+      }
+    }
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    const locked =
+      gameType === 'shelem' && !isCustom
+        ? ruleVoteCounts.joker >= 3
+          ? 'joker'
+          : ruleVoteCounts.classic >= 3
+          ? 'classic'
+          : null
+        : null;
+    const ruleTieBreakerNote =
+      gameType === 'shelem' && !isCustom && ruleVoteCounts.joker === 2 && ruleVoteCounts.classic === 2
+        ? 'تساوی ۲ به ۲ — در شروع بازی با پخش کارت تک، نوع بازی مشخص می‌شود.'
+        : undefined;
+    return {
+      id: room.id,
+      tierId: room.tierId,
+      gameType,
+      targetRounds: gameType === 'hokm' ? room.targetRounds || HOKM_TARGET_ROUNDS : undefined,
+      title: room.title,
+      entryCoins: room.entryCoins,
+      entryUsdt: room.entryUsdt,
+      currency: room.currency,
+      isPractice: room.isPractice,
+      isPrivate: Boolean(room.isPrivate),
+      isCustom,
+      jokerMode: gameType === 'hokm' ? false : Boolean(room.jokerMode ?? room.tierId !== 'classic_no_joker'),
+      ruleVotes: activeVotes,
+      ruleVoteCounts,
+      ruleLockedByMajority: locked,
+      ruleTieBreakerNote,
+      inviteCode: room.inviteCode,
+      hostUserId: room.hostUserId,
+      seatInviters: room.seatInviters || {},
+      status: room.status,
+      seats: room.seats.map((s) => roomSeatView(room, s)),
+      messages: (room.messages || []).slice(-40),
+      occupied: room.seats.filter((s) => s.userId).length,
+      createdAt: room.createdAt,
+    };
+  };
 
   const appendRoomLog = (
     room: RoomRecord,
@@ -3403,6 +3543,8 @@ async function startServer() {
       const account = req.authAccount!;
       const body = (req.body || {}) as {
         tierId?: string;
+        gameType?: 'shelem' | 'hokm';
+        targetRounds?: number;
         title?: string;
         entryCoins?: number;
         entryUsdt?: number;
@@ -3412,6 +3554,7 @@ async function startServer() {
         inviteCode?: string;
         roomId?: string;
         createNew?: boolean;
+        jokerMode?: boolean;
       };
       const tierId = String(body.tierId || 'default').slice(0, 60);
       const customTable = Object.values(db.tables).find(
@@ -3419,6 +3562,12 @@ async function startServer() {
           t.id === tierId ||
           (body.inviteCode && t.inviteCode.toUpperCase() === String(body.inviteCode).trim().toUpperCase())
       );
+      const derivedGameType: 'shelem' | 'hokm' = customTable?.gameType
+        ? customTable.gameType
+        : body.gameType === 'hokm' || tierId.startsWith('hokm_')
+        ? 'hokm'
+        : 'shelem';
+      const derivedIsCustom = Boolean(customTable || body.isPrivate || tierId.startsWith('tbl_'));
       const derivedPrivate = customTable
         ? !Boolean(customTable.isPublic)
         : typeof body.isPrivate === 'boolean'
@@ -3440,13 +3589,16 @@ async function startServer() {
       } else if (!body.createNew && !derivedPrivate) {
         const code = body.inviteCode ? String(body.inviteCode).trim().toUpperCase() : '';
         room = Object.values(db.rooms)
-          .filter(
-            (r) =>
+          .filter((r) => {
+            const rType = r.gameType || (r.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+            return (
               !r.isPractice &&
               !r.isPrivate &&
               r.status === 'waiting' &&
+              rType === derivedGameType &&
               (r.tierId === tierId || (code && r.inviteCode.toUpperCase() === code))
-          )
+            );
+          })
           .sort((a, b) => b.createdAt - a.createdAt)
           .find((r) => joinableSeatIndex(r, account.userId) >= 0);
       }
@@ -3499,15 +3651,32 @@ async function startServer() {
         if (!inviteCode) inviteCode = `SHLM-${Date.now().toString().slice(-5)}`;
       }
       const now = Date.now();
+      const initialJokerMode =
+        derivedGameType === 'hokm'
+          ? false
+          : customTable
+          ? Boolean(customTable.jokerMode)
+          : typeof body.jokerMode === 'boolean'
+          ? body.jokerMode
+          : tierId !== 'classic_no_joker';
       const newRoom: RoomRecord = {
         id: `room_${now}_${crypto.randomBytes(2).toString('hex')}`,
         tierId,
-        title: String(body.title || 'میز شلم').slice(0, 48),
+        gameType: derivedGameType,
+        targetRounds:
+          derivedGameType === 'hokm'
+            ? customTable?.targetRounds || Number(body.targetRounds) || HOKM_TARGET_ROUNDS
+            : undefined,
+        title: String(body.title || (derivedGameType === 'hokm' ? 'میز حکم' : 'میز شلم')).slice(0, 48),
         entryCoins: Math.max(0, Math.round(Number(body.entryCoins) || 0)),
         entryUsdt: Math.max(0, Number(body.entryUsdt) || 0),
         currency: body.currency === 'USDT' ? 'USDT' : 'COINS',
         isPractice: Boolean(body.isPractice),
         isPrivate: derivedPrivate,
+        isCustom: derivedIsCustom,
+        jokerMode: initialJokerMode,
+        ruleVotes: {},
+        ruleLockedByMajority: null,
         inviteCode,
         hostUserId: account.userId,
         seatInviters: {},
@@ -3599,6 +3768,134 @@ async function startServer() {
     res.json({ room: roomView(room) });
   });
 
+  /** Host-only rule toggle (Joker / Classic) for custom Shelem waiting rooms. */
+  app.post('/api/rooms/:roomId/rule', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const room = db.rooms[String(req.params.roomId || '')];
+    if (!room) {
+      res.status(404).json({ error: 'اتاق یافت نشد.' });
+      return;
+    }
+    const rGameType = room.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+    if (rGameType !== 'shelem') {
+      res.status(400).json({ error: 'تغییر حالت جوکر/کلاسیک فقط برای بازی شلم فعال است.' });
+      return;
+    }
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (!isCustom) {
+      res.status(403).json({ error: 'در میزهای رسمی نوع بازی از طریق رای‌گیری بازیکنان تعیین می‌شود.' });
+      return;
+    }
+    if (room.hostUserId !== account.userId) {
+      res.status(403).json({ error: 'فقط سازنده میز می‌تواند قوانین را تغییر دهد.' });
+      return;
+    }
+    if (room.status !== 'waiting') {
+      res.status(409).json({ error: 'پس از شروع بازی امکان تغییر قوانین نیست.' });
+      return;
+    }
+    const nextJoker = Boolean((req.body || {}).jokerMode);
+    room.jokerMode = nextJoker;
+    // Sync back to custom table record so future joins see the host's choice
+    const customTable = Object.values(db.tables).find(
+      (t) => t.id === room.tierId || t.inviteCode.toUpperCase() === room.inviteCode.toUpperCase()
+    );
+    if (customTable) customTable.jokerMode = nextJoker;
+    appendRoomLog(room, {
+      userId: account.userId,
+      sender: 'قانون میز',
+      text: `میزبان حالت بازی را روی «${nextJoker ? 'با جوکر' : 'کلاسیک'}» قرار داد.`,
+      kind: 'rule',
+    });
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+
+  /** Official Shelem table rule voting (3 votes lock rule; 2v2 resolved by Ace draw at start). */
+  app.post('/api/rooms/:roomId/vote-rule', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const room = db.rooms[String(req.params.roomId || '')];
+    if (!room) {
+      res.status(404).json({ error: 'اتاق یافت نشد.' });
+      return;
+    }
+    const rGameType = room.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+    if (rGameType !== 'shelem') {
+      res.status(400).json({ error: 'رای‌گیری جوکر/کلاسیک فقط برای میزهای شلم است.' });
+      return;
+    }
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (isCustom) {
+      res.status(400).json({ error: 'در میز ساخته‌شده توسط کاربر، قانون را فقط سازنده میز تعیین می‌کند.' });
+      return;
+    }
+    if (room.status !== 'waiting') {
+      res.status(409).json({ error: 'پس از شروع بازی امکان تغییر رای نیست.' });
+      return;
+    }
+    const seat = room.seats.find((s) => s.userId === account.userId);
+    if (!seat) {
+      res.status(403).json({ error: 'شما روی این میز نیستید.' });
+      return;
+    }
+    const voteRaw = String((req.body || {}).vote || '');
+    if (voteRaw !== 'joker' && voteRaw !== 'classic') {
+      res.status(400).json({ error: 'گزینه رای نامعتبر است.' });
+      return;
+    }
+    const vote = voteRaw as 'joker' | 'classic';
+    if (!room.ruleVotes) room.ruleVotes = {};
+    const prevLocked = room.ruleLockedByMajority || null;
+    if (prevLocked && vote !== prevLocked) {
+      res.status(409).json({
+        error: `اکثریت (۳ بازیکن) حالت «${prevLocked === 'joker' ? 'با جوکر' : 'کلاسیک'}» را انتخاب کرده‌اند. می‌توانید خارج شوید یا با این حالت بازی کنید.`,
+      });
+      return;
+    }
+    room.ruleVotes[account.userId] = vote;
+    seat.ruleVote = vote;
+    seat.lastSeenAt = Date.now();
+    const counts = computeRoomRuleVoteCounts(room);
+    if (counts.joker >= 3) {
+      room.ruleLockedByMajority = 'joker';
+      room.jokerMode = true;
+    } else if (counts.classic >= 3) {
+      room.ruleLockedByMajority = 'classic';
+      room.jokerMode = false;
+    } else {
+      room.ruleLockedByMajority = null;
+      if (counts.joker > counts.classic) room.jokerMode = true;
+      else if (counts.classic > counts.joker) room.jokerMode = false;
+    }
+    const voteLabel = vote === 'joker' ? 'با جوکر' : 'کلاسیک';
+    if (room.ruleLockedByMajority && room.ruleLockedByMajority !== prevLocked) {
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: 'رای‌گیری میز',
+        text: `۳ بازیکن «${voteLabel}» انتخاب کردند — حالت بازی قفل شد. نفر چهارم می‌تواند خارج شود یا با این حالت بازی کند.`,
+        kind: 'rule',
+      });
+    } else if (counts.joker === 2 && counts.classic === 2) {
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: 'رای‌گیری میز',
+        text: 'رای‌ها ۲ به ۲ مساوی شد — در شروع بازی با پخش کارت تک، نوع بازی مشخص می‌شود.',
+        kind: 'rule',
+      });
+    } else {
+      appendRoomLog(room, {
+        userId: account.userId,
+        sender: account.displayName,
+        text: `«${account.displayName}» به حالت «${voteLabel}» رای داد.`,
+        kind: 'rule',
+      });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+
   app.post('/api/rooms/:roomId/chat', requireAuth, (req: AuthedRequest, res: Response) => {
     const account = req.authAccount!;
     const room = db.rooms[String(req.params.roomId || '')];
@@ -3650,6 +3947,13 @@ async function startServer() {
     }
     if (room.seatInviters?.[account.userId]) {
       delete room.seatInviters[account.userId];
+    }
+    if (room.ruleVotes?.[account.userId]) {
+      delete room.ruleVotes[account.userId];
+      const counts = computeRoomRuleVoteCounts(room);
+      if (counts.joker < 3 && counts.classic < 3) {
+        room.ruleLockedByMajority = null;
+      }
     }
     const occupied = room.seats.filter((s) => s.userId).length;
     if (occupied === 0) {
@@ -3844,7 +4148,7 @@ async function startServer() {
   });
 
   // ---- Server-Authoritative Live 4-Player Multiplayer Match Engine ----------
-  type LivePhase = 'BIDDING' | 'KITTY_DISCARD' | 'PLAYING' | 'HAND_OVER' | 'MATCH_OVER';
+  type LivePhase = 'BIDDING' | 'KITTY_DISCARD' | 'HOKM_TRUMP' | 'PLAYING' | 'HAND_OVER' | 'MATCH_OVER';
   interface LiveMatchSeat {
     seat: number;
     userId: string;
@@ -3864,8 +4168,11 @@ async function startServer() {
   interface LiveMatchState {
     roomId: string;
     tierId: string;
+    gameType: 'shelem' | 'hokm';
+    targetRounds: number;
     title: string;
     jokerMode: boolean;
+    ruleTieBreaker?: AceTieBreakerResult | null;
     antiCheat: boolean;
     currency: AssetSymbol;
     entryCoins: number;
@@ -3876,9 +4183,12 @@ async function startServer() {
     status: 'active' | 'finished';
     roundNumber: number;
     dealerSeat: number;
+    hakemSeat: number;
     turnSeat: number;
     turnStartedAt: number;
     hands: [GameCard[], GameCard[], GameCard[], GameCard[]];
+    hokmPendingBatchA?: [GameCard[], GameCard[], GameCard[], GameCard[]] | null;
+    hokmPendingBatchB?: [GameCard[], GameCard[], GameCard[], GameCard[]] | null;
     kitty: GameCard[];
     discardedCards: GameCard[];
     discardedPoints: number;
@@ -3895,6 +4205,8 @@ async function startServer() {
     scoreTeamB: number;
     cumulativeA: number;
     cumulativeB: number;
+    roundsTeamA: number;
+    roundsTeamB: number;
     lastTrickWinnerSeat: number | null;
     lastCompletedTrick: {
       cards: Array<{ seat: number; card: GameCard }>;
@@ -3909,6 +4221,9 @@ async function startServer() {
       wasShelem: boolean;
       deltaA: number;
       deltaB: number;
+      kotType?: HokmKotType;
+      roundsAwarded?: number;
+      winnerIsA?: boolean;
     } | null;
     winnerTeam: 'A' | 'B' | null;
     nextHandReadySeats: number[];
@@ -3921,9 +4236,11 @@ async function startServer() {
   const liveMatches = new Map<string, LiveMatchState>();
   const LIVE_TURN_BID_SEC = 15;
   const LIVE_TURN_KITTY_SEC = 35;
+  const LIVE_TURN_TRUMP_SEC = 15;
   const LIVE_TURN_PLAY_SEC = 15;
   const getLiveTurnLimitSeconds = (phase: LivePhase): number => {
     if (phase === 'KITTY_DISCARD') return LIVE_TURN_KITTY_SEC;
+    if (phase === 'HOKM_TRUMP') return LIVE_TURN_TRUMP_SEC;
     if (phase === 'BIDDING') return LIVE_TURN_BID_SEC;
     return LIVE_TURN_PLAY_SEC;
   };
@@ -3945,7 +4262,39 @@ async function startServer() {
     }
   };
 
+  const dealLiveHokmHand = (m: LiveMatchState) => {
+    const { initial5, batch4A, batch4B } = dealHokmStages(m.hakemSeat);
+    m.hands = initial5;
+    m.hokmPendingBatchA = batch4A;
+    m.hokmPendingBatchB = batch4B;
+    m.kitty = [];
+    m.discardedCards = [];
+    m.discardedPoints = 0;
+    m.phase = 'HOKM_TRUMP';
+    m.turnSeat = m.hakemSeat;
+    m.turnStartedAt = Date.now();
+    m.bidderSeat = m.hakemSeat;
+    m.passedSeats = [];
+    m.seatBids = {};
+    m.trumpSuit = null;
+    m.trickCards = [];
+    m.tricksPlayed = 0;
+    m.tricksTeamA = 0;
+    m.tricksTeamB = 0;
+    m.scoreTeamA = 0;
+    m.scoreTeamB = 0;
+    m.lastTrickWinnerSeat = null;
+    m.lastCompletedTrick = null;
+    m.nextHandReadySeats = [];
+    m.moveLogs = [];
+    m.updatedAt = Date.now();
+  };
+
   const dealLiveHand = (m: LiveMatchState) => {
+    if (m.gameType === 'hokm') {
+      dealLiveHokmHand(m);
+      return;
+    }
     const { hands, kitty } = dealShelemHands(m.jokerMode);
     m.hands = hands;
     m.kitty = kitty;
@@ -3978,10 +4327,9 @@ async function startServer() {
     const customTable = Object.values(db.tables).find(
       (t) => t.id === room.tierId || t.inviteCode.toUpperCase() === room.inviteCode.toUpperCase()
     );
-    const jokerMode = customTable ? customTable.jokerMode : room.tierId !== 'classic_no_joker';
-    const targetScore = customTable
-      ? customTable.targetScore
-      : getOfficialTargetScore(room.tierId, jokerMode);
+    const gameType: 'shelem' | 'hokm' =
+      room.gameType || customTable?.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+    const isCustom = Boolean(room.isCustom || room.isPrivate || customTable || room.tierId.startsWith('tbl_'));
     const seats = room.seats.map((s, idx) => {
       const acc = s.userId ? db.accounts[s.userId] : undefined;
       return {
@@ -3995,29 +4343,76 @@ async function startServer() {
       };
     }) as [LiveMatchSeat, LiveMatchSeat, LiveMatchSeat, LiveMatchSeat];
 
+    let jokerMode = false;
+    let ruleTieBreaker: AceTieBreakerResult | null = null;
+    if (gameType === 'shelem') {
+      if (isCustom) {
+        jokerMode =
+          typeof room.jokerMode === 'boolean'
+            ? room.jokerMode
+            : customTable
+            ? Boolean(customTable.jokerMode)
+            : room.tierId !== 'classic_no_joker';
+      } else {
+        const counts = computeRoomRuleVoteCounts(room);
+        if (counts.joker >= 3 || counts.joker > counts.classic) {
+          jokerMode = true;
+        } else if (counts.classic >= 3 || counts.classic > counts.joker) {
+          jokerMode = false;
+        } else if (counts.joker === 2 && counts.classic === 2) {
+          const draw = runAceDrawSeat(0);
+          const winnerUser = room.seats[draw.winnerSeat]?.userId;
+          const winnerVote = winnerUser && room.ruleVotes ? room.ruleVotes[winnerUser] : 'classic';
+          jokerMode = winnerVote === 'joker';
+          ruleTieBreaker = {
+            winnerSeat: draw.winnerSeat,
+            winnerName: seats[draw.winnerSeat]?.name || `بازیکن ${draw.winnerSeat + 1}`,
+            aceCard: draw.aceCard,
+            chosenJokerMode: jokerMode,
+          };
+        } else {
+          jokerMode = typeof room.jokerMode === 'boolean' ? room.jokerMode : room.tierId !== 'classic_no_joker';
+        }
+      }
+    }
+
+    const firstHakem = gameType === 'hokm' ? runAceDrawSeat(0).winnerSeat : 0;
+    const targetScore =
+      gameType === 'hokm'
+        ? room.targetRounds || customTable?.targetRounds || HOKM_TARGET_ROUNDS
+        : customTable
+        ? customTable.targetScore
+        : getOfficialTargetScore(room.tierId, jokerMode);
+
     const match: LiveMatchState = {
       roomId: room.id,
       tierId: room.tierId,
+      gameType,
+      targetRounds: gameType === 'hokm' ? room.targetRounds || customTable?.targetRounds || HOKM_TARGET_ROUNDS : 0,
       title: room.title,
       jokerMode,
+      ruleTieBreaker,
       antiCheat: Boolean(customTable?.antiCheat),
       currency: room.currency,
       entryCoins: room.entryCoins,
       entryUsdt: room.entryUsdt,
       targetScore,
       seats,
-      phase: 'BIDDING',
+      phase: gameType === 'hokm' ? 'HOKM_TRUMP' : 'BIDDING',
       status: 'active',
       roundNumber: 1,
       dealerSeat: 3,
-      turnSeat: 0,
+      hakemSeat: firstHakem,
+      turnSeat: firstHakem,
       turnStartedAt: Date.now(),
       hands: [[], [], [], []],
+      hokmPendingBatchA: null,
+      hokmPendingBatchB: null,
       kitty: [],
       discardedCards: [],
       discardedPoints: 0,
       currentBid: 95,
-      bidderSeat: null,
+      bidderSeat: gameType === 'hokm' ? firstHakem : null,
       passedSeats: [],
       seatBids: {},
       trumpSuit: null,
@@ -4029,6 +4424,8 @@ async function startServer() {
       scoreTeamB: 0,
       cumulativeA: 0,
       cumulativeB: 0,
+      roundsTeamA: 0,
+      roundsTeamB: 0,
       lastTrickWinnerSeat: null,
       lastCompletedTrick: null,
       lastHandSummary: null,
@@ -4039,6 +4436,15 @@ async function startServer() {
       settled: false,
       updatedAt: Date.now(),
     };
+    if (ruleTieBreaker) {
+      match.chat.push({
+        id: `mc_tie_${Date.now()}`,
+        seat: ruleTieBreaker.winnerSeat,
+        sender: 'قرعه آس',
+        text: `رای‌ها ۲ به ۲ شد! «${ruleTieBreaker.winnerName}» تک آورد و بازی «${jokerMode ? 'با جوکر' : 'کلاسیک'}» شروع می‌شود.`,
+        time: nowHm(),
+      });
+    }
     dealLiveHand(match);
     liveMatches.set(room.id, match);
     room.status = 'playing';
@@ -4200,6 +4606,43 @@ async function startServer() {
     return null;
   };
 
+  const applyLiveHokmTrump = (m: LiveMatchState, seat: number, trumpSuit: GameSuit): string | null => {
+    if (m.gameType !== 'hokm' || m.phase !== 'HOKM_TRUMP') {
+      return 'اکنون زمان انتخاب حکم نیست.';
+    }
+    if (m.hakemSeat !== seat) {
+      return 'فقط حاکم می‌تواند حکم را انتخاب کند.';
+    }
+    if (!isHokmBaseSuit(trumpSuit)) {
+      return 'خال حکم نامعتبر است.';
+    }
+    m.trumpSuit = trumpSuit;
+    const bA = m.hokmPendingBatchA || [[], [], [], []];
+    const bB = m.hokmPendingBatchB || [[], [], [], []];
+    m.hands = [0, 1, 2, 3].map((s) =>
+      sortHokmHand([...m.hands[s], ...bA[s], ...bB[s]], trumpSuit)
+    ) as [GameCard[], GameCard[], GameCard[], GameCard[]];
+    m.hokmPendingBatchA = null;
+    m.hokmPendingBatchB = null;
+    m.phase = 'PLAYING';
+    m.turnSeat = m.hakemSeat;
+    m.turnStartedAt = Date.now();
+    m.updatedAt = Date.now();
+    return null;
+  };
+
+  const buildHokmHistoryFromLogs = (logs: TrickMoveLog[]): HokmPlayedRecord[] => {
+    const out: HokmPlayedRecord[] = [];
+    for (const log of logs) {
+      for (const c of log.cards || []) {
+        if (typeof c.seat === 'number' && c.card) {
+          out.push({ trickNumber: log.trickNumber, seat: c.seat, card: c.card });
+        }
+      }
+    }
+    return out;
+  };
+
   const applyLiveCardPlay = (m: LiveMatchState, seat: number, cardId: string): string | null => {
     if (m.phase !== 'PLAYING' || m.turnSeat !== seat) {
       return 'نوبت بازی شما نیست.';
@@ -4209,6 +4652,90 @@ async function startServer() {
     if (!card) {
       return 'این برگ در دست شما نیست.';
     }
+
+    if (m.gameType === 'hokm') {
+      const leadSuit =
+        m.trickCards.length > 0 && isHokmBaseSuit(m.trickCards[0].card.suit)
+          ? m.trickCards[0].card.suit
+          : null;
+      if (!isHokmCardPlayable(card, hand, leadSuit)) {
+        return 'طبق قوانین حکم، باید خال سر را رعایت کنید.';
+      }
+      const activeTrump: HokmBaseSuit = isHokmBaseSuit(m.trumpSuit) ? m.trumpSuit : 'spades';
+      m.hands[seat] = sortHokmHand(hand.filter((c) => c.id !== card.id), activeTrump);
+      m.trickCards.push({ seat, card });
+      if (m.trickCards.length < 4) {
+        m.turnSeat = (seat + 1) % 4;
+        m.turnStartedAt = Date.now();
+        m.updatedAt = Date.now();
+        return null;
+      }
+      const completedCards = [...m.trickCards];
+      const winnerSeat = resolveHokmTrickWinner(m.trickCards, activeTrump);
+      m.lastTrickWinnerSeat = winnerSeat;
+      m.lastCompletedTrick = {
+        cards: completedCards,
+        winnerSeat,
+        points: 0,
+        at: Date.now(),
+      };
+      m.tricksPlayed += 1;
+      m.moveLogs.push({
+        trickNumber: m.tricksPlayed,
+        winnerSeat,
+        winnerName: m.seats[winnerSeat]?.name || `صندلی ${winnerSeat + 1}`,
+        pointsEarned: 0,
+        cards: completedCards.map((tc) => ({
+          seat: tc.seat,
+          playerName: m.seats[tc.seat]?.name || `صندلی ${tc.seat + 1}`,
+          cardLabel: getCardLabelFa(tc.card),
+          card: tc.card,
+        })),
+      });
+      if (winnerSeat % 2 === 0) m.tricksTeamA += 1;
+      else m.tricksTeamB += 1;
+      m.trickCards = [];
+      m.turnSeat = winnerSeat;
+      m.turnStartedAt = Date.now();
+
+      if (m.tricksTeamA >= HOKM_TARGET_TRICKS || m.tricksTeamB >= HOKM_TARGET_TRICKS) {
+        const res = evaluateHokmHandResult({
+          hakemSeat: m.hakemSeat,
+          tricksTeamA: m.tricksTeamA,
+          tricksTeamB: m.tricksTeamB,
+        });
+        const deltaA = res.winnerTeam === 'A' ? res.roundsAwarded : 0;
+        const deltaB = res.winnerTeam === 'B' ? res.roundsAwarded : 0;
+        m.roundsTeamA += deltaA;
+        m.roundsTeamB += deltaB;
+        m.cumulativeA = m.roundsTeamA;
+        m.cumulativeB = m.roundsTeamB;
+        const prevHakem = m.hakemSeat;
+        m.hakemSeat = res.nextHakemSeat;
+        m.lastHandSummary = {
+          bidderSeat: prevHakem,
+          bid: HOKM_TARGET_TRICKS,
+          made: (prevHakem % 2 === 0 ? 'A' : 'B') === res.winnerTeam,
+          wasShelem: res.kotType !== 'none',
+          deltaA,
+          deltaB,
+          kotType: res.kotType,
+          roundsAwarded: res.roundsAwarded,
+          winnerIsA: res.winnerTeam === 'A',
+        };
+        if (m.roundsTeamA >= m.targetRounds || m.roundsTeamB >= m.targetRounds) {
+          m.winnerTeam = m.roundsTeamA >= m.roundsTeamB ? 'A' : 'B';
+          m.phase = 'MATCH_OVER';
+          settleLiveMatch(m);
+        } else {
+          m.phase = 'HAND_OVER';
+          m.nextHandReadySeats = [];
+        }
+      }
+      m.updatedAt = Date.now();
+      return null;
+    }
+
     const leadSuit = getTrickLeadSuit(m.trickCards, m.trumpSuit);
     if (!isCardPlayable(card, hand, leadSuit, m.trumpSuit)) {
       return 'طبق قوانین شلم، باید خال سر را رعایت کنید.';
@@ -4310,7 +4837,12 @@ async function startServer() {
 
   const advanceLiveTurnTimeoutIfNeeded = (m: LiveMatchState): boolean => {
     if (m.status !== 'active' || m.settled) return false;
-    if (m.phase !== 'BIDDING' && m.phase !== 'KITTY_DISCARD' && m.phase !== 'PLAYING') {
+    if (
+      m.phase !== 'BIDDING' &&
+      m.phase !== 'KITTY_DISCARD' &&
+      m.phase !== 'HOKM_TRUMP' &&
+      m.phase !== 'PLAYING'
+    ) {
       return false;
     }
     const limitSec = getLiveTurnLimitSeconds(m.phase);
@@ -4318,7 +4850,17 @@ async function startServer() {
 
     const seat = m.turnSeat;
     const seatName = m.seats[seat]?.name || `صندلی ${seat + 1}`;
-    if (m.phase === 'BIDDING') {
+    if (m.phase === 'HOKM_TRUMP') {
+      const chosenTrump = chooseHokmTrump(m.hands[seat]);
+      applyLiveHokmTrump(m, seat, chosenTrump);
+      m.chat.push({
+        id: `mc_bot_${Date.now()}_${seat}`,
+        seat,
+        sender: 'ربات میز',
+        text: `زمان ${seatName} تمام شد — حکم توسط ربات انتخاب شد.`,
+        time: nowHm(),
+      });
+    } else if (m.phase === 'BIDDING') {
       const { maxBid, shouldBidOverPartner } = evaluateProHandStrength(m.hands[seat], m.jokerMode, {
         seat,
         bidderSeat: m.bidderSeat,
@@ -4356,20 +4898,40 @@ async function startServer() {
     } else if (m.phase === 'PLAYING') {
       const hand = m.hands[seat];
       if (!hand.length) return false;
-      const chosen = chooseProAiCard(hand, m.trickCards, m.trumpSuit, seat, m.jokerMode, {
-        playedHistory: [],
-        bidderSeat: m.bidderSeat,
-        discardedCards: m.discardedCards,
-        currentBid: m.currentBid,
-        scoreTeamA: m.scoreTeamA,
-        scoreTeamB: m.scoreTeamB,
-        trickIndex: m.tricksPlayed + 1,
-      });
-      const err = applyLiveCardPlay(m, seat, chosen.id);
-      if (err) {
-        const leadSuit = getTrickLeadSuit(m.trickCards, m.trumpSuit);
-        const fallback = hand.find((c) => isCardPlayable(c, hand, leadSuit, m.trumpSuit)) || hand[0];
-        if (fallback) applyLiveCardPlay(m, seat, fallback.id);
+      if (m.gameType === 'hokm') {
+        const activeTrump: HokmBaseSuit = isHokmBaseSuit(m.trumpSuit) ? m.trumpSuit : 'spades';
+        const chosen = chooseHokmAiCard(hand, m.trickCards, activeTrump, seat, {
+          playedHistory: buildHokmHistoryFromLogs(m.moveLogs),
+          hakemSeat: m.hakemSeat,
+          tricksTeamA: m.tricksTeamA,
+          tricksTeamB: m.tricksTeamB,
+          trickIndex: m.tricksPlayed + 1,
+        });
+        const err = applyLiveCardPlay(m, seat, chosen.id);
+        if (err) {
+          const leadSuit =
+            m.trickCards.length > 0 && isHokmBaseSuit(m.trickCards[0].card.suit)
+              ? m.trickCards[0].card.suit
+              : null;
+          const fallback = hand.find((c) => isHokmCardPlayable(c, hand, leadSuit)) || hand[0];
+          if (fallback) applyLiveCardPlay(m, seat, fallback.id);
+        }
+      } else {
+        const chosen = chooseProAiCard(hand, m.trickCards, m.trumpSuit, seat, m.jokerMode, {
+          playedHistory: [],
+          bidderSeat: m.bidderSeat,
+          discardedCards: m.discardedCards,
+          currentBid: m.currentBid,
+          scoreTeamA: m.scoreTeamA,
+          scoreTeamB: m.scoreTeamB,
+          trickIndex: m.tricksPlayed + 1,
+        });
+        const err = applyLiveCardPlay(m, seat, chosen.id);
+        if (err) {
+          const leadSuit = getTrickLeadSuit(m.trickCards, m.trumpSuit);
+          const fallback = hand.find((c) => isCardPlayable(c, hand, leadSuit, m.trumpSuit)) || hand[0];
+          if (fallback) applyLiveCardPlay(m, seat, fallback.id);
+        }
       }
       m.chat.push({
         id: `mc_bot_${Date.now()}_${seat}`,
@@ -4404,14 +4966,27 @@ async function startServer() {
     const turnLimitSeconds = getLiveTurnLimitSeconds(m.phase);
     const elapsedSec = Math.floor((Date.now() - m.turnStartedAt) / 1000);
     const turnSecondsLeft =
-      m.phase === 'BIDDING' || m.phase === 'KITTY_DISCARD' || m.phase === 'PLAYING'
+      m.phase === 'BIDDING' ||
+      m.phase === 'KITTY_DISCARD' ||
+      m.phase === 'HOKM_TRUMP' ||
+      m.phase === 'PLAYING'
         ? Math.max(0, Math.min(turnLimitSeconds, turnLimitSeconds - elapsedSec))
         : 0;
     return {
       roomId: m.roomId,
       tierId: m.tierId,
+      gameType: m.gameType,
+      targetRounds: m.targetRounds,
       title: m.title,
       jokerMode: m.jokerMode,
+      ruleTieBreaker: m.ruleTieBreaker
+        ? {
+            winnerSeat: toRel(m.ruleTieBreaker.winnerSeat),
+            winnerName: m.ruleTieBreaker.winnerName,
+            aceCard: m.ruleTieBreaker.aceCard,
+            chosenJokerMode: m.ruleTieBreaker.chosenJokerMode,
+          }
+        : null,
       antiCheat: m.antiCheat,
       currency: m.currency,
       entryCoins: m.entryCoins,
@@ -4421,6 +4996,7 @@ async function startServer() {
       status: m.status,
       roundNumber: m.roundNumber,
       dealerSeat: toRel(m.dealerSeat),
+      hakemSeat: toRel(m.hakemSeat),
       turnSeat: toRel(m.turnSeat),
       turnSecondsLeft,
       turnLimitSeconds,
@@ -4429,10 +5005,13 @@ async function startServer() {
       passedSeats: m.passedSeats.map(toRel),
       seatBids: relSeatBids,
       trumpSuit: m.trumpSuit,
-      myHand: sortHand(m.hands[myAbsSeat], m.trumpSuit),
+      myHand:
+        m.gameType === 'hokm'
+          ? sortHokmHand(m.hands[myAbsSeat], m.trumpSuit)
+          : sortHand(m.hands[myAbsSeat], m.trumpSuit),
       handCounts: [0, 1, 2, 3].map((rel) => m.hands[(myAbsSeat + rel) % 4].length),
       kitty: canSeeKitty ? m.kitty : [],
-      kittySize: getKittySize(m.jokerMode),
+      kittySize: m.gameType === 'hokm' ? 0 : getKittySize(m.jokerMode),
       trickCards: m.trickCards.map((tc) => ({ seat: toRel(tc.seat), card: tc.card })),
       tricksPlayed: m.tricksPlayed,
       myTricks: myTeamIsA ? m.tricksTeamA : m.tricksTeamB,
@@ -4441,6 +5020,8 @@ async function startServer() {
       oppScore: myTeamIsA ? m.scoreTeamB : m.scoreTeamA,
       myCumulative: myTeamIsA ? m.cumulativeA : m.cumulativeB,
       oppCumulative: myTeamIsA ? m.cumulativeB : m.cumulativeA,
+      myRounds: myTeamIsA ? m.roundsTeamA : m.roundsTeamB,
+      oppRounds: myTeamIsA ? m.roundsTeamB : m.roundsTeamA,
       lastTrickWinnerSeat: m.lastTrickWinnerSeat !== null ? toRel(m.lastTrickWinnerSeat) : null,
       lastCompletedTrick:
         m.lastCompletedTrick && Date.now() - m.lastCompletedTrick.at < 3500
@@ -4462,6 +5043,12 @@ async function startServer() {
             wasShelem: m.lastHandSummary.wasShelem,
             myDelta: myTeamIsA ? m.lastHandSummary.deltaA : m.lastHandSummary.deltaB,
             oppDelta: myTeamIsA ? m.lastHandSummary.deltaB : m.lastHandSummary.deltaA,
+            kotType: m.lastHandSummary.kotType,
+            roundsAwarded: m.lastHandSummary.roundsAwarded,
+            winnerIsMe:
+              typeof m.lastHandSummary.winnerIsA === 'boolean'
+                ? m.lastHandSummary.winnerIsA === myTeamIsA
+                : undefined,
           }
         : null,
       winnerIsMe: m.winnerTeam ? (m.winnerTeam === 'A') === myTeamIsA : null,
@@ -4574,6 +5161,27 @@ async function startServer() {
     res.json({ match: serializeLiveMatchForUser(m, account.userId) });
   });
 
+  app.post('/api/matches/live/:roomId/trump', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const m = liveMatches.get(String(req.params.roomId || ''));
+    if (!m) {
+      res.status(404).json({ error: 'بازی یافت نشد.' });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: 'شما عضو این بازی نیستید.' });
+      return;
+    }
+    const trumpSuit = String((req.body || {}).trumpSuit || '') as GameSuit;
+    const err = applyLiveHokmTrump(m, mySeat, trumpSuit);
+    if (err) {
+      res.status(err.includes('حاکم') ? 403 : 400).json({ error: err });
+      return;
+    }
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+
   app.post('/api/matches/live/:roomId/play', requireAuth, (req: AuthedRequest, res: Response) => {
     const account = req.authAccount!;
     const m = liveMatches.get(String(req.params.roomId || ''));
@@ -4612,7 +5220,9 @@ async function startServer() {
     }
     if (m.nextHandReadySeats.length >= 4) {
       m.roundNumber += 1;
-      m.dealerSeat = (m.dealerSeat + 1) % 4;
+      if (m.gameType === 'shelem') {
+        m.dealerSeat = (m.dealerSeat + 1) % 4;
+      }
       dealLiveHand(m);
     }
     m.updatedAt = Date.now();

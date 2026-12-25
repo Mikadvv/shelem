@@ -89,6 +89,7 @@ export default function App() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeTier, setActiveTier] = useState<TableTier | null>(null);
   const [gameMode, setGameMode] = useState<'live' | 'practice'>('practice');
+  const [practiceGameType, setPracticeGameType] = useState<'shelem' | 'hokm'>('shelem');
   const [practiceMode, setPracticeMode] = useState<'online' | 'offline'>('online');
   const [practiceJoker, setPracticeJoker] = useState(true);
   const [practiceTarget, setPracticeTarget] = useState(500);
@@ -423,6 +424,9 @@ export default function App() {
       } : {
         tierId: tier.id
       }),
+      gameType: tier.gameType || (tier.id.startsWith('hokm_') ? 'hokm' : 'shelem'),
+      targetRounds: tier.targetRounds,
+      jokerMode: tier.jokerMode,
       title: tier.title,
       entryCoins: tier.currency === 'COINS' ? tier.entryFee : tier.equivalentCoins || 0,
       entryUsdt: tier.currency === 'USDT' ? tier.entryFee : tier.equivalentUsdt || 0,
@@ -546,7 +550,7 @@ export default function App() {
         setRoute('TABLES');
       }} />}
 
-          {route === 'GAME' && <GameTableScreen user={user} mode={gameMode} practiceMode={practiceMode} roomId={activeRoomId} jokerMode={practiceJoker} targetScore={practiceTarget} cardBack={cardBack} tableTheme={tableTheme} onOpenSettings={() => setSettingsOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenRules={() => setRulesOpen(true)} onInspectPlayer={p => setInspectPlayer(p)} onOpenReplay={payload => setReplayPayload(payload)} onOpenCheatReport={tableLabel => setCheatReportTable(tableLabel)} onAccountUpdated={partial => setUser(prev => ({
+          {route === 'GAME' && <GameTableScreen user={user} mode={gameMode} gameType={gameMode === 'live' ? activeRoom?.gameType || activeTier?.gameType || 'shelem' : practiceGameType} practiceMode={practiceMode} roomId={activeRoomId} jokerMode={practiceJoker} targetScore={practiceTarget} cardBack={cardBack} tableTheme={tableTheme} onOpenSettings={() => setSettingsOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenRules={() => setRulesOpen(true)} onInspectPlayer={p => setInspectPlayer(p)} onOpenReplay={payload => setReplayPayload(payload)} onOpenCheatReport={tableLabel => setCheatReportTable(tableLabel)} onAccountUpdated={partial => setUser(prev => ({
         ...prev,
         ...partial
       }))} onLiveMatchEnd={info => void handleLiveMatchEnd(info)} onExit={() => {
@@ -600,10 +604,12 @@ export default function App() {
     }))} />
 
       <PracticeModeModal visible={practiceOpen} onClose={() => setPracticeOpen(false)} onStart={({
+      gameType: nextGameType,
       jokerMode,
       targetScore,
       practiceMode: nextPm
     }) => {
+      setPracticeGameType(nextGameType);
       setPracticeJoker(jokerMode);
       setPracticeTarget(targetScore);
       setPracticeMode(nextPm);

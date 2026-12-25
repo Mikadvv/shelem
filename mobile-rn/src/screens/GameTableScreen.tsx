@@ -1,14 +1,15 @@
 import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, ImageBackground, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { bidLiveMatch, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, sendLiveMatchChat } from '../api/client';
+import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat } from '../api/client';
 import { CardView } from '../components/CardView';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { CardBackId, getAbsoluteAssetUri, getCardBackUri, TABLE_THEME_OPTIONS, TableThemeId, uiAsset } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot, stopSharedRawStream } from '../media/LiveMediaBridge';
+import { HOKM_TARGET_ROUNDS, HOKM_TARGET_TRICKS, chooseHokmAiCard, chooseHokmTrump, dealHokmStages, evaluateHokmHandResult, getHokmLegalCards, isHokmCardPlayable, resolveHokmTrickWinner } from '../game/hokmEngine';
 import { BASE_SUITS, calculateShelemHandScore, chooseAiCard, chooseBotKittyDiscards, dealShelemHands, evaluateHandStrength, generateAceDrawSequence, getCardImpactKind, getCardLabelFa, getKittySize, getLegalCards, getMaxDeckPoints, getTrickLeadSuit, isCardPlayable, resolveTrickWinner, sortHand, SUIT_NAMES_FA, SUIT_TEXT_SYMBOLS, type CardImpactKind, type PlayedCardRecord } from '../game/shelemEngine';
 import { formatCoinsEn, formatUsdt, toFa } from '../theme';
-import type { BaseSuit, Card, LiveMatchView, UserAccount } from '../types';
+import type { BaseSuit, Card, GameType, HokmKotType, LiveMatchView, UserAccount } from '../types';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const STABLE_IMAGE_SOURCES = new Map<string, { uri: string; cache: 'force-cache' }>();
 /**
@@ -38,6 +39,8 @@ export interface RoundHistoryEntry {
   bidderName: string;
   won: boolean;
   wasShelem: boolean;
+  kotType?: HokmKotType;
+  roundsAwarded?: number;
 }
 export interface TrickMoveLogItem {
   trickNumber: number;
@@ -56,6 +59,7 @@ interface GameTableScreenProps {
   mode: 'live' | 'practice';
   practiceMode?: 'online' | 'offline';
   roomId?: string | null;
+  gameType?: GameType;
   jokerMode?: boolean;
   targetScore?: number;
   cardBack?: CardBackId;
@@ -95,7 +99,7 @@ interface GameTableScreenProps {
   }) => void;
   onExit: () => void;
 }
-type LocalPhase = 'ACE_DRAW' | 'DEALING' | 'BIDDING' | 'KITTY_DISCARD' | 'PLAYING' | 'HAND_OVER';
+type LocalPhase = 'ACE_DRAW' | 'DEALING' | 'HOKM_TRUMP' | 'BIDDING' | 'KITTY_DISCARD' | 'PLAYING' | 'HAND_OVER';
 function getSEat_meta(): any[] {
   return [{
   seat: 0,
@@ -234,7 +238,8 @@ function SeatFrame({
   const inner = <View style={{
     width,
     height,
-    position: 'relative'
+    position: 'relative',
+    direction: 'ltr'
   }}>
       {/* Avatar portrait + code-drawn silver / gold frame */}
       <View style={{
@@ -461,7 +466,7 @@ function OpponentCardFan({
   side: 'top' | 'left' | 'right';
   W: number;
 }) {
-  const total = Math.min(Math.max(0, count), 12);
+  const total = Math.min(Math.max(0, count), 13);
   if (total === 0) return null;
   const backUri = getCardBackUri(cardBack);
   const P = W / 756; // Exact web CSS --P: calc(var(--W) / 756)
@@ -474,21 +479,24 @@ function OpponentCardFan({
     top: W * 0.244,
     width: 0,
     height: 0,
-    zIndex: 21
+    zIndex: 21,
+    direction: 'ltr'
   } : side === 'left' ? {
     position: 'absolute',
     left: -W * 0.022,
     top: W * 1.35,
     width: 0,
     height: 0,
-    zIndex: 22
+    zIndex: 22,
+    direction: 'ltr'
   } : {
     position: 'absolute',
     right: -W * 0.022,
     top: W * 1.35,
     width: 0,
     height: 0,
-    zIndex: 22
+    zIndex: 22,
+    direction: 'ltr'
   }}>
       {Array.from({
       length: total
@@ -987,6 +995,7 @@ export function GameTableScreen({
   mode,
   practiceMode = 'online',
   roomId,
+  gameType = 'shelem',
   jokerMode = true,
   targetScore = 500,
   cardBack = 'saltanat',
@@ -1201,7 +1210,17 @@ export function GameTableScreen({
     wasShelem: boolean;
     matchFinished: boolean;
     overallWon: boolean;
+    kotType?: HokmKotType;
+    roundsAwarded?: number;
   } | null>(null);
+  // Hokm practice state
+  const [hakemSeat, setHakemSeat] = useState(0);
+  const [roundsTeamA, setRoundsTeamA] = useState(0);
+  const [roundsTeamB, setRoundsTeamB] = useState(0);
+  const [tieBreakerDismissed, setTieBreakerDismissed] = useState(false);
+  const hokmBatchARef = useRef<[Card[], Card[], Card[], Card[]]>([[], [], [], []]);
+  const hokmBatchBRef = useRef<[Card[], Card[], Card[], Card[]]>([[], [], [], []]);
+  const hokmTrumpBusyRef = useRef(false);
   const isLive = mode === 'live';
   const {
     localDisplayStream,
@@ -1223,7 +1242,9 @@ export function GameTableScreen({
     };
   }, [user.userId]);
   const shouldUseServerBot = !isLive && practiceMode === 'online' && !offlineFallback;
-  const effectiveJoker = isLive ? Boolean(liveMatch?.jokerMode ?? jokerMode) : jokerMode;
+  const isHokm = isLive ? liveMatch?.gameType === 'hokm' : gameType === 'hokm';
+  const hokmTargetRounds = isLive ? liveMatch?.targetRounds || HOKM_TARGET_ROUNDS : HOKM_TARGET_ROUNDS;
+  const effectiveJoker = isHokm ? false : isLive ? Boolean(liveMatch?.jokerMode ?? jokerMode) : jokerMode;
   const maxPoints = getMaxDeckPoints(effectiveJoker);
   const kittySize = getKittySize(effectiveJoker);
   const spawnFly = (target: 's0' | 's1' | 's2' | 's3' | 'kitty') => {
@@ -1290,21 +1311,111 @@ export function GameTableScreen({
       setTurnSeconds(TURN_SECONDS_BID);
     }, cursor + 220);
   };
+  // Hokm Stage 1: Deal 5 cards to each seat starting from Hakem, then ask Hakem to pick trump.
+  const beginHokmDeal5 = (stages: ReturnType<typeof dealHokmStages>, hSeat: number) => {
+    hokmBatchARef.current = stages.batch4A;
+    hokmBatchBRef.current = stages.batch4B;
+    hokmTrumpBusyRef.current = false;
+    setPhase('DEALING');
+    setHakemSeat(hSeat);
+    setBidderSeat(hSeat);
+    setFirstReceiverSeat(hSeat);
+    setDealerSeat((hSeat + 3) % 4);
+    setTurnSeat(hSeat);
+    setHands([[], [], [], []]);
+    setKitty([]);
+    setKittyDealtCount(0);
+    setTrumpSuit(null);
+    const seatTarget = (seat: number): 's0' | 's1' | 's2' | 's3' => seat === 0 ? 's0' : seat === 1 ? 's1' : seat === 2 ? 's2' : 's3';
+    let cursor = 140;
+    const CARD_STEP = 65;
+    const STAGE_GAP = 140;
+    stages.dealOrder.forEach(seat => {
+      const target = seatTarget(seat);
+      const five = stages.initial5[seat];
+      scheduleDealTimer(() => setTurnSeat(seat), cursor);
+      five.forEach((card, idx) => {
+        scheduleDealTimer(() => {
+          spawnFly(target);
+          setHands(prev => {
+            const next: [Card[], Card[], Card[], Card[]] = [prev[0], prev[1], prev[2], prev[3]];
+            next[seat] = seat === 0 ? sortHand([...prev[0], card]) : [...prev[seat], card];
+            return next;
+          });
+        }, cursor + idx * CARD_STEP);
+      });
+      cursor += five.length * CARD_STEP + STAGE_GAP;
+    });
+    scheduleDealTimer(() => {
+      setPhase('HOKM_TRUMP');
+      setTurnSeat(hSeat);
+      setTurnSeconds(TURN_SECONDS_BID);
+    }, cursor + 200);
+  };
+
+  // Hokm Stage 2: After Hakem picks trump suit, deal 2 rounds of 4 cards (13 total per seat).
+  const applyPracticeHokmTrump = (chosenSuit: BaseSuit) => {
+    if (hokmTrumpBusyRef.current || phase !== 'HOKM_TRUMP') return;
+    hokmTrumpBusyRef.current = true;
+    const hSeat = hakemSeat;
+    setTrumpSuit(chosenSuit);
+    setPhase('DEALING');
+    showBubble(hSeat, `حکم: ${SUIT_NAMES_FA[chosenSuit]} ${SUIT_TEXT_SYMBOLS[chosenSuit]}`);
+    const order = [0, 1, 2, 3].map(i => (hSeat + i) % 4);
+    const seatTarget = (seat: number): 's0' | 's1' | 's2' | 's3' => seat === 0 ? 's0' : seat === 1 ? 's1' : seat === 2 ? 's2' : 's3';
+    const batchA = hokmBatchARef.current;
+    const batchB = hokmBatchBRef.current;
+    let cursor = 140;
+    const CARD_STEP = 55;
+    const STAGE_GAP = 100;
+    const dealBatch = (batch: [Card[], Card[], Card[], Card[]]) => {
+      order.forEach(seat => {
+        const target = seatTarget(seat);
+        const cards = batch[seat];
+        cards.forEach((card, idx) => {
+          scheduleDealTimer(() => {
+            spawnFly(target);
+            setHands(prev => {
+              const next: [Card[], Card[], Card[], Card[]] = [prev[0], prev[1], prev[2], prev[3]];
+              next[seat] = seat === 0 ? sortHand([...prev[0], card], chosenSuit) : [...prev[seat], card];
+              return next;
+            });
+          }, cursor + idx * CARD_STEP);
+        });
+        cursor += cards.length * CARD_STEP + STAGE_GAP;
+      });
+    };
+    dealBatch(batchA);
+    dealBatch(batchB);
+    scheduleDealTimer(() => {
+      setHands(prev => [
+        sortHand(prev[0], chosenSuit),
+        sortHand(prev[1], chosenSuit),
+        sortHand(prev[2], chosenSuit),
+        sortHand(prev[3], chosenSuit),
+      ]);
+      setPhase('PLAYING');
+      setTurnSeat(hSeat);
+      setTurnSeconds(TURN_SECONDS_PLAY);
+    }, cursor + 200);
+  };
+
   const startNewHand = (isInitial = false) => {
     clearDealTimers();
     if (trickTimerRef.current) clearTimeout(trickTimerRef.current);
     if (sweepTimerRef.current) clearTimeout(sweepTimerRef.current);
+    hokmTrumpBusyRef.current = false;
     if (!isInitial && handSummary?.matchFinished) {
       setCumulativeA(0);
       setCumulativeB(0);
+      setRoundsTeamA(0);
+      setRoundsTeamB(0);
       setRoundHistory([]);
       setRoundNumber(1);
     } else if (!isInitial) {
       setRoundNumber(r => r + 1);
     }
-    const dealt = dealShelemHands(jokerMode);
     setHands([[], [], [], []]);
-    setKitty(dealt.kitty);
     setKittyDealtCount(0);
     setAceDraws([]);
     setAceWinnerSeat(null);
@@ -1334,6 +1445,46 @@ export function GameTableScreen({
     setHandSummary(null);
     setHandOverSeconds(HAND_OVER_TIMEOUT_SECONDS);
     setNextReadySeats([false, false, false, false]);
+
+    if (isHokm) {
+      setKitty([]);
+      if (isInitial) {
+        const {
+          draws,
+          aceSeat
+        } = generateAceDrawSequence();
+        const stages = dealHokmStages(aceSeat);
+        setPhase('ACE_DRAW');
+        setTurnSeat(0);
+        const FLIP_STEP = 310;
+        draws.forEach((draw, idx) => {
+          scheduleDealTimer(() => {
+            setTurnSeat(draw.seat);
+            spawnFly(draw.seat === 0 ? 's0' : draw.seat === 1 ? 's1' : draw.seat === 2 ? 's2' : 's3');
+            setAceDraws(prev => [...prev.filter(x => x.seat !== draw.seat), draw]);
+            if (draw.isAce) {
+              setAceWinnerSeat(draw.seat);
+              setHakemSeat(draw.seat);
+              showBubble(draw.seat, 'حاکم شدم!');
+            }
+          }, 240 + idx * FLIP_STEP);
+        });
+        const finishDrawMs = 240 + draws.length * FLIP_STEP + 900;
+        scheduleDealTimer(() => {
+          setAceDraws([]);
+          setAceWinnerSeat(null);
+          beginHokmDeal5(stages, aceSeat);
+        }, finishDrawMs);
+      } else {
+        const nextH = !isInitial && handSummary?.matchFinished ? 0 : hakemSeat;
+        const stages = dealHokmStages(nextH);
+        beginHokmDeal5(stages, nextH);
+      }
+      return;
+    }
+
+    const dealt = dealShelemHands(jokerMode);
+    setKitty(dealt.kitty);
     if (isInitial) {
       const {
         draws,
@@ -1410,6 +1561,51 @@ export function GameTableScreen({
       setSelectedDiscardIds([]);
     }
   }, [liveMatch?.phase, selectedDiscardIds.length]);
+
+  // Bot Hokm Trump Selection Loop (Server Pro Bot with Automatic Offline Fallback)
+  useEffect(() => {
+    if (isLive || !isHokm || phase !== 'HOKM_TRUMP') return;
+    if (turnSeat === 0 && !aiTakeover) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      const five = hands[turnSeat];
+      if (!five || five.length === 0) return;
+      let suit: BaseSuit;
+      if (shouldUseServerBot) {
+        try {
+          const res = await requestServerHokmBotTrump({ initial5: five });
+          suit = res.trumpSuit;
+        } catch {
+          setOfflineFallback(true);
+          showTapHint(t("knsc3di"));
+          suit = chooseHokmTrump(five);
+        }
+      } else {
+        suit = chooseHokmTrump(five);
+      }
+      if (!cancelled) applyPracticeHokmTrump(suit);
+    }, 650);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, isHokm, phase, turnSeat, aiTakeover, hands, shouldUseServerBot]);
+
+  const handleLiveHokmTrump = async (suit: BaseSuit) => {
+    if (!roomId || submittingAction) return;
+    setLiveError(null);
+    setSubmittingAction(true);
+    try {
+      const res = await chooseLiveHokmTrump(roomId, suit);
+      setLiveMatch(res.match);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'انتخاب حکم انجام نشد');
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
 
   // Complete Bidding & transition to KITTY_DISCARD (for player) or bot auto-discard
   const finishBidding = async (winnerSeat: number, finalBid: number) => {
@@ -1617,20 +1813,21 @@ export function GameTableScreen({
     showBubble(0, t("kou6tyy"));
   };
 
-  // Play card from any seat (enforces pre-trump joker rule, sets trump on Hakem's first card!)
+  // Play card from any seat (Shelem pre-trump rule OR Hokm strict follow-suit)
   const playCardFromSeat = (seat: number, card: Card) => {
     if (resolvingTrick || phase !== 'PLAYING' || turnSeat !== seat) return;
     const seatHand = hands[seat];
     if (!seatHand || !seatHand.some(c => c.id === card.id)) return;
-    const leadSuit = getTrickLeadSuit(trick, trumpSuit);
-    if (!isCardPlayable(card, seatHand, leadSuit, trumpSuit)) {
+    const leadSuit = isHokm ? trick.length > 0 ? trick[0].card.suit as BaseSuit : null : getTrickLeadSuit(trick, trumpSuit);
+    const legalOk = isHokm ? isHokmCardPlayable(card, seatHand, leadSuit) : isCardPlayable(card, seatHand, leadSuit, trumpSuit);
+    if (!legalOk) {
       if (seat === 0) {
-        showTapHint(trumpSuit === null ? t("k1rwrhu9") : t("k1wwhcrr"));
+        showTapHint(isHokm ? 'باید از خال شروع‌کننده بازی کنید' : trumpSuit === null ? t("k1rwrhu9") : t("k1wwhcrr"));
       }
       return;
     }
     let activeTrump: BaseSuit | null = trumpSuit;
-    const justSetTrump = activeTrump === null && trick.length === 0;
+    const justSetTrump = !isHokm && activeTrump === null && trick.length === 0;
     if (justSetTrump) {
       const firstSuit: BaseSuit = card.suit === 'joker' ? 'spades' : card.suit;
       activeTrump = firstSuit;
@@ -1668,12 +1865,16 @@ export function GameTableScreen({
     }
     setResolvingTrick(true);
     const resolvedTrump: BaseSuit = activeTrump ?? (updatedTrick[0].card.suit !== 'joker' ? updatedTrick[0].card.suit : 'spades');
-    const {
-      winnerSeat,
-      points
-    } = resolveTrickWinner(updatedTrick, resolvedTrump);
+    let winnerSeat = 0;
+    let points = 0;
+    if (isHokm) {
+      winnerSeat = resolveHokmTrickWinner(updatedTrick, resolvedTrump);
+    } else {
+      const r = resolveTrickWinner(updatedTrick, resolvedTrump);
+      winnerSeat = r.winnerSeat;
+      points = r.points;
+    }
     const winnerTeam = getSEat_meta()[winnerSeat].team;
-    const isLastTrick = trickIndex >= 12;
     const newLog: TrickMoveLogItem = {
       trickNumber: trickIndex,
       winnerSeat,
@@ -1706,6 +1907,59 @@ export function GameTableScreen({
       const nextTricksB = tricksTeamB + (winnerTeam === 'B' ? 1 : 0);
       setTricksTeamA(nextTricksA);
       setTricksTeamB(nextTricksB);
+
+      if (isHokm) {
+        const handEnded = nextTricksA >= HOKM_TARGET_TRICKS || nextTricksB >= HOKM_TARGET_TRICKS || trickIndex >= 13;
+        if (handEnded) {
+          const outcome = evaluateHokmHandResult({
+            hakemSeat,
+            tricksTeamA: nextTricksA,
+            tricksTeamB: nextTricksB
+          });
+          const nextRoundsA = roundsTeamA + (outcome.winnerTeam === 'A' ? outcome.roundsAwarded : 0);
+          const nextRoundsB = roundsTeamB + (outcome.winnerTeam === 'B' ? outcome.roundsAwarded : 0);
+          const matchFinished = nextRoundsA >= HOKM_TARGET_ROUNDS || nextRoundsB >= HOKM_TARGET_ROUNDS;
+          setRoundsTeamA(nextRoundsA);
+          setRoundsTeamB(nextRoundsB);
+          setHakemSeat(outcome.nextHakemSeat);
+          setRoundHistory(prev => [...prev, {
+            round: roundNumber,
+            teamAScore: nextTricksA,
+            teamBScore: nextTricksB,
+            deltaA: outcome.winnerTeam === 'A' ? outcome.roundsAwarded : 0,
+            deltaB: outcome.winnerTeam === 'B' ? outcome.roundsAwarded : 0,
+            contractBid: HOKM_TARGET_TRICKS,
+            bidderName: getSEat_meta()[hakemSeat].name,
+            won: outcome.winnerTeam === 'A',
+            wasShelem: false,
+            kotType: outcome.kotType,
+            roundsAwarded: outcome.roundsAwarded
+          }]);
+          setHandSummary({
+            won: outcome.winnerTeam === 'A',
+            myTeamFinal: nextTricksA,
+            oppTeamFinal: nextTricksB,
+            deltaA: outcome.winnerTeam === 'A' ? outcome.roundsAwarded : 0,
+            deltaB: outcome.winnerTeam === 'B' ? outcome.roundsAwarded : 0,
+            wasShelem: false,
+            matchFinished,
+            overallWon: nextRoundsA >= nextRoundsB,
+            kotType: outcome.kotType,
+            roundsAwarded: outcome.roundsAwarded
+          });
+          setPhase('HAND_OVER');
+          onAccountUpdated?.({
+            lastPlayedDate: new Date().toISOString().slice(0, 10)
+          });
+        } else {
+          setTrickIndex(p => p + 1);
+          setTurnSeat(winnerSeat);
+          setTurnSeconds(TURN_SECONDS_PLAY);
+        }
+        return;
+      }
+
+      const isLastTrick = trickIndex >= 12;
       if (isLastTrick) {
         const bidderTeam = bidderSeat !== null ? getSEat_meta()[bidderSeat].team : 'A';
         // برگ‌های دورریخته حکم یک «دستِ از پیش برده» است: امتیاز برگ‌ها + ۵ امتیاز دست
@@ -1768,7 +2022,7 @@ export function GameTableScreen({
     }, 1200);
   };
 
-  // Bot Card Play Loop (Server Pro Bot with Automatic Offline Fallback)
+  // Bot Card Play Loop (Server Pro Bot with Automatic Offline Fallback — Shelem & Hokm)
   useEffect(() => {
     if (isLive || phase !== 'PLAYING' || resolvingTrick) return;
     if (turnSeat === 0 && !aiTakeover) return;
@@ -1777,34 +2031,63 @@ export function GameTableScreen({
       if (cancelled) return;
       const botHand = hands[turnSeat];
       if (!botHand || botHand.length === 0) return;
-      const botContext = {
-        playedHistory,
-        discardedCards,
-        bidderSeat,
-        currentBid,
-        scoreTeamA,
-        scoreTeamB,
-        trickIndex
-      };
       let chosen: Card;
-      if (shouldUseServerBot) {
-        try {
-          const res = await requestServerBotPlayCard({
-            hand: botHand,
-            trick,
-            trumpSuit,
-            seat: turnSeat,
-            jokerMode: effectiveJoker,
-            context: botContext
-          });
-          chosen = res.card;
-        } catch {
-          setOfflineFallback(true);
-          showTapHint(t("knsc3di"));
-          chosen = chooseAiCard(botHand, trick, trumpSuit, turnSeat, effectiveJoker, botContext);
+      if (isHokm) {
+        const activeT: BaseSuit = trumpSuit || 'spades';
+        const hokmCtx = {
+          playedHistory,
+          hakemSeat,
+          tricksTeamA,
+          tricksTeamB,
+          trickIndex
+        };
+        if (shouldUseServerBot) {
+          try {
+            const res = await requestServerHokmBotPlayCard({
+              hand: botHand,
+              trick,
+              trumpSuit: activeT,
+              seat: turnSeat,
+              context: hokmCtx
+            });
+            chosen = res.card;
+          } catch {
+            setOfflineFallback(true);
+            showTapHint(t("knsc3di"));
+            chosen = chooseHokmAiCard(botHand, trick, activeT, turnSeat, hokmCtx);
+          }
+        } else {
+          chosen = chooseHokmAiCard(botHand, trick, activeT, turnSeat, hokmCtx);
         }
       } else {
-        chosen = chooseAiCard(botHand, trick, trumpSuit, turnSeat, effectiveJoker, botContext);
+        const botContext = {
+          playedHistory,
+          discardedCards,
+          bidderSeat,
+          currentBid,
+          scoreTeamA,
+          scoreTeamB,
+          trickIndex
+        };
+        if (shouldUseServerBot) {
+          try {
+            const res = await requestServerBotPlayCard({
+              hand: botHand,
+              trick,
+              trumpSuit,
+              seat: turnSeat,
+              jokerMode: effectiveJoker,
+              context: botContext
+            });
+            chosen = res.card;
+          } catch {
+            setOfflineFallback(true);
+            showTapHint(t("knsc3di"));
+            chosen = chooseAiCard(botHand, trick, trumpSuit, turnSeat, effectiveJoker, botContext);
+          }
+        } else {
+          chosen = chooseAiCard(botHand, trick, trumpSuit, turnSeat, effectiveJoker, botContext);
+        }
       }
       if (!cancelled) {
         playCardFromSeat(turnSeat, chosen);
@@ -1815,12 +2098,12 @@ export function GameTableScreen({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLive, phase, turnSeat, resolvingTrick, aiTakeover, trick, hands, trumpSuit, shouldUseServerBot]);
+  }, [isLive, isHokm, phase, turnSeat, resolvingTrick, aiTakeover, trick, hands, trumpSuit, shouldUseServerBot]);
 
   // Turn countdown timer + smart AI auto-action on timeout
   useEffect(() => {
     if (isLive || resolvingTrick) return;
-    if (phase !== 'BIDDING' && phase !== 'KITTY_DISCARD' && phase !== 'PLAYING') return;
+    if (phase !== 'HOKM_TRUMP' && phase !== 'BIDDING' && phase !== 'KITTY_DISCARD' && phase !== 'PLAYING') return;
     timeoutHandledRef.current = null;
     const interval = setInterval(() => {
       setTurnSeconds(prev => Math.max(0, prev - 1));
@@ -1829,11 +2112,16 @@ export function GameTableScreen({
   }, [isLive, phase, turnSeat, resolvingTrick, trickIndex, currentBid, passedSeats.length]);
   useEffect(() => {
     if (isLive || resolvingTrick || turnSeconds > 0) return;
-    if (phase !== 'BIDDING' && phase !== 'KITTY_DISCARD' && phase !== 'PLAYING') return;
+    if (phase !== 'HOKM_TRUMP' && phase !== 'BIDDING' && phase !== 'KITTY_DISCARD' && phase !== 'PLAYING') return;
     if (turnSeat !== 0 && phase !== 'KITTY_DISCARD') return;
     const turnKey = `${roundNumber}_${phase}_${trickIndex}_${turnSeat}_${currentBid}_${passedSeats.length}`;
     if (timeoutHandledRef.current === turnKey) return;
     timeoutHandledRef.current = turnKey;
+    if (phase === 'HOKM_TRUMP' && turnSeat === 0 && hands[0].length > 0) {
+      const autoSuit = chooseHokmTrump(hands[0]);
+      applyPracticeHokmTrump(autoSuit);
+      return;
+    }
     if (phase === 'BIDDING' && turnSeat === 0) {
       const minRequired = Math.max(100, currentBid + 5);
       const decision = evaluateHandStrength(hands[0], effectiveJoker, {
@@ -1888,15 +2176,23 @@ export function GameTableScreen({
       return;
     }
     if (phase === 'PLAYING' && turnSeat === 0 && hands[0].length > 0) {
-      const chosen = chooseAiCard(hands[0], trick, trumpSuit, 0, effectiveJoker, {
-        playedHistory,
-        discardedCards,
-        bidderSeat,
-        currentBid,
-        scoreTeamA,
-        scoreTeamB,
-        trickIndex
-      });
+      const chosen = isHokm
+        ? chooseHokmAiCard(hands[0], trick, trumpSuit || 'spades', 0, {
+            playedHistory,
+            hakemSeat,
+            tricksTeamA,
+            tricksTeamB,
+            trickIndex
+          })
+        : chooseAiCard(hands[0], trick, trumpSuit, 0, effectiveJoker, {
+            playedHistory,
+            discardedCards,
+            bidderSeat,
+            currentBid,
+            scoreTeamA,
+            scoreTeamB,
+            trickIndex
+          });
       showBubble(0, t("kq6im7d"));
       playCardFromSeat(0, chosen);
     }
@@ -1930,25 +2226,29 @@ export function GameTableScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLive, phase, handOverSeconds, nextReadySeats, handSummary?.matchFinished]);
 
-  // Unified selectors (Live vs Practice)
+  // Unified selectors (Live vs Practice · Shelem vs Hokm)
   const activeTrump = isLive ? liveMatch?.trumpSuit || null : trumpSuit;
   const activeBid = isLive ? liveMatch?.currentBid || 0 : currentBid < 100 ? 0 : currentBid;
   // پایان دست/مسابقه: تجمعی سرور/محلی از قبل امتیاز این دست را شامل می‌شود و نباید دوباره score اضافه شود
   const handOrMatchOver = isLive ? Boolean(liveMatch?.phase === 'HAND_OVER' || liveMatch?.phase === 'MATCH_OVER' || liveMatch?.phase === 'FINISHED') : phase === 'HAND_OVER';
-  const blueTotal = handOrMatchOver ? (isLive ? liveMatch?.myCumulative ?? 0 : cumulativeA) : isLive ? (liveMatch?.myCumulative ?? 0) + (liveMatch?.myScore ?? 0) : cumulativeA + scoreTeamA;
-  const redTotal = handOrMatchOver ? (isLive ? liveMatch?.oppCumulative ?? 0 : cumulativeB) : isLive ? (liveMatch?.oppCumulative ?? 0) + (liveMatch?.oppScore ?? 0) : cumulativeB + scoreTeamB;
+  const blueTotal = isHokm ? (isLive ? liveMatch?.myRounds ?? 0 : roundsTeamA) : handOrMatchOver ? (isLive ? liveMatch?.myCumulative ?? 0 : cumulativeA) : isLive ? (liveMatch?.myCumulative ?? 0) + (liveMatch?.myScore ?? 0) : cumulativeA + scoreTeamA;
+  const redTotal = isHokm ? (isLive ? liveMatch?.oppRounds ?? 0 : roundsTeamB) : handOrMatchOver ? (isLive ? liveMatch?.oppCumulative ?? 0 : cumulativeB) : isLive ? (liveMatch?.oppCumulative ?? 0) + (liveMatch?.oppScore ?? 0) : cumulativeB + scoreTeamB;
+  const myTricksNow = isLive ? liveMatch?.myTricks ?? 0 : tricksTeamA;
+  const oppTricksNow = isLive ? liveMatch?.oppTricks ?? 0 : tricksTeamB;
   const rawMyHand = isLive ? liveMatch?.myHand || [] : hands[0];
   const myHand = useMemo(() => activeTrump ? sortHand(rawMyHand, activeTrump) : rawMyHand, [rawMyHand, activeTrump]);
   const currentTrick = isLive ? liveMatch?.trickCards || [] : trick;
-  const currentLeadSuit = getTrickLeadSuit(currentTrick, activeTrump);
-  const legalIds = new Set(getLegalCards(myHand, currentLeadSuit, activeTrump).map(c => c.id));
+  const currentLeadSuit = isHokm ? (currentTrick.length > 0 ? currentTrick[0].card.suit as BaseSuit : null) : getTrickLeadSuit(currentTrick, activeTrump);
+  const legalIds = new Set((isHokm ? getHokmLegalCards(myHand, currentLeadSuit) : getLegalCards(myHand, currentLeadSuit, activeTrump)).map(c => c.id));
   const myTurn = isLive ? liveMatch?.phase === 'PLAYING' && liveMatch.turnSeat === 0 : phase === 'PLAYING' && turnSeat === 0 && !aiTakeover && !resolvingTrick;
-  const isMyLiveDiscard = Boolean(isLive && liveMatch?.phase === 'KITTY_DISCARD' && liveMatch.bidderSeat === 0);
-  const isMyPracticeDiscard = !isLive && phase === 'KITTY_DISCARD';
+  const isMyLiveDiscard = !isHokm && Boolean(isLive && liveMatch?.phase === 'KITTY_DISCARD' && liveMatch.bidderSeat === 0);
+  const isMyPracticeDiscard = !isHokm && !isLive && phase === 'KITTY_DISCARD';
   const neededDiscards = isLive ? liveMatch?.kittySize ?? kittySize : 0;
   const smartBid = useMemo(() => Math.max(100, evaluateHandStrength(myHand, effectiveJoker).maxBid), [myHand, effectiveJoker]);
-  const showPracticeBid = !isLive && phase === 'BIDDING' && turnSeat === 0 && !aiTakeover;
-  const showLiveBid = Boolean(isLive && liveMatch?.phase === 'BIDDING' && liveMatch.turnSeat === 0);
+  const showPracticeBid = !isHokm && !isLive && phase === 'BIDDING' && turnSeat === 0 && !aiTakeover;
+  const showLiveBid = !isHokm && Boolean(isLive && liveMatch?.phase === 'BIDDING' && liveMatch.turnSeat === 0);
+  const showHokmTrumpPicker = isHokm && (isLive ? liveMatch?.phase === 'HOKM_TRUMP' && liveMatch.turnSeat === 0 : phase === 'HOKM_TRUMP' && turnSeat === 0 && !aiTakeover);
+  const waitingForHokmTrump = isHokm && (isLive ? liveMatch?.phase === 'HOKM_TRUMP' && liveMatch.turnSeat !== 0 : phase === 'HOKM_TRUMP' && turnSeat !== 0);
   const minValidBid = isLive ? Math.max(100, (liveMatch?.currentBid || 95) + 5) : Math.max(100, currentBid + 5);
   const canBidMore = isLive ? (liveMatch?.currentBid || 95) < maxPoints : currentBid < maxPoints;
   const effectiveBid = Math.max(minValidBid, Math.min(maxPoints, isLive ? liveBidDraft : userBidInput));
@@ -2051,7 +2351,7 @@ export function GameTableScreen({
   const handCardW = W * 0.180;
   const handCardH = W * 0.261;
   const activeTurnSeat = isLive ? liveMatch?.turnSeat ?? -1 : turnSeat;
-  const activeBidderSeat = isLive ? liveMatch?.bidderSeat ?? -1 : bidderSeat ?? -1;
+  const activeBidderSeat = isHokm ? (isLive ? liveMatch?.hakemSeat ?? -1 : hakemSeat) : (isLive ? liveMatch?.bidderSeat ?? -1 : bidderSeat ?? -1);
   const activeClockSec = isLive ? liveMatch?.turnSecondsLeft ?? 0 : turnSeconds;
   const trumpIsRed = activeTrump === 'hearts' || activeTrump === 'diamonds';
   const isMatchEnded = !isLive && phase === 'HAND_OVER' && Boolean(handSummary?.matchFinished) || Boolean(isLive && (liveMatch?.phase === 'MATCH_OVER' || liveMatch?.phase === 'FINISHED'));
@@ -2119,7 +2419,7 @@ export function GameTableScreen({
   const centerPivotX = fanTotal > 0 ? 0.5 - (leftMost + rightMost) / 2 : 0.5;
   const basePivotY = 0.132;
   const isAceDrawPhase = !isLive && phase === 'ACE_DRAW';
-  const showKittyFaceDown = !isLive && (phase === 'DEALING' || phase === 'BIDDING') && (phase === 'BIDDING' ? kitty.length : kittyDealtCount) > 0;
+  const showKittyFaceDown = !isHokm && !isLive && (phase === 'DEALING' || phase === 'BIDDING') && (phase === 'BIDDING' ? kitty.length : kittyDealtCount) > 0;
   return <View style={styles.outerRoot}>
       <ImageBackground source={stableImageSource(uiAsset('/ui-t/t-ground.jpg'))} style={[styles.stage, {
       width: W,
@@ -2208,7 +2508,7 @@ export function GameTableScreen({
                 <Text style={[styles.sbTitleTxt, {
                 fontSize: Math.max(8.5, W * 0.0255)
               }]} numberOfLines={1}>
-                  {isLive ? liveMatch?.title || t("k1d7y042") : practiceMode === 'online' && !offlineFallback ? effectiveJoker ? t("kbi0k0") : t("kmkeu0f") : effectiveJoker ? t("k1lx7hjf") : t("kbeblfu")}
+                  {isLive ? liveMatch?.title || t("k1d7y042") : isHokm ? (practiceMode === 'online' && !offlineFallback ? 'حکم آنلاین' : 'حکم آفلاین') : practiceMode === 'online' && !offlineFallback ? effectiveJoker ? t("kbi0k0") : t("kmkeu0f") : effectiveJoker ? t("k1lx7hjf") : t("kbeblfu")}
                 </Text>
               </View>
 
@@ -2216,7 +2516,7 @@ export function GameTableScreen({
                 <Text style={[styles.sbHokmTxt, {
                 fontSize: Math.max(8, W * 0.0235)
               }]} numberOfLines={1}>
-                  {activeBidderSeat >= 0 ? t("kbwynhb", {
+                  {isHokm ? `دست: ${toFa(myTricksNow)}-${toFa(oppTricksNow)} · هدف ${toFa(hokmTargetRounds)} دور` : activeBidderSeat >= 0 ? t("kbwynhb", {
                   a0: toFa(activeBid),
                   a1: toFa(targetScore)
                 }) : t("k1tcdlc9", {
@@ -2229,7 +2529,7 @@ export function GameTableScreen({
                 <View style={styles.sbCell}>
                   <Text style={[styles.sbCap, {
                   fontSize: Math.max(6.8, W * 0.0175)
-                }]}>{t("kiey0oa")}</Text>
+                }]}>{isHokm ? 'دور ما' : t("kiey0oa")}</Text>
                   <Text style={[styles.sbNum, {
                   fontSize: Math.max(9.5, W * 0.025),
                   color: '#7ef3cf'
@@ -2241,7 +2541,7 @@ export function GameTableScreen({
                 <View style={styles.sbCell}>
                   <Text style={[styles.sbCap, {
                   fontSize: Math.max(6.8, W * 0.0175)
-                }]}>{t("k1wxqibt")}</Text>
+                }]}>{isHokm ? 'دور حریف' : t("k1wxqibt")}</Text>
                   <Text style={[styles.sbNum, {
                   fontSize: Math.max(9.5, W * 0.025),
                   color: '#fecdd3'
@@ -2309,6 +2609,14 @@ export function GameTableScreen({
         }]}>
               <Text style={styles.errBannerTxt}>{liveError || tapHint}</Text>
             </View> : null}
+
+          {isLive && liveMatch?.ruleTieBreaker && !tieBreakerDismissed ? <TouchableOpacity onPress={() => setTieBreakerDismissed(true)} activeOpacity={0.85} style={[styles.tieBreakBanner, {
+          top: W * 0.205
+        }]}>
+              <Text style={styles.tieBreakTxt}>
+                تساوی ۲ به ۲ · قرعه تک: {liveMatch.ruleTieBreaker.winnerName} ← {liveMatch.ruleTieBreaker.chosenJokerMode ? 'با جوکر' : 'کلاسیک'} (بستن)
+              </Text>
+            </TouchableOpacity> : null}
 
           {/* ---------------- OPPONENT PARABOLIC CARD-BACK FANS ---------------- */}
           <OpponentCardFan count={isLive ? liveMatch?.handCounts?.[2] ?? 0 : hands[2].length} cardBack={cardBack} side="top" W={W} />
@@ -2497,7 +2805,7 @@ export function GameTableScreen({
           left: W * 0.3553,
           bottom: W * 0.422
         }}>
-            <SeatFrame seatIdx={0} name={user.displayName} level={user.level} avatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} isTurn={myTurn || isMyLiveDiscard || isMyPracticeDiscard || showPracticeBid || showLiveBid} isHakem={activeBidderSeat === 0} isDealer={!isLive && dealerSeat === 0 && (phase === 'DEALING' || phase === 'BIDDING')} bubble={seatBubbles[0]} W={W} onPress={() => inspectSeat(0)} stream={localDisplayStream} camOn={camOn} pingMs={isLive ? liveMatch?.seats?.[0]?.pingMs : undefined} />
+            <SeatFrame seatIdx={0} name={user.displayName} level={user.level} avatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} isTurn={myTurn || isMyLiveDiscard || isMyPracticeDiscard || showPracticeBid || showLiveBid || showHokmTrumpPicker} isHakem={activeBidderSeat === 0} isDealer={!isLive && dealerSeat === 0 && (phase === 'DEALING' || phase === 'BIDDING')} bubble={seatBubbles[0]} W={W} onPress={() => inspectSeat(0)} stream={localDisplayStream} camOn={camOn} pingMs={isLive ? liveMatch?.seats?.[0]?.pingMs : undefined} />
           </View>
 
           {/* ---------------- ARCHED FANNED PLAYER HAND (.hand + .slot) ---------------- */}
@@ -2725,6 +3033,46 @@ export function GameTableScreen({
               </View>
             </View> : null}
 
+          {/* ---------------- HOKM 4-SUIT TRUMP PICKER OVERLAY ---------------- */}
+          {showHokmTrumpPicker ? <View pointerEvents="box-none" style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: W * 0.80,
+          alignItems: 'center',
+          zIndex: 82
+        }}>
+              <View style={[styles.hokmTrumpCard, {
+            width: W * 0.86
+          }]}>
+                <Text style={styles.hokmTrumpTitle}>👑 شما حاکم هستید — حکم را انتخاب کنید</Text>
+                <View style={styles.hokmSuitGrid}>
+                  {BASE_SUITS.map(suit => {
+                const isRed = suit === 'hearts' || suit === 'diamonds';
+                return <TouchableOpacity key={suit} disabled={submittingAction} onPress={() => {
+                  if (isLive) void handleLiveHokmTrump(suit);else applyPracticeHokmTrump(suit);
+                }} style={styles.hokmSuitBtn} activeOpacity={0.85}>
+                        <Text style={[styles.hokmSuitSym, isRed && {
+                    color: '#dc2626'
+                  }]}>{SUIT_TEXT_SYMBOLS[suit]}</Text>
+                        <Text style={styles.hokmSuitLbl}>{SUIT_NAMES_FA[suit]}</Text>
+                      </TouchableOpacity>;
+              })}
+                </View>
+              </View>
+            </View> : waitingForHokmTrump ? <View pointerEvents="none" style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: H * 0.45,
+          alignItems: 'center',
+          zIndex: 70
+        }}>
+              <View style={styles.hokmWaitPill}>
+                <Text style={styles.hokmWaitTxt}>در انتظار انتخاب حکم توسط حاکم...</Text>
+              </View>
+            </View> : null}
+
           {/* ---------------- FLYING GIFT OVERLAY ---------------- */}
           {flyingGift ? <Animated.View pointerEvents="none" style={[styles.flyGift, {
           opacity: giftAnim.interpolate({
@@ -2811,16 +3159,16 @@ export function GameTableScreen({
         <TouchableOpacity activeOpacity={1} onPress={() => setScoreModalOpen(false)} style={styles.modalBackdrop}>
           <View style={styles.resultCard}>
             <Text style={styles.resultTitle}>{t("k102yfzk")}</Text>
-            <Text style={styles.resultSub}>{t("kb1nzxx")}{toFa(blueTotal)}{t("k1qjhceb")}{toFa(redTotal)}
+            <Text style={styles.resultSub}>{isHokm ? `دور ما: ${toFa(blueTotal)} · دور حریف: ${toFa(redTotal)}` : `${t("kb1nzxx")}${toFa(blueTotal)}${t("k1qjhceb")}${toFa(redTotal)}`}
             </Text>
             {roundHistory.length === 0 ? <Text style={styles.resultDelta}>{t("k1enyrm6")}</Text> : <ScrollView style={{
               maxHeight: 220,
               width: '100%'
             }}>
                 {roundHistory.map(r => <View key={r.round} style={styles.histRow}>
-                    <Text style={styles.histPts}>{t("k386jcr")}{toFa(r.deltaA)}{t("kd0nz3f")}{toFa(r.deltaB)}
+                    <Text style={styles.histPts}>{isHokm ? `${toFa(r.teamAScore)}-${toFa(r.teamBScore)} (+${toFa(r.roundsAwarded || 1)} دور)` : `${t("k386jcr")}${toFa(r.deltaA)}${t("kd0nz3f")}${toFa(r.deltaB)}`}
                     </Text>
-                    <Text style={styles.histMeta}>{t("k386uz1")}{toFa(r.round)} ({r.bidderName} · {toFa(r.contractBid)}) {r.wasShelem ? '👑' : ''}
+                    <Text style={styles.histMeta}>{t("k386uz1")}{toFa(r.round)} ({r.bidderName}{isHokm ? (r.kotType === 'separeh_kot' ? ' · سپر کوت!' : r.kotType === 'kot' ? ' · کوت!' : '') : ` · ${toFa(r.contractBid)}`}) {r.wasShelem ? '👑' : ''}
                     </Text>
                   </View>)}
               </ScrollView>}
@@ -2878,12 +3226,20 @@ export function GameTableScreen({
         <View style={styles.modalBackdrop}>
           <View style={styles.resultCard}>
             <Text style={styles.resultTitle}>
-              {isMatchEnded ? isLive ? liveMatch?.winnerIsMe ? t("kcr5icn") : t("k172n09f") : handSummary?.overallWon ? t("kkh5uhj") : t("k172n09f") : handSummary?.wasShelem ? t("k1y4ntu2") : t("k1g0p3v3")}
+              {isMatchEnded ? isLive ? liveMatch?.winnerIsMe ? t("kcr5icn") : t("k172n09f") : handSummary?.overallWon ? t("kkh5uhj") : t("k172n09f") : isHokm ? ((isLive ? liveMatch?.lastHandSummary?.kotType : handSummary?.kotType) === 'separeh_kot' ? '🔥 سپر کوت! (+۳ دور)' : (isLive ? liveMatch?.lastHandSummary?.kotType : handSummary?.kotType) === 'kot' ? '⚡ کوت! (+۲ دور)' : 'پایان این دست حکم') : handSummary?.wasShelem ? t("k1y4ntu2") : t("k1g0p3v3")}
             </Text>
-            <Text style={styles.resultSub}>{t("kb1nzxx")}{toFa(blueTotal)}{t("k1qjhceb")}{toFa(redTotal)}
+            {isHokm && ((isLive ? liveMatch?.lastHandSummary?.kotType : handSummary?.kotType) === 'kot' || (isLive ? liveMatch?.lastHandSummary?.kotType : handSummary?.kotType) === 'separeh_kot') ? <View style={styles.kotBadge}>
+                <Text style={styles.kotBadgeTxt}>
+                  {(isLive ? liveMatch?.lastHandSummary?.kotType : handSummary?.kotType) === 'separeh_kot' ? 'سپر کوت · +۳ دور امتیاز' : 'کوت · +۲ دور امتیاز'}
+                </Text>
+              </View> : null}
+            <Text style={styles.resultSub}>
+              {isHokm ? `دور ما: ${toFa(blueTotal)} از ${toFa(hokmTargetRounds)} · دور حریف: ${toFa(redTotal)}` : `${t("kb1nzxx")}${toFa(blueTotal)}${t("k1qjhceb")}${toFa(redTotal)}`}
             </Text>
-            {!isLive && handSummary ? <Text style={styles.resultDelta}>{t("kr1390a")}{toFa(handSummary.deltaA)}{t("kd0nz3f")}{toFa(handSummary.deltaB)}
-              </Text> : isLive && liveMatch?.lastHandSummary ? <Text style={styles.resultDelta}>{t("k13x8aab")}{toFa(liveMatch.lastHandSummary.myDelta)}{t("kd0nz3f")}{toFa(liveMatch.lastHandSummary.oppDelta)}
+            {!isLive && handSummary ? <Text style={styles.resultDelta}>
+                {isHokm ? `دست‌ها: ما ${toFa(handSummary.myTeamFinal)} - حریف ${toFa(handSummary.oppTeamFinal)} (${handSummary.won ? `+${toFa(handSummary.roundsAwarded || 1)} دور به ما` : `+${toFa(handSummary.roundsAwarded || 1)} دور به حریف`})` : `${t("kr1390a")}${toFa(handSummary.deltaA)}${t("kd0nz3f")}${toFa(handSummary.deltaB)}`}
+              </Text> : isLive && liveMatch?.lastHandSummary ? <Text style={styles.resultDelta}>
+                {isHokm ? `دست‌ها: ما ${toFa(myTricksNow)} - حریف ${toFa(oppTricksNow)} (${liveMatch.lastHandSummary.winnerIsMe ? `+${toFa(liveMatch.lastHandSummary.roundsAwarded || 1)} دور به ما` : `+${toFa(liveMatch.lastHandSummary.roundsAwarded || 1)} دور به حریف`})` : `${t("k13x8aab")}${toFa(liveMatch.lastHandSummary.myDelta)}${t("kd0nz3f")}${toFa(liveMatch.lastHandSummary.oppDelta)}`}
               </Text> : null}
 
             {!isLive && !isMatchEnded ? <>
@@ -2975,12 +3331,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000a14',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    direction: 'ltr'
   },
   stage: {
     position: 'relative',
     overflow: 'hidden',
-    backgroundColor: '#042219'
+    backgroundColor: '#042219',
+    direction: 'ltr'
   },
   full: {
     width: '100%',
@@ -3659,5 +4017,98 @@ const styles = StyleSheet.create({
   },
   disabledCtrl: {
     opacity: 0.36
+  },
+  hokmTrumpCard: {
+    backgroundColor: 'rgba(6, 36, 27, 0.94)',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#d4af37',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.55,
+    shadowRadius: 12,
+    elevation: 10
+  },
+  hokmTrumpTitle: {
+    color: '#fae39c',
+    fontSize: 12.5,
+    fontWeight: '900',
+    textAlign: 'center'
+  },
+  hokmSuitGrid: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 8,
+    justifyContent: 'space-between'
+  },
+  hokmSuitBtn: {
+    flex: 1,
+    backgroundColor: '#fffdf7',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#d4af37',
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2
+  },
+  hokmSuitSym: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#111827',
+    lineHeight: 26
+  },
+  hokmSuitLbl: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#1f2937'
+  },
+  hokmWaitPill: {
+    backgroundColor: 'rgba(6, 36, 27, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.75)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 7
+  },
+  hokmWaitTxt: {
+    color: '#f8e6b4',
+    fontSize: 11.5,
+    fontWeight: '800'
+  },
+  tieBreakBanner: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 62,
+    backgroundColor: 'rgba(120, 63, 4, 0.94)',
+    borderWidth: 1,
+    borderColor: '#facc15',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    maxWidth: '90%'
+  },
+  tieBreakTxt: {
+    color: '#fef3c7',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textAlign: 'center'
+  },
+  kotBadge: {
+    backgroundColor: 'rgba(185, 28, 28, 0.25)',
+    borderWidth: 1,
+    borderColor: '#f87171',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4
+  },
+  kotBadgeTxt: {
+    color: '#fecaca',
+    fontSize: 11.5,
+    fontWeight: '900'
   }
 });

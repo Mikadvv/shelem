@@ -4,6 +4,7 @@ import { resolveAssetUri } from './assetCache';
 import type { BaseSuit, Card, TableTier } from '../types';
 export const OFFICIAL_TABLES: TableTier[] = [{
   id: 'starter_joker',
+  gameType: 'shelem',
   title: t("k1kh485j"),
   subtitle: t("k1tr21m4"),
   currency: 'COINS',
@@ -13,6 +14,7 @@ export const OFFICIAL_TABLES: TableTier[] = [{
   targetScore: 400
 }, {
   id: 'classic_no_joker',
+  gameType: 'shelem',
   title: t("kafkkfu"),
   subtitle: t("k9qr0ci"),
   currency: 'COINS',
@@ -22,6 +24,7 @@ export const OFFICIAL_TABLES: TableTier[] = [{
   targetScore: 650
 }, {
   id: 'pro_joker',
+  gameType: 'shelem',
   title: t("k5uzhvd"),
   subtitle: t("k6fcx34"),
   currency: 'COINS',
@@ -31,6 +34,7 @@ export const OFFICIAL_TABLES: TableTier[] = [{
   targetScore: 900
 }, {
   id: 'shah_heavy',
+  gameType: 'shelem',
   title: t("k1jhj71n"),
   subtitle: t("k10r646r"),
   currency: 'COINS',
@@ -40,6 +44,7 @@ export const OFFICIAL_TABLES: TableTier[] = [{
   targetScore: 1100
 }, {
   id: 'vip_usdt',
+  gameType: 'shelem',
   title: t("khzkjgc"),
   subtitle: t("k17nqn0s"),
   currency: 'USDT',
@@ -47,6 +52,63 @@ export const OFFICIAL_TABLES: TableTier[] = [{
   prizePool: 3.6,
   jokerMode: true,
   targetScore: 1200
+}];
+
+export const OFFICIAL_HOKM_TABLES: TableTier[] = [{
+  id: 'hokm_starter',
+  gameType: 'hokm',
+  title: 'میز مبتدی حکم',
+  subtitle: '۴ نفره · ۷ دست / ۷ دور',
+  currency: 'COINS',
+  entryFee: 5,
+  prizePool: 18,
+  jokerMode: false,
+  targetScore: 7,
+  targetRounds: 7,
+}, {
+  id: 'hokm_classic',
+  gameType: 'hokm',
+  title: 'میز برنز حکم',
+  subtitle: '۴ نفره · کوت و سپر کوت',
+  currency: 'COINS',
+  entryFee: 15,
+  prizePool: 54,
+  jokerMode: false,
+  targetScore: 7,
+  targetRounds: 7,
+}, {
+  id: 'hokm_pro',
+  gameType: 'hokm',
+  title: 'میز نقره‌ای حکم',
+  subtitle: '۴ نفره · حرفه‌ای · ضدتقلب',
+  currency: 'COINS',
+  entryFee: 50,
+  prizePool: 180,
+  jokerMode: false,
+  targetScore: 7,
+  targetRounds: 7,
+}, {
+  id: 'hokm_shah',
+  gameType: 'hokm',
+  title: 'میز طلایی حکم',
+  subtitle: '۴ نفره · دوربین زنده',
+  currency: 'COINS',
+  entryFee: 100,
+  prizePool: 360,
+  jokerMode: false,
+  targetScore: 7,
+  targetRounds: 7,
+}, {
+  id: 'hokm_vip_usdt',
+  gameType: 'hokm',
+  title: 'میز VIP تتر حکم',
+  subtitle: '۴ نفره · جایزه تتری',
+  currency: 'USDT',
+  entryFee: 1,
+  prizePool: 3.6,
+  jokerMode: false,
+  targetScore: 7,
+  targetRounds: 7,
 }];
 const SUIT_FILE: Record<BaseSuit, string> = {
   spades: 'spade',

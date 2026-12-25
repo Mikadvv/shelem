@@ -2,10 +2,10 @@ import { t } from "../i18n";
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { createCustomTable, fetchPublicTables, fetchRoomsSummary, joinCustomTable, type ServerTablePayload } from '../api/client';
-import { OFFICIAL_TABLES, uiAsset } from '../data/tables';
+import { OFFICIAL_HOKM_TABLES, OFFICIAL_TABLES, uiAsset } from '../data/tables';
 import { formatCoins, formatUsdt, toFa } from '../theme';
 import { TwoPieceHeaderFrame } from '../components/TwoPieceHeaderFrame';
-import type { TableTier, TierSummary, TransactionItem, UserAccount } from '../types';
+import type { GameType, TableTier, TierSummary, TransactionItem, UserAccount } from '../types';
 interface TablesScreenProps {
   user: UserAccount;
   onEnterTier: (tier: TableTier) => Promise<void>;
@@ -75,27 +75,33 @@ function serverTableToTier(srv: ServerTablePayload, isHost: boolean, isVip = fal
   const entryFee = defaultCurrency === 'USDT' ? srv.entryUsdt : srv.entryCoins;
   const feeMul = isVip ? 3.96 : 3.6;
   const mediaLabel = srv.mediaMode === 'REQUIRED' ? t("k1d31qh7") : srv.mediaMode === 'OFF' ? t("kmwzp6l") : t("kks513q");
+  const gType: GameType = srv.gameType === 'hokm' ? 'hokm' : 'shelem';
   return {
     id: srv.id,
+    gameType: gType,
+    targetRounds: gType === 'hokm' ? srv.targetRounds || 7 : undefined,
     title: srv.title,
-    subtitle: t("k1l2ke6a", {
-      a0: srv.jokerMode ? t("k1uapk85") : t("k1hwjs0e"),
-      a1: toFa(srv.targetScore),
-      a2: mediaLabel
-    }),
+    subtitle: gType === 'hokm'
+      ? `حکم · ۷ دست / ۷ دور · ${mediaLabel}`
+      : t("k1l2ke6a", {
+          a0: srv.jokerMode ? t("k1uapk85") : t("k1hwjs0e"),
+          a1: toFa(srv.targetScore),
+          a2: mediaLabel
+        }),
     currency: defaultCurrency,
     currencyMode: srv.currencyMode,
     entryFee,
     equivalentCoins: srv.entryCoins,
     equivalentUsdt: srv.entryUsdt,
     prizePool: defaultCurrency === 'USDT' ? Number((srv.entryUsdt * feeMul).toFixed(2)) : Math.round(srv.entryCoins * feeMul),
-    jokerMode: srv.jokerMode,
+    jokerMode: gType === 'hokm' ? false : srv.jokerMode,
     requiresCameraMic: srv.mediaMode === 'REQUIRED',
     mediaMode: srv.mediaMode,
-    targetScore: srv.targetScore,
+    targetScore: gType === 'hokm' ? 7 : srv.targetScore,
     antiCheat: srv.antiCheat,
     inviteCode: srv.inviteCode,
     isHost,
+    isCustom: true,
     isPublic: Boolean(srv.isPublic),
     playersOnline: srv.playersOnline ?? 0,
     maxPlayers: srv.maxPlayers ?? 4,
@@ -117,7 +123,7 @@ export function TablesScreen({
   const [boxWidth, setBoxWidth] = useState(0);
   const rawW = boxWidth > 40 ? boxWidth : win.width > 40 ? win.width : 390;
   const W = Math.min(rawW, 460);
-  const [jokerOnly, setJokerOnly] = useState(true);
+  const [selectedGame, setSelectedGame] = useState<GameType>('shelem');
   const [joinOpen, setJoinOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [codeInput, setCodeInput] = useState('');
@@ -128,6 +134,7 @@ export function TablesScreen({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Custom table form (exact defaults from web)
+  const [customGameType, setCustomGameType] = useState<GameType>('shelem');
   const [customTitle, setCustomTitle] = useState(t("k13t4hq5"));
   const [customMediaMode, setCustomMediaMode] = useState<'OPTIONAL' | 'REQUIRED' | 'OFF'>('OPTIONAL');
   const [customJoker, setCustomJoker] = useState(true);
@@ -158,19 +165,21 @@ export function TablesScreen({
     return () => clearInterval(timer);
   }, []);
   const feeMul = user.isVip ? 3.96 : 3.6;
-  const visibleTiers = OFFICIAL_TABLES.map(t => {
-    const targetScore = getTableTargetScore(t.id, jokerOnly);
-    const live = roomSummary[t.id];
-    const prizePool = t.currency === 'USDT' ? Number((t.entryFee * feeMul).toFixed(2)) : Math.round(t.entryFee * feeMul);
+  const visibleTiers = (selectedGame === 'hokm' ? OFFICIAL_HOKM_TABLES : OFFICIAL_TABLES).map(tItem => {
+    const targetScore = selectedGame === 'hokm' ? 7 : getTableTargetScore(tItem.id, tItem.jokerMode);
+    const live = roomSummary[tItem.id];
+    const prizePool = tItem.currency === 'USDT' ? Number((tItem.entryFee * feeMul).toFixed(2)) : Math.round(tItem.entryFee * feeMul);
     return {
-      ...t,
-      jokerMode: jokerOnly,
+      ...tItem,
+      gameType: selectedGame,
       targetScore,
+      targetRounds: selectedGame === 'hokm' ? 7 : undefined,
       playersOnline: live ? live.players : 0,
-      maxPlayers: t.maxPlayers ?? 4,
+      maxPlayers: tItem.maxPlayers ?? 4,
       prizePool
     };
   });
+  const filteredPublicTables = publicTables.filter(pt => (pt.gameType === 'hokm' ? 'hokm' : 'shelem') === selectedGame);
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(cur => cur === msg ? null : cur), 2800);
@@ -280,10 +289,12 @@ export function TablesScreen({
     setCreatingTable(true);
     try {
       const res = await createCustomTable({
-        title: customTitle.trim() || (customIsPublic ? t("kcnb8os") : t("kdh5d6n")),
+        title: customTitle.trim() || (customGameType === 'hokm' ? (customIsPublic ? 'میز عمومی حکم' : 'میز خصوصی حکم') : (customIsPublic ? t("kcnb8os") : t("kdh5d6n"))),
+        gameType: customGameType,
+        targetRounds: customGameType === 'hokm' ? 7 : undefined,
         mediaMode: customMediaMode,
-        jokerMode: customJoker,
-        targetScore: customTargetScore,
+        jokerMode: customGameType === 'hokm' ? false : customJoker,
+        targetScore: customGameType === 'hokm' ? 7 : customTargetScore,
         currencyMode: customCurrencyMode,
         entryCoins,
         entryUsdt,
@@ -464,7 +475,7 @@ export function TablesScreen({
           height: controlsH,
           position: 'relative'
         }}>
-            {/* .s-tog: Joker / Classic Toggle over s-tog.png */}
+            {/* .s-tog: Shelem / Hokm Toggle over s-tog.png */}
             <View style={{
             position: 'absolute',
             left: togLeft,
@@ -477,24 +488,24 @@ export function TablesScreen({
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
 
-              {/* Left Side: با جوکر (.s-tog-pub: left 0..49.5%, label left 40% width 54%) */}
-              <TouchableOpacity activeOpacity={0.9} onPress={() => setJokerOnly(true)} style={styles.togPubHit}>
+              {/* Left Side: حکم */}
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('hokm')} style={styles.togPubHit}>
                 <View style={styles.togPubLabelBox}>
                   <Text style={[styles.togText, {
                   fontSize: W * 0.039
-                }, jokerOnly ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>{t("kjypfky")}</Text>
+                }, selectedGame === 'hokm' ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>حکم</Text>
                 </View>
-                {jokerOnly && <View style={[styles.togUnderline, styles.togUnderlinePub]} />}
+                {selectedGame === 'hokm' && <View style={[styles.togUnderline, styles.togUnderlinePub]} />}
               </TouchableOpacity>
 
-              {/* Right Side: کلاسیک (.s-tog-priv: left 51.5%..100%, label left 33% width 58%) */}
-              <TouchableOpacity activeOpacity={0.9} onPress={() => setJokerOnly(false)} style={styles.togPrivHit}>
+              {/* Right Side: شلم */}
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('shelem')} style={styles.togPrivHit}>
                 <View style={styles.togPrivLabelBox}>
                   <Text style={[styles.togText, {
                   fontSize: W * 0.039
-                }, !jokerOnly ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>{t("k1myk1t")}</Text>
+                }, selectedGame === 'shelem' ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>شلم</Text>
                 </View>
-                {!jokerOnly && <View style={[styles.togUnderline, styles.togUnderlinePriv]} />}
+                {selectedGame === 'shelem' && <View style={[styles.togUnderline, styles.togUnderlinePriv]} />}
               </TouchableOpacity>
             </View>
 
@@ -595,7 +606,7 @@ export function TablesScreen({
               color: tableScope === 'PUBLIC' ? '#7ef3cf' : 'rgba(217, 199, 155, 0.8)'
             }]}>{t("k9cqx5u")}</Text>
               <View style={styles.scopeCountPill}>
-                <Text style={styles.scopeCountText}>{toFa(publicTables.length)}</Text>
+                <Text style={styles.scopeCountText}>{toFa(filteredPublicTables.length)}</Text>
               </View>
             </TouchableOpacity>
           </View>
@@ -607,12 +618,12 @@ export function TablesScreen({
           alignItems: 'center',
           gap: W * 0.025
         }}>
-            {tableScope === 'OFFICIAL' && publicTables.length > 0 && <TouchableOpacity onPress={() => setTableScope('PUBLIC')} style={[styles.livePublicBanner, {
+            {tableScope === 'OFFICIAL' && filteredPublicTables.length > 0 && <TouchableOpacity onPress={() => setTableScope('PUBLIC')} style={[styles.livePublicBanner, {
             width: rowW
           }]}>
                 <Text style={styles.livePublicCta}>{t("k1ocnn30")}</Text>
                 <Text style={styles.livePublicText} numberOfLines={1}>
-                  🌐 {toFa(publicTables.length)}{t("kc44xz2")}</Text>
+                  🌐 {toFa(filteredPublicTables.length)}{t("kc44xz2")}</Text>
               </TouchableOpacity>}
 
             {tableScope === 'OFFICIAL' ? visibleTiers.map((tier, idx) => {
@@ -638,8 +649,9 @@ export function TablesScreen({
                       <Text style={[styles.rowModeTagText, {
                   fontSize: W * 0.0265
                 }]} numberOfLines={1}>
-                        {jokerOnly ? t("kjypfky") : t("k1myk1t")}{t("k5uu85v")}{toFa(tier.targetScore || 500)}{' '}{t("kzsdvpz")}{feeNote}
-                        {playingNote}
+                        {selectedGame === 'hokm'
+                          ? `حکم · ۷ دست / ۷ دور · ${feeNote}${playingNote}`
+                          : `شلم · رای‌گیری جوکر/کلاسیک · ${feeNote}${playingNote}`}
                       </Text>
                     </View>
 
@@ -702,15 +714,16 @@ export function TablesScreen({
             gap: 8,
             paddingTop: 4
           }}>
-                {publicTables.length === 0 ? <View style={styles.emptyPublicCard}>
+                {filteredPublicTables.length === 0 ? <View style={styles.emptyPublicCard}>
                     <Text style={styles.emptyPublicText}>{t("kht1y5z")}</Text>
                     <TouchableOpacity onPress={() => {
+                setCustomGameType(selectedGame);
                 setCustomIsPublic(true);
                 setCreateOpen(true);
               }} style={styles.createFirstPublicBtn}>
                       <Text style={styles.createFirstPublicText}>{t("k25itoh")}</Text>
                     </TouchableOpacity>
-                  </View> : publicTables.map(srv => {
+                  </View> : filteredPublicTables.map(srv => {
               const tier = serverTableToTier(srv, srv.hostHandle === user.handle, user.isVip);
               const isUsdt = srv.currencyMode === 'USDT';
               const feeLabel = srv.currencyMode === 'EITHER' ? t("k1p10eqg", {
@@ -737,8 +750,9 @@ export function TablesScreen({
                             🌐 {srv.title} {srv.antiCheat ? '🛡️' : ''}
                           </Text>
                           <Text style={styles.publicCardSub} numberOfLines={1}>
-                            {srv.jokerMode ? t("kjypfky") : t("k1myk1t")}{t("k5uu85v")}{toFa(srv.targetScore)}{t("k7w3edw")}{' '}
-                            {srv.hostHandle}
+                            {srv.gameType === 'hokm'
+                              ? `حکم · ۷ دور ${t("k7w3edw")} ${srv.hostHandle}`
+                              : `${srv.jokerMode ? t("kjypfky") : t("k1myk1t")}${t("k5uu85v")}${toFa(srv.targetScore)}${t("k7w3edw")} ${srv.hostHandle}`}
                           </Text>
                           <Text style={styles.publicCardFee} numberOfLines={1}>{t("k9j8n7f")}{feeLabel}{t("k1nli2su")}{prizeLabel} (
                             {user.isVip ? t("k1p3p60m") : t("k3trmzb")}) ·{' '}
@@ -827,31 +841,51 @@ export function TablesScreen({
 
               <Text style={styles.fieldLabel}>{t("k1cbjdw9")}</Text>
               <View style={styles.segRow}>
-                <TouchableOpacity onPress={() => {
-                setCustomJoker(false);
-                setCustomTargetScore(prev => Math.min(prev, 700));
-              }} style={[styles.choiceBtn, !customJoker && styles.choiceBtnOn]}>
-                  <Text style={[styles.choiceText, !customJoker && styles.choiceTextOn]}>{t("k119r685")}</Text>
+                <TouchableOpacity onPress={() => setCustomGameType('hokm')} style={[styles.choiceBtn, customGameType === 'hokm' && styles.choiceBtnOn]}>
+                  <Text style={[styles.choiceText, customGameType === 'hokm' && styles.choiceTextOn]}>حکم (۷ دور)</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => {
-                setCustomJoker(true);
-                setCustomTargetScore(prev => Math.max(prev, 700));
-              }} style={[styles.choiceBtn, customJoker && styles.choiceBtnOn]}>
-                  <Text style={[styles.choiceText, customJoker && styles.choiceTextOn]}>{t("k1uapk85")}</Text>
+                <TouchableOpacity onPress={() => setCustomGameType('shelem')} style={[styles.choiceBtn, customGameType === 'shelem' && styles.choiceBtnOn]}>
+                  <Text style={[styles.choiceText, customGameType === 'shelem' && styles.choiceTextOn]}>شلم</Text>
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.fieldLabel}>{t("k1hzdnz1")}</Text>
-              <View style={styles.chipWrap}>
-                {targetChoices.map(score => {
-                const active = customTargetScore === score;
-                return <TouchableOpacity key={score} onPress={() => setCustomTargetScore(score)} style={[styles.scoreChip, active && styles.scoreChipOn]}>
-                      <Text style={[styles.scoreChipText, active && styles.scoreChipTextOn]}>
-                        {toFa(score)}
-                      </Text>
-                    </TouchableOpacity>;
-              })}
-              </View>
+              {customGameType === 'shelem' ? (
+                <>
+                  <Text style={styles.fieldLabel}>قوانین پیش‌فرض شلم (میزبان قابل تغییر):</Text>
+                  <View style={styles.segRow}>
+                    <TouchableOpacity onPress={() => {
+                    setCustomJoker(false);
+                    setCustomTargetScore(prev => Math.min(prev, 700));
+                  }} style={[styles.choiceBtn, !customJoker && styles.choiceBtnOn]}>
+                      <Text style={[styles.choiceText, !customJoker && styles.choiceTextOn]}>{t("k119r685")}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => {
+                    setCustomJoker(true);
+                    setCustomTargetScore(prev => Math.max(prev, 700));
+                  }} style={[styles.choiceBtn, customJoker && styles.choiceBtnOn]}>
+                      <Text style={[styles.choiceText, customJoker && styles.choiceTextOn]}>{t("k1uapk85")}</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={styles.fieldLabel}>{t("k1hzdnz1")}</Text>
+                  <View style={styles.chipWrap}>
+                    {targetChoices.map(score => {
+                    const active = customTargetScore === score;
+                    return <TouchableOpacity key={score} onPress={() => setCustomTargetScore(score)} style={[styles.scoreChip, active && styles.scoreChipOn]}>
+                          <Text style={[styles.scoreChipText, active && styles.scoreChipTextOn]}>
+                            {toFa(score)}
+                          </Text>
+                        </TouchableOpacity>;
+                  })}
+                  </View>
+                </>
+              ) : (
+                <View style={{ backgroundColor: 'rgba(212,175,55,0.1)', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: 'rgba(212,175,55,0.28)', marginBottom: 8 }}>
+                  <Text style={{ color: '#f5d87d', fontSize: 11, fontWeight: '800', textAlign: 'right' }}>
+                    هدف: ۷ دست / ۷ دور · کوت (+۲) و سپر کوت (+۳)
+                  </Text>
+                </View>
+              )}
 
               <Text style={styles.fieldLabel}>{t("k1iaowhg")}</Text>
               <View style={styles.segRow}>
@@ -993,6 +1027,7 @@ export function TablesScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    direction: 'ltr',
     backgroundColor: '#0a1b2a',
     overflow: 'hidden'
   },
