@@ -581,7 +581,7 @@ export function useCompositedFaceStream(
       return;
     }
 
-    const OUT_SIZE = 320;
+    const OUT_SIZE = 160;
     const outCanvas = document.createElement('canvas');
     outCanvas.width = OUT_SIZE;
     outCanvas.height = OUT_SIZE;
@@ -604,7 +604,7 @@ export function useCompositedFaceStream(
     hiddenVid.srcObject = new MediaStream(liveVideoTracks);
     void hiddenVid.play().catch(() => {});
 
-    const capturedStream = outCanvas.captureStream(24);
+    const capturedStream = outCanvas.captureStream(10);
     const outStream = new MediaStream([
       ...capturedStream.getVideoTracks(),
       ...liveAudioTracks,
@@ -631,6 +631,10 @@ export function useCompositedFaceStream(
     let cropY = 0;
     let cropSize = 0;
     let cropInitialized = false;
+    let smoothEyeCx = 0.5;
+    let smoothEyeCy = 0.42;
+    let smoothEyeDistNorm = 0.22;
+    let hasFaceLock = false;
 
     void getFaceLandmarker().then((lm) => {
       if (!cancelled) landmarker = lm;
@@ -643,7 +647,7 @@ export function useCompositedFaceStream(
       if (cancelled) return;
       rafId = window.requestAnimationFrame(stepLoop);
 
-      if (nowPerf - lastDrawAt < 38) return; // ~25 fps compositor cadence
+      if (nowPerf - lastDrawAt < 95) return; // Strict <= 10 fps compositor cadence
       lastDrawAt = nowPerf;
 
       if (hiddenVid.readyState < 2 || hiddenVid.videoWidth <= 0 || hiddenVid.videoHeight <= 0) {
@@ -751,7 +755,15 @@ export function useCompositedFaceStream(
 
         if (rawCenterX !== null && rawCenterY !== null) {
           lastValidAt = now;
+          hasFaceLock = true;
           setFaceDetected(true);
+          const estEyeCx = rawCenterX;
+          const estEyeCy = clamp(rawCenterY - rawSizeRel * 0.11, 0.08, 0.86);
+          const estEyeDist = clamp(rawSizeRel * 0.39, 0.1, 0.38);
+          smoothEyeCx += (estEyeCx - smoothEyeCx) * 0.32;
+          smoothEyeCy += (estEyeCy - smoothEyeCy) * 0.32;
+          smoothEyeDistNorm += (estEyeDist - smoothEyeDistNorm) * 0.32;
+
           const faceBoxPx = Math.max(minDim * 0.18, rawSizeRel * minDim);
           targetSize = clamp(faceBoxPx * 2.15, minDim * 0.44, minDim);
           targetX = clamp(rawCenterX * vw - targetSize * 0.5, 0, Math.max(0, vw - targetSize));
@@ -759,6 +771,7 @@ export function useCompositedFaceStream(
         } else if (now - lastValidAt < 2000) {
           shouldEase = false;
         } else {
+          hasFaceLock = false;
           setFaceDetected(false);
         }
 
@@ -775,42 +788,55 @@ export function useCompositedFaceStream(
       const safeX = clamp(cropX, 0, Math.max(0, vw - safeSize));
       const safeY = clamp(cropY, 0, Math.max(0, vh - safeSize));
 
-      // Draw mirrored & face-focused square portrait onto compositor canvas
+      // Draw un-mirrored face-focused square portrait onto compositor canvas
+      // (so remote peers see normal orientation while local preview mirrors via CSS)
       outCtx.save();
       outCtx.clearRect(0, 0, OUT_SIZE, OUT_SIZE);
       if (camEnabledRef.current) {
-        outCtx.translate(OUT_SIZE, 0);
-        outCtx.scale(-1, 1);
         outCtx.drawImage(hiddenVid, safeX, safeY, safeSize, safeSize, 0, 0, OUT_SIZE, OUT_SIZE);
       }
       outCtx.restore();
 
-      // Draw AR eyewear filter locked to the cropped face, then mirror identically onto outCtx
-      if (camEnabledRef.current && skin !== 'none' && cachedLandmarks && cachedLandmarks.length >= 468 && arScratchCtx) {
-        const mappedLandmarks: LandmarkPt[] = cachedLandmarks.map((lm) => ({
-          x: (lm.x * vw - safeX) / safeSize,
-          y: (lm.y * vh - safeY) / safeSize,
-          z: lm.z,
-        }));
-        renderFaceArFilter(
-          arScratchCtx,
-          skin,
-          mappedLandmarks,
-          {
-            width: OUT_SIZE,
-            height: OUT_SIZE,
-            videoWidth: OUT_SIZE,
-            videoHeight: OUT_SIZE,
-            objX: 50,
-            objY: 50,
-          },
-          Date.now()
-        );
-        outCtx.save();
-        outCtx.translate(OUT_SIZE, 0);
-        outCtx.scale(-1, 1);
-        outCtx.drawImage(arScratchCanvas, 0, 0);
-        outCtx.restore();
+      // Draw AR eyewear filter locked to the cropped face (MediaPipe landmarks or fallback pose)
+      if (camEnabledRef.current && skin !== 'none' && arScratchCtx) {
+        let mappedLandmarks: LandmarkPt[] | null = null;
+        if (cachedLandmarks && cachedLandmarks.length >= 468) {
+          mappedLandmarks = cachedLandmarks.map((lm) => ({
+            x: (lm.x * vw - safeX) / safeSize,
+            y: (lm.y * vh - safeY) / safeSize,
+            z: lm.z,
+          }));
+        } else if (hasFaceLock) {
+          const ecx = (smoothEyeCx * vw - safeX) / safeSize;
+          const ecy = (smoothEyeCy * vh - safeY) / safeSize;
+          const ed = (smoothEyeDistNorm * minDim) / safeSize;
+          const pts: LandmarkPt[] = new Array(468).fill(null).map(() => ({ x: ecx, y: ecy, z: 0 }));
+          pts[33] = { x: ecx - ed * 0.65, y: ecy, z: 0 };
+          pts[133] = { x: ecx - ed * 0.35, y: ecy, z: 0 };
+          pts[362] = { x: ecx + ed * 0.35, y: ecy, z: 0 };
+          pts[263] = { x: ecx + ed * 0.65, y: ecy, z: 0 };
+          pts[234] = { x: ecx - ed * 1.15, y: ecy + ed * 0.25, z: 0 };
+          pts[454] = { x: ecx + ed * 1.15, y: ecy + ed * 0.25, z: 0 };
+          pts[4] = { x: ecx, y: ecy + ed * 0.45, z: 0 };
+          mappedLandmarks = pts;
+        }
+        if (mappedLandmarks) {
+          renderFaceArFilter(
+            arScratchCtx,
+            skin,
+            mappedLandmarks,
+            {
+              width: OUT_SIZE,
+              height: OUT_SIZE,
+              videoWidth: OUT_SIZE,
+              videoHeight: OUT_SIZE,
+              objX: 50,
+              objY: 50,
+            },
+            Date.now()
+          );
+          outCtx.drawImage(arScratchCanvas, 0, 0);
+        }
       }
     };
 

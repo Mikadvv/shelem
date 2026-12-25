@@ -71,9 +71,9 @@ export function useLiveSeatMedia({
 
   const activeCamOn = Boolean(camOn && rawStream?.getVideoTracks().some((t) => t.readyState === 'live'));
 
-  // Bake smoothed face-centering/zoom and AR eyewear filter directly into canvas stream
+  // Bake smoothed face-centering/zoom and AR eyewear filter directly into stream before publishing (Web + Native Android)
   const { compositedStream } = useCompositedFaceStream(
-    isWeb ? rawStream : null,
+    rawStream,
     activeCamOn,
     activeSkin
   );
@@ -131,7 +131,7 @@ export function useLiveSeatMedia({
             facingMode: 'user',
             width: { ideal: 160, max: 160 },
             height: { ideal: 160, max: 160 },
-            frameRate: { ideal: 10, max: 12 },
+            frameRate: { ideal: 10, max: 10 },
           },
           audio: VOICE_AUDIO_CONSTRAINTS,
         });
@@ -141,7 +141,7 @@ export function useLiveSeatMedia({
             facingMode: 'user',
             width: { ideal: 160, max: 160 },
             height: { ideal: 160, max: 160 },
-            frameRate: { ideal: 10, max: 12 },
+            frameRate: { ideal: 10, max: 10 },
           },
           audio: false,
         });

@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { addFriend, fetchDirectMessages, fetchPublicProfile, matchPhoneContacts, removeFriend, sendDirectMessage, waitForDirectMessages } from '../api/client';
 import { ShelemNative } from '../native/ShelemNative';
@@ -41,6 +41,16 @@ export function FriendsScreen({
   }>>([]);
   const [syncingContacts, setSyncingContacts] = useState(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
+  const msgListRef = useRef<{ scrollToEnd?: (opts?: { animated?: boolean }) => void } | null>(null);
+  const scrollFriendChatToEnd = (animated = true) => {
+    msgListRef.current?.scrollToEnd?.({ animated });
+  };
+
+  useEffect(() => {
+    if (!selectedFriend || loadingChat || messages.length === 0) return;
+    const timer = setTimeout(() => scrollFriendChatToEnd(true), 45);
+    return () => clearTimeout(timer);
+  }, [selectedFriend?.id, loadingChat, messages.length]);
 
   // Load real direct messages when opening a thread
   useEffect(() => {
@@ -250,7 +260,7 @@ export function FriendsScreen({
 
         {loadingChat ? <View style={styles.center}>
             <ActivityIndicator color={COLORS.gold} />
-          </View> : <FlatList data={messages} keyExtractor={item => item.id} contentContainerStyle={styles.msgList} ListEmptyComponent={<Text style={styles.emptyDesc}>{t("k5wcvj5")}</Text>} renderItem={({
+          </View> : <FlatList data={messages} keyExtractor={item => item.id} contentContainerStyle={styles.msgList} {...({ ref: msgListRef, onContentSizeChange: () => scrollFriendChatToEnd(true), onLayout: () => scrollFriendChatToEnd(false) } as Record<string, unknown>)} ListEmptyComponent={<Text style={styles.emptyDesc}>{t("k5wcvj5")}</Text>} renderItem={({
         item
       }) => <View style={[styles.msgBubble, item.fromMe ? styles.msgMine : styles.msgOther]}>
                 <Text style={styles.msgText}>{item.text}</Text>

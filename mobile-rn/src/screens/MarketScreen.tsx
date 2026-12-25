@@ -2,7 +2,8 @@ import { t } from "../i18n";
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { acceptP2POrder, buyMarketSkin, buyVipPackage, cancelP2POrder, createP2POrder, fetchMarketConfig, fetchP2POrders, type MarketConfigResponse, type P2POrderItem, updateActiveSkin } from '../api/client';
-import { CARD_BACK_OPTIONS, uiAsset, VIP_SKINS, type CardBackId } from '../data/tables';
+import { CARD_BACK_OPTIONS, getAbsoluteAssetUri, uiAsset, VIP_SKINS, type CardBackId } from '../data/tables';
+import { SeatMediaSlot, stopSharedRawStream, useLiveSeatMedia } from '../media/LiveMediaBridge';
 import { formatCoins, formatUsdt, toFa } from '../theme';
 import type { TransactionItem, UserAccount, VipSkinId } from '../types';
 interface MarketScreenProps {
@@ -85,6 +86,37 @@ export function MarketScreen({
   const [orderAmount, setOrderAmount] = useState('500');
   const [orderUnitPrice, setOrderUnitPrice] = useState('275');
   const [orderNote, setOrderNote] = useState('');
+  const [previewCamOn, setPreviewCamOn] = useState(false);
+  const [previewSkin, setPreviewSkin] = useState<VipSkinId>(user.activeSkin || 'gold_shades');
+  useEffect(() => {
+    setPreviewSkin(user.activeSkin || 'gold_shades');
+  }, [user.activeSkin]);
+  const previewMedia = useLiveSeatMedia({
+    userId: `${user.userId}_market_preview`,
+    roomId: null,
+    rtcEnabled: false,
+    camOn: previewCamOn,
+    micOn: false,
+    displayName: user.displayName,
+    activeSkin: previewSkin,
+    autoRequest: false
+  });
+  useEffect(() => {
+    return () => {
+      stopSharedRawStream(`${user.userId}_market_preview`);
+    };
+  }, [user.userId]);
+  const togglePreviewCamera = async () => {
+    if (previewCamOn) {
+      setPreviewCamOn(false);
+      stopSharedRawStream(`${user.userId}_market_preview`);
+      return;
+    }
+    const stream = await previewMedia.requestMedia({ wantVideo: true, wantAudio: false });
+    if (stream) {
+      setPreviewCamOn(true);
+    }
+  };
   const showNotice = (text: string, isErr = false) => {
     setMsg(text);
     setMsgErr(isErr);
@@ -130,10 +162,16 @@ export function MarketScreen({
     }
   };
   const buyOrEquipSkin = async (skinId: VipSkinId, skinName: string, isUnlocked: boolean) => {
+    setPreviewSkin(skinId);
     setBusyKey(`skin_${skinId}`);
     setMsg(null);
     try {
       if (isUnlocked) {
+        if (user.isGuest) {
+          onAccountUpdated({ activeSkin: skinId });
+          showNotice(t("k1ieek85", { a0: skinName }));
+          return;
+        }
         const res = await updateActiveSkin({
           activeSkin: skinId
         });
@@ -303,15 +341,38 @@ export function MarketScreen({
               </TouchableOpacity>)}
           </View>
 
-          {/* Eyewear Skins */}
+          {/* Eyewear Skins + Live AR Camera Preview */}
           <Text style={styles.sectionTitle}>{t("k1oc99m1")}</Text>
+          <View style={styles.arPreviewCard}>
+            <View style={styles.arPreviewCircle}>
+              <SeatMediaSlot
+                stream={previewCamOn ? previewMedia.localDisplayStream : null}
+                camOn={previewCamOn}
+                fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')}
+                fallbackAlt={user.displayName}
+                shape="circle"
+                borderRadius={64}
+                muted
+              />
+            </View>
+            <Text style={styles.arPreviewName}>
+              {(skins.find(s => s.id === previewSkin) || skins[0])?.name}
+            </Text>
+            {!previewCamOn ? <Text style={styles.arPreviewHint}>{t("kg_live_eyewear_preview_hint")}</Text> : null}
+            <TouchableOpacity onPress={() => void togglePreviewCamera()} style={previewCamOn ? styles.cancelBtn : styles.tealBtnCompact}>
+              <Text style={previewCamOn ? styles.cancelBtnText : styles.tealBtnText}>
+                {previewCamOn ? t("kg_live_eyewear_cam_off") : t("kg_live_eyewear_cam_on")}
+              </Text>
+            </TouchableOpacity>
+          </View>
           {skins.map(s => {
         const skinId = s.id as VipSkinId;
         const ownedList = user.ownedSkins || ['none', 'gold_shades', 'thug_glasses', 'heart_glasses'];
         const trialValid = Boolean(user.trialSkinExpiresAt && user.trialSkinExpiresAt > Date.now()) && (!user.trialSkinId || user.trialSkinId === skinId);
         const isUnlocked = s.priceCoins === 0 || ownedList.includes(skinId) || Boolean(user.isVip) || trialValid;
         const isActive = (user.activeSkin || 'none') === skinId;
-        return <View key={s.id} style={[styles.card, isActive && styles.cardHighlight]}>
+        const skinEmoji = skinId === 'gold_shades' ? '🕶️' : skinId === 'thug_glasses' ? '👾' : skinId === 'heart_glasses' ? '😍' : skinId === 'cyber_visor' ? '🥽' : '🙂';
+        return <TouchableOpacity key={s.id} activeOpacity={0.9} onPress={() => setPreviewSkin(skinId)} style={[styles.card, isActive && styles.cardHighlight]}>
                 <View style={styles.skinRow}>
                   <TouchableOpacity disabled={Boolean(busyKey) || isActive} onPress={() => void buyOrEquipSkin(skinId, s.name, isUnlocked)} style={isActive ? styles.tealBtnCompact : isUnlocked ? styles.tealBtnCompact : styles.goldBtnCompact}>
                     {busyKey === `skin_${s.id}` ? <ActivityIndicator size="small" color="#2b1803" /> : <Text style={isUnlocked ? styles.tealBtnText : styles.goldBtnText}>
@@ -325,12 +386,12 @@ export function MarketScreen({
               alignItems: 'flex-end'
             }}>
                     <Text style={styles.cardTitle}>
-                      {s.name} {s.vipOnly ? '· VIP' : ''}
+                      {skinEmoji} {s.name} {s.vipOnly ? '· VIP' : ''}
                     </Text>
                     <Text style={styles.cardSub}>{s.description}</Text>
                   </View>
                 </View>
-              </View>;
+              </TouchableOpacity>;
       })}
 
           {/* Card Backs */}
@@ -717,6 +778,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10
+  },
+  arPreviewCard: {
+    borderRadius: 16,
+    backgroundColor: 'rgba(6, 28, 22, 0.96)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(245, 216, 125, 0.45)',
+    padding: 14,
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4
+  },
+  arPreviewCircle: {
+    width: 118,
+    height: 118,
+    borderRadius: 59,
+    borderWidth: 2,
+    borderColor: '#f5d87d',
+    overflow: 'hidden',
+    backgroundColor: '#041812'
+  },
+  arPreviewName: {
+    color: '#f5d87d',
+    fontSize: 13,
+    fontWeight: '900',
+    textAlign: 'center'
+  },
+  arPreviewHint: {
+    color: '#d9c79b',
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 16
   },
   backGrid: {
     flexDirection: 'row',

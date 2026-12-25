@@ -26,6 +26,7 @@ interface ShelemNativeModule {
   pingMs(url: string): Promise<number | null>;
   setSpeakerphoneOn(enabled: boolean): Promise<boolean>;
   resetAudioMode(): Promise<boolean>;
+  setActiveFaceSkin(skin: string): Promise<boolean>;
   pickImage(): Promise<{ dataUrl: string; width: number; height: number }>;
   cropAvatar(options: {
     dataUrl: string;
@@ -147,6 +148,15 @@ export const ShelemNative = {
     if (!native || Platform.OS !== 'android') return;
     try {
       await native.resetAudioMode();
+    } catch {
+      // ignore
+    }
+  },
+  /** Updates the pre-publish native WebRTC AR eyewear skin without restarting camera. */
+  async setActiveFaceSkin(skin: string): Promise<void> {
+    if (!native || Platform.OS !== 'android') return;
+    try {
+      await native.setActiveFaceSkin(skin || 'none');
     } catch {
       // ignore
     }

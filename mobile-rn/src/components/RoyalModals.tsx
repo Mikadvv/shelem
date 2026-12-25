@@ -523,8 +523,30 @@ export function RulesModal({
         <View style={styles.card}>
           <ModalHeader title={t("kzrnkab")} onClose={onClose} />
           <ScrollView style={{
-          maxHeight: 420
+          maxHeight: 430
         }} contentContainerStyle={styles.bodyPad}>
+            {/* Store-compliant Terms & Disclaimer */}
+            <View style={[styles.subPanel, {
+            borderColor: 'rgba(232,198,90,0.55)'
+          }]}>
+              <Text style={styles.ruleTitle}>{t("krule_disc_title")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_disc_1")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_disc_2")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_disc_3")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_disc_4")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_disc_5")}</Text>
+            </View>
+            {/* Privacy & Fair Play */}
+            <View style={[styles.subPanel, {
+            borderColor: 'rgba(45,212,191,0.45)'
+          }]}>
+              <Text style={[styles.ruleTitle, {
+              color: '#7ef3cf'
+            }]}>{t("krule_priv_title")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_priv_1")}</Text>
+              <Text style={styles.ruleItem}>{t("krule_priv_2")}</Text>
+            </View>
+            {/* Classic Card Gameplay Rules */}
             <View style={styles.subPanel}>
               <Text style={styles.ruleTitle}>{t("kvggfym")}</Text>
               <Text style={styles.ruleItem}>{t("k1cty0n")}</Text>
@@ -532,20 +554,13 @@ export function RulesModal({
               <Text style={styles.ruleItem}>{t("k1ge9p19")}</Text>
               <Text style={styles.ruleItem}>{t("k6ux4gc")}</Text>
             </View>
-            <View style={[styles.subPanel, {
-            borderColor: 'rgba(45,212,191,0.45)'
-          }]}>
-              <Text style={[styles.ruleTitle, {
-              color: '#7ef3cf'
-            }]}>{t("k1be3gef")}</Text>
-              <Text style={styles.ruleItem}>{t("k12bvdv7")}</Text>
-              <Text style={styles.ruleItem}>{t("kwd5fxc")}</Text>
-              <Text style={styles.ruleItem}>{t("k1s0vjt1")}</Text>
-            </View>
             <View style={styles.subPanel}>
               <Text style={styles.ruleTitle}>{t("k3nrb7y")}</Text>
               <Text style={styles.ruleItem}>{t("khowxn6")}</Text>
             </View>
+            <TouchableOpacity activeOpacity={0.86} onPress={onClose} style={styles.goldBtn}>
+              <Text style={styles.goldBtnText}>{t("krule_agree_accept")}</Text>
+            </TouchableOpacity>
           </ScrollView>
         </View>
       </View>

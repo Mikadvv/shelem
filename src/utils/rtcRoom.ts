@@ -70,6 +70,80 @@ async function rtcFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+const OPUS_LOW_BW_FMTP =
+  'minptime=10;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=18000;maxplaybackrate=16000;cbr=0';
+
+function tuneSdpForLowBandwidthOpus(sdp: string | undefined): string {
+  if (!sdp) return '';
+  const lines = sdp.split('\r\n');
+  let opusPt: string | null = null;
+  for (const line of lines) {
+    const m = /^a=rtpmap:(\d+)\s+opus\/48000/i.exec(line);
+    if (m) {
+      opusPt = m[1];
+      break;
+    }
+  }
+  const out: string[] = [];
+  let inVideo = false;
+  let videoBpsAdded = false;
+  let opusFmtpSeen = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.startsWith('m=video')) {
+      inVideo = true;
+      videoBpsAdded = false;
+      out.push(line);
+      continue;
+    }
+    if (line.startsWith('m=')) {
+      inVideo = false;
+    }
+    if (inVideo && !videoBpsAdded && line.startsWith('c=')) {
+      out.push(line);
+      out.push('b=AS:95');
+      videoBpsAdded = true;
+      continue;
+    }
+    if (opusPt && line.startsWith(`a=fmtp:${opusPt} `)) {
+      opusFmtpSeen = true;
+      out.push(`a=fmtp:${opusPt} ${OPUS_LOW_BW_FMTP}`);
+      continue;
+    }
+    out.push(line);
+  }
+  if (opusPt && !opusFmtpSeen) {
+    const rtpmapIdx = out.findIndex((l) => l.startsWith(`a=rtpmap:${opusPt} `));
+    if (rtpmapIdx >= 0) {
+      out.splice(rtpmapIdx + 1, 0, `a=fmtp:${opusPt} ${OPUS_LOW_BW_FMTP}`);
+    }
+  }
+  return out.join('\r\n');
+}
+
+async function applyLowBandwidthSenderParams(pc: RTCPeerConnection): Promise<void> {
+  try {
+    const senders = pc.getSenders();
+    for (const sender of senders) {
+      const kind = sender.track?.kind;
+      if (!kind) continue;
+      const params = sender.getParameters() || {};
+      if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      if (kind === 'video') {
+        params.encodings[0].maxBitrate = 90000;
+        params.encodings[0].maxFramerate = 10;
+      } else if (kind === 'audio') {
+        params.encodings[0].maxBitrate = 20000;
+      }
+      await sender.setParameters(params).catch(() => {});
+    }
+  } catch {
+    // ignore unsupported sender parameter fields on older browsers
+  }
+}
+
 export function useRtcRoom(opts: RtcApiOptions): {
   remotes: RtcRemotePeer[];
   status: RtcStatus;
@@ -198,10 +272,12 @@ export function useRtcRoom(opts: RtcApiOptions): {
           }
         }
         const offer = await entry.pc.createOffer();
-        await entry.pc.setLocalDescription(offer);
+        const tunedSdp = tuneSdpForLowBandwidthOpus(offer.sdp);
+        await entry.pc.setLocalDescription({ type: 'offer', sdp: tunedSdp || offer.sdp });
+        await applyLowBandwidthSenderParams(entry.pc);
         await emit(entry.peerId, {
           type: 'offer',
-          sdp: entry.pc.localDescription?.sdp || offer.sdp,
+          sdp: entry.pc.localDescription?.sdp || tunedSdp || offer.sdp,
           camOn: camOnRef.current,
         });
       } catch {
@@ -263,6 +339,7 @@ export function useRtcRoom(opts: RtcApiOptions): {
       pc.onconnectionstatechange = () => {
         if (!cancelled && pc.connectionState === 'connected') {
           setStatus('live');
+          void applyLowBandwidthSenderParams(pc);
           void emit(info.peerId, { type: 'media-state', camOn: camOnRef.current });
         }
       };
@@ -337,10 +414,12 @@ export function useRtcRoom(opts: RtcApiOptions): {
           entry.remoteDescSet = true;
           await drainCandidates(entry);
           const answer = await entry.pc.createAnswer();
-          await entry.pc.setLocalDescription(answer);
+          const tunedSdp = tuneSdpForLowBandwidthOpus(answer.sdp);
+          await entry.pc.setLocalDescription({ type: 'answer', sdp: tunedSdp || answer.sdp });
+          await applyLowBandwidthSenderParams(entry.pc);
           await emit(entry.peerId, {
             type: 'answer',
-            sdp: entry.pc.localDescription?.sdp || answer.sdp,
+            sdp: entry.pc.localDescription?.sdp || tunedSdp || answer.sdp,
             camOn: camOnRef.current,
           });
           publish();
@@ -523,8 +602,9 @@ export function useRtcRoom(opts: RtcApiOptions): {
 
       if (needsOffer && makeOffer) {
         void makeOffer(entry);
-      } else if (emit) {
-        void emit(entry.peerId, { type: 'media-state', camOn: derivedCamOn });
+      } else {
+        void applyLowBandwidthSenderParams(pc);
+        if (emit) void emit(entry.peerId, { type: 'media-state', camOn: derivedCamOn });
       }
     }
   }, [localStream, derivedCamOn]);

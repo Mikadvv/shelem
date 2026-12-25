@@ -41,6 +41,7 @@ class MainApplication : Application(), ReactApplication {
     sharedI18nUtilInstance.allowRTL(this, false)
     sharedI18nUtilInstance.forceRTL(this, false)
     SoLoader.init(this, OpenSourceMergedSoMapping)
+    ShelemFaceProcessorRegistry.ensureRegistered()
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.
       load()

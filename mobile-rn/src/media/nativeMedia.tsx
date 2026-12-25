@@ -12,7 +12,7 @@ const LOW_BW_VIDEO_CONSTRAINTS = {
   facingMode: 'user',
   width: { ideal: 160, max: 160 },
   height: { ideal: 160, max: 160 },
-  frameRate: { ideal: 10, max: 12 },
+  frameRate: { ideal: 10, max: 10 },
 };
 
 const OPUS_LOW_BW_FMTP =
@@ -84,7 +84,7 @@ async function applyLowBandwidthSenderParams(pc: any): Promise<void> {
       }
       if (kind === 'video') {
         params.encodings[0].maxBitrate = 90000;
-        params.encodings[0].maxFramerate = 12;
+        params.encodings[0].maxFramerate = 10;
       } else if (kind === 'audio') {
         params.encodings[0].maxBitrate = 20000;
       }
@@ -148,13 +148,44 @@ export function stopStreamSafely(stream: any): void {
   }
 }
 
+const faceEffectAttachedTracks = new WeakSet<object>();
+
+function ensureNativeFaceProcessorAttached(stream: any): void {
+  try {
+    const tracks = stream?.getVideoTracks?.() || [];
+    for (const tr of tracks) {
+      if (!tr || faceEffectAttachedTracks.has(tr)) continue;
+      faceEffectAttachedTracks.add(tr);
+      if (typeof tr._setVideoEffect === 'function') {
+        tr._setVideoEffect('shelem_face');
+      }
+    }
+  } catch {
+    // ignore on unsupported devices
+  }
+}
+
 export function useCompositedFaceStream(
-  _rawStream: any,
-  _camEnabled: boolean,
-  _activeSkin?: string
+  rawStream: any,
+  camEnabled: boolean,
+  activeSkin?: string
 ): { compositedStream: any; faceDetected: boolean } {
-  // AR face filters are browser-only (MediaPipe); native uses the raw camera stream.
-  return { compositedStream: null, faceDetected: false };
+  const skin = activeSkin || 'none';
+  const hasLiveVideo = Boolean(
+    camEnabled && rawStream?.getVideoTracks?.().some((tr: any) => tr.readyState === 'live')
+  );
+
+  useEffect(() => {
+    void ShelemNative.setActiveFaceSkin(hasLiveVideo ? skin : 'none');
+    if (hasLiveVideo && rawStream) {
+      ensureNativeFaceProcessorAttached(rawStream);
+    }
+  }, [rawStream, hasLiveVideo, skin]);
+
+  return {
+    compositedStream: hasLiveVideo ? rawStream : null,
+    faceDetected: hasLiveVideo,
+  };
 }
 
 /** Requests camera/mic permissions and opens the device camera + microphone. */
@@ -183,6 +214,9 @@ export async function acquireLocalMedia(opts: {
         : false,
       video: wantVideo ? LOW_BW_VIDEO_CONSTRAINTS : false,
     } as any);
+    if (wantVideo && stream) {
+      ensureNativeFaceProcessorAttached(stream);
+    }
     if (wantAudio) {
       void ShelemNative.setSpeakerphoneOn(true);
     }

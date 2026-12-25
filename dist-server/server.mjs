@@ -1870,6 +1870,33 @@ async function startServer() {
       packs
     });
   });
+  app.get("/api/i18n/:appKey/:lang", (req, res) => {
+    const appKey = String(req.params.appKey || "rn").toLowerCase().replace(/[^a-z0-9_-]/g, "") || "rn";
+    const lang = String(req.params.lang || "fa").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    if (!lang) {
+      res.status(400).json({ error: "Invalid language code" });
+      return;
+    }
+    const filePath = path.join(I18N_DIR, `${appKey}.${lang}.json`);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: "Language pack not found", app: appKey, lang });
+      return;
+    }
+    try {
+      const pack = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      const stat = fs.statSync(filePath);
+      res.setHeader("Cache-Control", "no-cache");
+      res.json({
+        schemaVersion: "1.0.0",
+        app: appKey,
+        lang,
+        updatedAt: stat.mtimeMs,
+        pack
+      });
+    } catch {
+      res.status(500).json({ error: "Failed to read language pack" });
+    }
+  });
   const allowedOrigins = new Set(
     String(process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean)
   );
@@ -3962,7 +3989,14 @@ async function startServer() {
     }
     const now = Date.now();
     seat.lastSeenAt = now;
-    seat.ready = Boolean((req.body || {}).ready);
+    const nextReady = Boolean((req.body || {}).ready);
+    const rGameType = room.gameType || (room.tierId.startsWith("hokm_") ? "hokm" : "shelem");
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    if (nextReady && rGameType === "shelem" && !isCustom && !room.ruleVotes?.[account.userId]) {
+      res.status(400).json({ error: "\u0627\u0628\u062A\u062F\u0627 \u0627\u0632 \u0628\u0627\u0644\u0627\u06CC \u0635\u0641\u062D\u0647 \xAB\u0628\u0627 \u062C\u0648\u06A9\u0631\xBB \u06CC\u0627 \xAB\u06A9\u0644\u0627\u0633\u06CC\u06A9\xBB \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    seat.ready = nextReady;
     appendRoomLog(room, {
       userId: account.userId,
       sender: account.displayName,

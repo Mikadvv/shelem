@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Modal, Platform, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { checkSession, declineRoomInvite, enterMatchEscrow, enterRoom, fetchActiveMatch, fetchAppConfig, fetchFriends, fetchNotifications, fetchWalletSummary, loginOrResumeSession, logoutSession, markAllNotificationsRead, markNotificationRead, pingServerMs, restoreAuthToken, settleMatchOnServer, type AppConfigResponse } from './src/api/client';
 import { downloadMissingAssets, type AssetPrepProgress } from './src/data/assetCache';
+import { BootSyncScreen, type SyncStageStatus } from './src/components/BootSyncScreen';
 import { CheatReportModal, CoinFlyOverlay, MatchReplayModal, type PublicPlayerInspectPayload, type ReplayModalPayload, UserProfileModal } from './src/components/ExtraModals';
 import { MenuDrawerModal, NotificationsModal } from './src/components/MenuAndNotifications';
 import { DailyRewardModal, LuckyWheelModal, PracticeModeModal, ReferralModal, RulesModal, SettingsModal, WalletModal } from './src/components/RoyalModals';
@@ -50,6 +51,10 @@ export default function App() {
   useI18n(); // re-render the whole tree when the language changes
   const [booting, setBooting] = useState(true);
   const [assetPrep, setAssetPrep] = useState<(AssetPrepProgress & { error?: string | null }) | null>(null);
+  const [authStatus, setAuthStatus] = useState<SyncStageStatus>('active');
+  const [configStatus, setConfigStatus] = useState<SyncStageStatus>('pending');
+  const [assetStatus, setAssetStatus] = useState<SyncStageStatus>('pending');
+  const [assetsDone, setAssetsDone] = useState(false);
   const assetsReadyRef = useRef(false);
   const sessionReadyRef = useRef(false);
   const skipAssetsRef = useRef(false);
@@ -150,9 +155,12 @@ export default function App() {
   const finishBootIfReady = useCallback(() => {
     if (sessionReadyRef.current && assetsReadyRef.current) setBooting(false);
   }, []);
-  // Boot downloader: fetches the artwork pack once into the local cache,
-  // then the rest of the app renders with instant local images.
+  // Boot & background downloader: fetches the artwork pack once into the local cache.
+  // For new/logged-out users it runs silently behind LoginScreen with a subtle bar;
+  // for returning logged-in users it displays inside the royal BootSyncScreen.
   const runAssetPrep = useCallback(async () => {
+    setAssetsDone(false);
+    setAssetStatus('active');
     setAssetPrep({ done: 0, total: 0, bytes: 0, totalBytes: 0, error: null });
     const res = await downloadMissingAssets({
       onProgress: p => {
@@ -162,10 +170,13 @@ export default function App() {
     }).catch(() => null);
     if (!assetsMountedRef.current) return;
     if (!res || res.error) {
+      setAssetStatus('error');
       setAssetPrep({ done: 0, total: 0, bytes: 0, totalBytes: 0, error: res?.error || 'failed' });
       return;
     }
     setAssetPrep(null);
+    setAssetStatus('done');
+    setAssetsDone(true);
     assetsReadyRef.current = true;
     finishBootIfReady();
   }, [finishBootIfReady]);
@@ -176,23 +187,48 @@ export default function App() {
   const skipAssetPrep = useCallback(() => {
     skipAssetsRef.current = true;
     setAssetPrep(null);
+    setAssetStatus('done');
+    setAssetsDone(true);
     assetsReadyRef.current = true;
     finishBootIfReady();
   }, [finishBootIfReady]);
 
-  // Restore the persisted session on launch (stay logged in across app restarts).
+  // Restore persisted session + sync server config/language packs on launch.
   useEffect(() => {
     let cancelled = false;
     assetsMountedRef.current = true;
     void runAssetPrep();
     (async () => {
-      // Server-driven language packs + owner app config (update prompt, wheel prizes).
-      await loadI18n().catch(() => {});
-      const cfg = await fetchAppConfig().catch(() => null);
-      if (cfg && !cancelled) setAppConfig(cfg);
+      setAuthStatus('active');
+      let hasToken = false;
       try {
         const token = await restoreAuthToken();
-        if (!token) return;
+        hasToken = Boolean(token);
+        if (!hasToken) {
+          // Show LoginScreen immediately while config & assets finish in background!
+          if (!cancelled) {
+            setAuthStatus('done');
+            sessionReadyRef.current = true;
+            setBooting(false);
+          }
+          setConfigStatus('active');
+          await loadI18n().catch(() => {});
+          const cfg = await fetchAppConfig().catch(() => null);
+          if (!cancelled) {
+            if (cfg) setAppConfig(cfg);
+            setConfigStatus('done');
+          }
+          return;
+        }
+        // Returning authenticated user: sync config + session inside BootSyncScreen
+        setConfigStatus('active');
+        const [, cfg] = await Promise.all([
+          loadI18n().catch(() => {}),
+          fetchAppConfig().catch(() => null)
+        ]);
+        if (cfg && !cancelled) setAppConfig(cfg);
+        if (!cancelled) setConfigStatus('done');
+
         const session = await checkSession();
         if (cancelled) return;
         setUser({
@@ -214,11 +250,16 @@ export default function App() {
         }
         setRoute('LOBBY');
       } catch {
-        // expired or invalid token -> clean logout
+        // expired or invalid token -> clean logout to LoginScreen immediately
         await logoutSession().catch(() => {});
+        if (!cancelled) setBooting(false);
       } finally {
-        sessionReadyRef.current = true;
-        finishBootIfReady();
+        if (!cancelled) {
+          setAuthStatus('done');
+          setConfigStatus(prev => (prev === 'done' ? prev : 'done'));
+          sessionReadyRef.current = true;
+          finishBootIfReady();
+        }
       }
     })();
     return () => {
@@ -415,11 +456,15 @@ export default function App() {
       isGuest: false
     });
     setTransactions(res.transactions || []);
+    setAuthStatus('done');
     setRoute('LOBBY');
+    if (!assetsReadyRef.current) setBooting(true);
   };
   const handleGuest = () => {
     setUser(makeGuestAccount());
+    setAuthStatus('done');
     setRoute('LOBBY');
+    if (!assetsReadyRef.current) setBooting(true);
   };
   const handleLogout = async () => {
     await logoutSession();
@@ -509,34 +554,31 @@ export default function App() {
   return <SafeAreaView style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.bgSurface} />
 
-      {booting ? <View style={[styles.root, styles.bootWrap]}>
-          {assetPrep ? <View style={styles.prepBox}>
-              <Text style={styles.prepTitle}>{t('k2asprep0')}</Text>
-              {assetPrep.error ? <>
-                  <Text style={styles.prepErr}>{t('k2asprep5')}</Text>
-                  <TouchableOpacity style={styles.prepBtn} onPress={retryAssetPrep}>
-                    <Text style={styles.prepBtnTxt}>{t('k2asprep4')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.prepSkip} onPress={skipAssetPrep}>
-                    <Text style={styles.prepSkipTxt}>{t('k2asprep3')}</Text>
-                  </TouchableOpacity>
-                </> : <>
-                  <Text style={styles.prepDesc}>{t('k2asprep1')}</Text>
-                  {assetPrep.total > 0 ? <>
-                      <Text style={styles.prepStatus}>{t('k2asprep2', { a0: assetPrep.done, a1: assetPrep.total })}</Text>
-                      <View style={styles.prepBar}>
-                        <View style={[styles.prepBarFill, {
-                  width: `${Math.min(100, Math.round(assetPrep.done / assetPrep.total * 100))}%`
-                }]} />
-                      </View>
-                      <Text style={styles.prepMeta}>{`${Math.min(100, Math.round(assetPrep.done / assetPrep.total * 100))}%  ·  ${(assetPrep.bytes / 1048576).toFixed(1)} MB / ${(assetPrep.totalBytes / 1048576).toFixed(1)} MB`}</Text>
-                      <TouchableOpacity style={styles.prepSkip} onPress={skipAssetPrep}>
-                        <Text style={styles.prepSkipTxt}>{t('k2asprep3')}</Text>
-                      </TouchableOpacity>
-                    </> : <Text style={styles.prepStatus}>{t('k2asprep6')}</Text>}
-                </>}
-            </View> : <ActivityIndicator size="large" color={COLORS.gold} />}
-        </View> : route === 'LOGIN' ? <LoginScreen onLogin={handleLogin} onGuest={handleGuest} /> : <View style={styles.stageShell}>
+      {booting ? (
+        <BootSyncScreen
+          authStatus={authStatus}
+          configStatus={configStatus}
+          assetStatus={assetStatus}
+          assetPrep={assetPrep}
+          onRetryAssets={retryAssetPrep}
+          onSkipAssets={skipAssetPrep}
+        />
+      ) : route === 'LOGIN' ? (
+        <LoginScreen
+          onLogin={handleLogin}
+          onGuest={handleGuest}
+          onOpenRules={() => setRulesOpen(true)}
+          assetSync={
+            !assetsDone && assetPrep
+              ? {
+                  ...assetPrep,
+                  ready: assetsDone,
+                }
+              : null
+          }
+          onRetryAssets={retryAssetPrep}
+        />
+      ) : <View style={styles.stageShell}>
           {inShell && <RoyalShell route={route} user={user} unreadNotifications={unreadNotifs} unreadMessages={unreadMsgs} onNavigate={next => {
         if (next === 'PROFILE') void refreshWallet();
         setRoute(next);

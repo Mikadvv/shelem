@@ -330,7 +330,7 @@ export function LobbyScreen({
                 { fontSize: Math.max(9.5, W * 0.033 * k) },
                 !activeMatch && styles.resumeTextDisabled,
               ]}>
-              ادامه بازی قبلی
+              {t('klobby_resume_title')}
             </Text>
             <Text
               numberOfLines={1}
@@ -340,8 +340,12 @@ export function LobbyScreen({
                 !activeMatch && styles.resumeSubDisabled,
               ]}>
               {activeMatch
-                ? `${activeMatch.gameType === 'hokm' ? 'حکم' : 'شلم'} · دست ${toFa(activeMatch.roundNumber || 1)}${activeMatch.isMyTurn ? ' (نوبت شما)' : ''}`
-                : 'بازی فعالی وجود ندارد'}
+                ? t('klobby_resume_meta', {
+                    a0: activeMatch.gameType === 'hokm' ? t('kgame_hokm') : t('kgame_shelem'),
+                    a1: toFa(activeMatch.roundNumber || 1),
+                    a2: activeMatch.isMyTurn ? t('klobby_resume_turn') : '',
+                  })
+                : t('klobby_resume_none')}
             </Text>
           </View>
         </TouchableOpacity>

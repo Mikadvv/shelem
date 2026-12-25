@@ -1,16 +1,16 @@
 import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, ImageBackground, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat } from '../api/client';
+import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat, updateActiveSkin } from '../api/client';
 import { CardView } from '../components/CardView';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
-import { CardBackId, getAbsoluteAssetUri, getCardBackUri, TABLE_THEME_OPTIONS, TableThemeId, uiAsset } from '../data/tables';
+import { CardBackId, getAbsoluteAssetUri, getCardBackUri, TABLE_THEME_OPTIONS, TableThemeId, uiAsset, VIP_SKINS } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot, stopSharedRawStream } from '../media/LiveMediaBridge';
 import { HOKM_TARGET_ROUNDS, HOKM_TARGET_TRICKS, chooseHokmAiCard, chooseHokmTrump, dealHokmStages, evaluateHokmHandResult, getHokmLegalCards, isHokmCardPlayable, resolveHokmTrickWinner } from '../game/hokmEngine';
 import { BASE_SUITS, calculateShelemHandScore, chooseAiCard, chooseBotKittyDiscards, dealShelemHands, evaluateHandStrength, generateAceDrawSequence, getCardImpactKind, getCardLabelFa, getKittySize, getLegalCards, getMaxDeckPoints, getTrickLeadSuit, isCardPlayable, resolveTrickWinner, sortHand, SUIT_NAMES_FA, SUIT_TEXT_SYMBOLS, type CardImpactKind, type PlayedCardRecord } from '../game/shelemEngine';
 import { formatCoinsEn, formatUsdt, toFa } from '../theme';
-import type { BaseSuit, Card, GameType, HokmKotType, LiveMatchView, UserAccount } from '../types';
+import type { BaseSuit, Card, GameType, HokmKotType, LiveMatchView, UserAccount, VipSkinId } from '../types';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const STABLE_IMAGE_SOURCES = new Map<string, { uri: string; cache: 'force-cache' }>();
 /**
@@ -243,8 +243,7 @@ function SeatFrame({
   const inner = <View style={{
     width,
     height,
-    position: 'relative',
-    direction: 'ltr'
+    position: 'relative'
   }}>
       {/* Avatar portrait + code-drawn silver / gold frame */}
       <View style={{
@@ -492,24 +491,21 @@ function OpponentCardFan({
     top: W * 0.244,
     width: 0,
     height: 0,
-    zIndex: 21,
-    direction: 'ltr'
+    zIndex: 21
   } : side === 'left' ? {
     position: 'absolute',
     left: -W * 0.022,
     top: W * 1.35,
     width: 0,
     height: 0,
-    zIndex: 22,
-    direction: 'ltr'
+    zIndex: 22
   } : {
     position: 'absolute',
     right: -W * 0.022,
     top: W * 1.35,
     width: 0,
     height: 0,
-    zIndex: 22,
-    direction: 'ltr'
+    zIndex: 22
   }}>
       {Array.from({
       length: total
@@ -1242,6 +1238,18 @@ export function GameTableScreen({
       setCamOn(false);
     }
   }, [isLive, mediaAllowed, micOn, camOn]);
+  const activeSkin: VipSkinId = user.activeSkin || 'none';
+  const selectInTableSkin = (skinId: VipSkinId) => {
+    onAccountUpdated?.({ activeSkin: skinId });
+    if (!user.isGuest) {
+      void updateActiveSkin({ activeSkin: skinId }).then(res => {
+        onAccountUpdated?.({
+          activeSkin: res.activeSkin || skinId,
+          ownedSkins: res.ownedSkins
+        });
+      }).catch(() => {});
+    }
+  };
   const {
     localDisplayStream,
     remotePeerByUserId,
@@ -1255,7 +1263,7 @@ export function GameTableScreen({
     camOn: Boolean(mediaAllowed && camOn),
     micOn: Boolean(mediaAllowed && micOn),
     displayName: user.displayName,
-    activeSkin: user.activeSkin || 'none',
+    activeSkin,
     autoRequest: false
   });
   useEffect(() => {
@@ -2874,7 +2882,7 @@ export function GameTableScreen({
 
               <TouchableOpacity onPress={async () => {
               if (isLive && !mediaAllowed) {
-                showTapHint('اجازه دوربین و میکروفون برای این میز فعال نشده است.');
+                showTapHint(t('kwr_media_locked_toast'));
                 return;
               }
               const next = !micOn;
@@ -2895,7 +2903,7 @@ export function GameTableScreen({
 
               <TouchableOpacity onPress={async () => {
               if (isLive && !mediaAllowed) {
-                showTapHint('اجازه دوربین و میکروفون برای این میز فعال نشده است.');
+                showTapHint(t('kwr_media_locked_toast'));
                 return;
               }
               const next = !camOn;
@@ -3137,6 +3145,23 @@ export function GameTableScreen({
         <TouchableOpacity activeOpacity={1} onPress={() => setDrawerOpen(false)} style={styles.drawerBackdrop}>
           <View style={styles.drawerPanel}>
             <Text style={styles.sheetHead}>{t("k1h1aw6s")}</Text>
+            <View style={styles.drawerSkinBox}>
+              <Text style={styles.drawerSkinTitle}>{t("kg_live_eyewear_title")}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.drawerSkinRow}>
+                {VIP_SKINS.filter(skin => {
+                  const owned = user.ownedSkins || ['none', 'gold_shades', 'thug_glasses', 'heart_glasses'];
+                  const trialValid = Boolean(user.trialSkinExpiresAt && user.trialSkinExpiresAt > Date.now()) && (!user.trialSkinId || user.trialSkinId === skin.id);
+                  return skin.priceCoins === 0 || owned.includes(skin.id) || Boolean(user.isVip) || trialValid;
+                }).map(skin => {
+                  const isSelected = activeSkin === skin.id;
+                  return <TouchableOpacity key={skin.id} onPress={() => selectInTableSkin(skin.id)} style={[styles.drawerSkinChip, isSelected && styles.drawerSkinChipOn]}>
+                      <Text style={[styles.drawerSkinChipTxt, isSelected && styles.drawerSkinChipTxtOn]}>
+                        {skin.name}
+                      </Text>
+                    </TouchableOpacity>;
+                })}
+              </ScrollView>
+            </View>
             <TouchableOpacity onPress={() => {
               setDrawerOpen(false);
               setScoreModalOpen(true);
@@ -3363,14 +3388,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000a14',
     alignItems: 'center',
-    justifyContent: 'center',
-    direction: 'ltr'
+    justifyContent: 'center'
   },
   stage: {
     position: 'relative',
     overflow: 'hidden',
-    backgroundColor: '#042219',
-    direction: 'ltr'
+    backgroundColor: '#042219'
   },
   full: {
     width: '100%',
@@ -3864,6 +3887,44 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
     textAlign: 'right'
+  },
+  drawerSkinBox: {
+    backgroundColor: '#051f18',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.35)',
+    padding: 8,
+    gap: 6
+  },
+  drawerSkinTitle: {
+    color: '#f5d87d',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'right'
+  },
+  drawerSkinRow: {
+    flexDirection: 'row',
+    gap: 6
+  },
+  drawerSkinChip: {
+    backgroundColor: '#0c3329',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 9,
+    paddingVertical: 6
+  },
+  drawerSkinChipOn: {
+    backgroundColor: 'rgba(45, 212, 191, 0.22)',
+    borderColor: '#2dd4bf'
+  },
+  drawerSkinChipTxt: {
+    color: '#d9c79b',
+    fontSize: 10.5,
+    fontWeight: '800'
+  },
+  drawerSkinChipTxtOn: {
+    color: '#7ef3cf'
   },
   sheetBackdrop: {
     flex: 1,

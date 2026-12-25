@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { useI18n } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
@@ -7,36 +7,29 @@ import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
 import { getAbsoluteAssetUri, uiAsset } from '../data/tables';
 import { useLiveSeatMedia, SeatMediaSlot } from '../media/LiveMediaBridge';
-import { formatCoins, formatUsdt, toFa } from '../theme';
+import { formatCoins, formatUsdt } from '../theme';
 import type { FriendItem, GameType, RoomView, RuleVoteChoice, TableTier, UserAccount } from '../types';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const READY_TIMEOUT_SECONDS = 20;
-const QUICK_WAITING_PHRASES = ['سلام به همه! 👋', 'بزن بریم شلم!', 'لطفاً تیک وسط میز رو بزنید ✅', 'موفق باشید 👑'];
 const OPPONENT_SLOTS = [{
   relIdx: 1,
   defaultName: 'حریف ۱',
   avatar: '/assets/av-1.jpg',
-  leftPct: 0.842,
-  topPct: 0.418,
-  flyX: 0.845,
-  flyY: 0.414
+  angleDeg: 0
 }, {
   relIdx: 2,
   defaultName: 'یار شما',
   avatar: '/assets/av-2.jpg',
-  leftPct: 0.5,
-  topPct: 0.228,
-  flyX: 0.5,
-  flyY: 0.205
+  angleDeg: -90
 }, {
   relIdx: 3,
   defaultName: 'حریف ۲',
   avatar: '/assets/av-3.jpg',
-  leftPct: 0.158,
-  topPct: 0.418,
-  flyX: 0.155,
-  flyY: 0.414
+  angleDeg: 180
 }];
+const WR_TABLE_RATIO = 712 / 720; // exact aspect ratio of trimmed wr-table.png
+const WR_TABLE_FELT_CX = 0.4993; // measured horizontal felt center inside wr-table.png
+const WR_TABLE_FELT_CY = 0.4792; // measured vertical felt center inside wr-table.png (accounts for 3D bottom rim)
 interface WaitingRoomScreenProps {
   room: RoomView;
   user: UserAccount;
@@ -68,14 +61,17 @@ export function WaitingRoomScreen({
   onInspectPlayer,
   onLeave
 }: WaitingRoomScreenProps) {
+  const { lang, formatDigits, t } = useI18n();
+  const quickWaitingPhrases = [t('kwr_qp_1'), t('kwr_qp_2'), t('kwr_qp_3'), t('kwr_qp_4')];
   const win = useWindowDimensions();
   const [boxSize, setBoxSize] = useState({
     w: 0,
     h: 0
   });
   const rawW = boxSize.w > 40 ? boxSize.w : win.width > 40 ? win.width : 390;
-  const W = Math.min(rawW, 460);
+  const W = Math.min(rawW, 480);
   const H = boxSize.h > 80 ? boxSize.h : win.height > 80 ? win.height : 844;
+  const frameLeft = Math.max(0, (rawW - W) / 2);
   const onRoomUpdatedRef = useRef(onRoomUpdated);
   const onMatchStartedRef = useRef(onMatchStarted);
   onRoomUpdatedRef.current = onRoomUpdated;
@@ -85,6 +81,7 @@ export function WaitingRoomScreen({
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const potPopAnim = useRef(new Animated.Value(1)).current;
   const coinFlyAnim = useRef(new Animated.Value(0)).current;
+  const rulePulseAnim = useRef(new Animated.Value(1)).current;
   const [chatText, setChatText] = useState('');
   const [chatOpen, setChatOpen] = useState(true);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
@@ -156,6 +153,10 @@ export function WaitingRoomScreen({
     time: nowTimeLabel()
   }]);
   const prevMsgCountRef = useRef((room.messages || []).length);
+  const chatScrollRef = useRef<{ scrollToEnd?: (opts?: { animated?: boolean }) => void } | null>(null);
+  const scrollChatToBottom = (animated = true) => {
+    chatScrollRef.current?.scrollToEnd?.({ animated });
+  };
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(cur => cur === msg ? null : cur), 2600);
@@ -235,6 +236,14 @@ export function WaitingRoomScreen({
     }
     prevMsgCountRef.current = count;
   }, [room.messages, chatOpen]);
+
+  // Always auto-scroll chat to latest message when opened or new logs arrive
+  const visibleLogCount = (room.messages && room.messages.length > 0 ? room.messages.length : localLogs.length) + 1;
+  useEffect(() => {
+    if (!chatOpen) return;
+    const timer = setTimeout(() => scrollChatToBottom(true), 45);
+    return () => clearTimeout(timer);
+  }, [chatOpen, visibleLogCount]);
 
   // Cleanup room membership if unmounted without starting match
   useEffect(() => {
@@ -321,8 +330,30 @@ export function WaitingRoomScreen({
       onLeave();
     }
   };
+  const triggerRuleSelectAttention = () => {
+    showToast(t('kwr_select_mode_first'));
+    rulePulseAnim.setValue(1);
+    Animated.sequence([
+      Animated.timing(rulePulseAnim, {
+        toValue: 1.06,
+        duration: 140,
+        easing: Easing.out(Easing.ease),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(rulePulseAnim, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start();
+  };
   const handleToggleReady = async () => {
     if (allFourReady) return;
+    if (!myReady && mustSelectRuleFirst) {
+      triggerRuleSelectAttention();
+      return;
+    }
     try {
       const res = await setRoomReady(room.id, !myReady);
       onRoomUpdated(res.room);
@@ -338,7 +369,7 @@ export function WaitingRoomScreen({
       const res = await setRoomRule(room.id, nextJoker);
       onRoomUpdated(res.room);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تغییر حالت بازی ناموفق بود.');
+      showToast(err instanceof Error ? err.message : t('kwr_err_rule'));
     } finally {
       setRuleBusy(false);
     }
@@ -350,7 +381,7 @@ export function WaitingRoomScreen({
       const res = await voteRoomRule(room.id, choice);
       onRoomUpdated(res.room);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'ثبت رای ناموفق بود.');
+      showToast(err instanceof Error ? err.message : t('kwr_err_vote'));
     } finally {
       setRuleBusy(false);
     }
@@ -358,7 +389,7 @@ export function WaitingRoomScreen({
   const handleToggleMediaPermission = async () => {
     if (mediaPermBusy) return;
     if (isCustomRoom && !isRoomHost) {
-      showToast('اجازه دوربین و میکروفون این میز فقط توسط میزبان تنظیم می‌شود.');
+      showToast(t('kwr_media_host_toast'));
       return;
     }
     const currentVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
@@ -367,7 +398,7 @@ export function WaitingRoomScreen({
       const res = await setRoomMediaPermission(room.id, !currentVote);
       onRoomUpdated(res.room);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تغییر مجوز مدیا ناموفق بود.');
+      showToast(err instanceof Error ? err.message : t('kwr_err_media'));
     } finally {
       setMediaPermBusy(false);
     }
@@ -522,56 +553,6 @@ export function WaitingRoomScreen({
     }
   };
 
-  // Logs list: prefer live server room.messages when populated, fallback to localLogs
-  const logs: LocalLogEntry[] = room.messages && room.messages.length > 0 ? room.messages.map(m => ({
-    id: m.id,
-    kind: m.kind,
-    sender: m.sender,
-    text: m.text,
-    time: m.time
-  })) : localLogs;
-
-  // Derived tier/room info matching web header lines 853-882
-  const currency = tier?.currency || room.currency || 'COINS';
-  const entryFee = tier?.entryFee ?? (currency === 'USDT' ? room.entryUsdt : room.entryCoins);
-  const targetScore = tier?.targetScore ?? room.targetScore ?? 500;
-  const titleShort = (tier?.title || room.title || t("krctidx")).split('-')[0].trim();
-  const subShort = tier?.subtitle?.split('·')[0].trim() || (room.isPrivate ? t("k1ei8xmc") : t("kjd7gu0"));
-  const antiCheatActive = Boolean(tier?.antiCheat ?? room.antiCheat);
-  const totalPot = entryFee * 4;
-  const totalPotLabel = entryFee <= 0 ? t("k1tkaix1") : currency === 'USDT' ? `${formatUsdt(totalPot)} ₮` : formatCoins(totalPot);
-  const headerStatusTitle = allFourReady ? t("kss7ng3") : isFourJoined ? t("kp7jzb1") : t("k19am6ex");
-
-  // Exact Web CSS Geometry (--W scaled)
-  const hdrH = W * (196 / 864);
-  const trayH = W * 0.1265;
-  const stageTop = W * 0.042;
-  const stageH = W * 1.77778;
-
-  // Clamp logbox top smoothly only on very short screens so chat remains usable
-  const logBottom = W * 0.145;
-  const naturalLogTop = W * 1.365;
-  const minLogH = Math.min(104, H * 0.16);
-  const logTop = Math.min(naturalLogTop, Math.max(W * 1.18, H - logBottom - minLogH));
-  const toggleTop = logTop - W * 0.06;
-
-  // Seat dimensions matching CSS
-  const seatBoxW = W * 0.258;
-  const seatBoxH = W * 0.266;
-  const seatRingSize = W * 0.232;
-  const searchCircleSize = W * 0.168;
-  const plateW = W * 0.255;
-  const plateH = plateW * (91 / 356);
-  const meBoxW = W * 0.262;
-  const meBoxH = W * 0.278;
-  const meRingSize = W * 0.242;
-  const compassSize = W * 0.48;
-  const compassH = compassSize * (362 / 365);
-  const centerBtnW = allFourReady ? W * 0.24 : W * 0.19;
-  const centerBtnH = centerBtnW * (133 / 130);
-  // Explicit pixel square radii so Poco/MIUI HyperOS never renders circular pot/ring as a square.
-  const centerDiscSize = Math.round(Math.min(centerBtnW, centerBtnH) * 0.72);
-  const centerRingSize = Math.round(Math.max(centerBtnW, centerBtnH) + 4);
   const roomGameType: GameType =
     room.gameType || tier?.gameType || (room.tierId?.startsWith('hokm_') ? 'hokm' : 'shelem');
   const isCustomRoom = Boolean(
@@ -584,10 +565,136 @@ export function WaitingRoomScreen({
   const isMajorityConflict =
     Boolean(lockedRule) && (myRuleVote ? myRuleVote !== lockedRule : true);
   const isVoteTie = voteCounts.joker === 2 && voteCounts.classic === 2;
+  const mustSelectRuleFirst = roomGameType === 'shelem' && !isCustomRoom && !myRuleVote;
   const mediaConsentCount = room.mediaConsentCount ?? 0;
   const mediaRequiredCount = room.mediaRequiredCount ?? joinedCount;
   const myMediaVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
   const mediaLockDisabled = isCustomRoom && !isRoomHost;
+
+  // Always show a clear localized guide as the first message in chat
+  const guideText =
+    roomGameType === 'hokm'
+      ? t('kwr_guide_hokm')
+      : isCustomRoom
+        ? t('kwr_guide_shelem_custom')
+        : t('kwr_guide_shelem_official');
+  const baseLogs: LocalLogEntry[] =
+    room.messages && room.messages.length > 0
+      ? room.messages.map(m => ({
+          id: m.id,
+          kind: m.kind,
+          sender: m.sender,
+          text: m.text,
+          time: m.time
+        }))
+      : localLogs;
+  const logs: LocalLogEntry[] = [
+    {
+      id: 'sys_guide_rules',
+      kind: 'rule',
+      text: guideText,
+      time: ''
+    },
+    ...baseLogs
+  ];
+
+  // Derived tier/room info matching web header lines 853-882
+  const currency = tier?.currency || room.currency || 'COINS';
+  const entryFee = tier?.entryFee ?? (currency === 'USDT' ? room.entryUsdt : room.entryCoins);
+  const targetScore = tier?.targetScore ?? room.targetScore ?? 500;
+  const titleShort = (tier?.title || room.title || t("krctidx")).split('-')[0].trim();
+  const subShort = tier?.subtitle?.split('·')[0].trim() || (room.isPrivate ? t("k1ei8xmc") : t("kjd7gu0"));
+  const antiCheatActive = Boolean(tier?.antiCheat ?? room.antiCheat);
+  const totalPot = entryFee * 4;
+  const totalPotLabel = entryFee <= 0 ? t("k1tkaix1") : currency === 'USDT' ? `${formatDigits(formatUsdt(totalPot))} ₮` : formatDigits(formatCoins(totalPot));
+  const headerStatusTitle = allFourReady ? t("kss7ng3") : isFourJoined ? t("kp7jzb1") : t("k19am6ex");
+
+  // Responsive Geometry — bigger table (90% max width), compact [Joker]-[RoundedSquareCam]-[Classic] bar + meter, taller chat under profile pill
+  const hdrH = Math.round(W * (196 / 864));
+  const trayH = Math.round(W * 0.1265);
+  const ruleBarTop = hdrH + 3;
+  const barInnerW = W - 20;
+  const togBtnW = Math.min(Math.round(W * 0.335), Math.floor((barInnerW - 56) / 2));
+  const togBtnH = Math.max(32, Math.round(togBtnW * (77 / 286)));
+  const camMedSize = togBtnH;
+  const camCornerRadius = Math.round(camMedSize * 0.25);
+  const hasVoteMeter = roomGameType === 'shelem' && !isCustomRoom;
+  const ruleBarH = togBtnH + (hasVoteMeter ? 14 : 2);
+  const tableBandTop = ruleBarTop + ruleBarH + 3;
+
+  const logBottom = Math.round(trayH + 5);
+  const minLogH = Math.max(98, Math.round(H * 0.192));
+  const toggleBtnH = Math.max(22, Math.round(W * 0.06));
+  const maxContentBottom = H - logBottom - minLogH - toggleBtnH - 6;
+  const availTableBandH = Math.max(185, maxContentBottom - tableBandTop);
+
+  // Seat dimensions scaled gently from W and clamped when vertical space is tight
+  const seatScale = Math.min(1, availTableBandH / (W * 0.92));
+  const seatBoxW = Math.round(W * 0.228 * Math.max(0.75, seatScale));
+  const seatBoxH = Math.round(seatBoxW * 1.02);
+  const seatRingSize = Math.round(seatBoxW * 0.9);
+  const searchCircleSize = Math.round(seatBoxW * 0.68);
+  const plateW = Math.round(seatBoxW * 1.02);
+  const plateH = Math.round(plateW * (91 / 356));
+  const meBoxW = Math.round(seatBoxW * 1.04);
+  const meBoxH = Math.round(meBoxW * 1.04);
+  const meRingSize = Math.round(meBoxW * 0.92);
+  const mePillExtra = Math.round(W * 0.048);
+
+  // Larger round table (up to 90% of W) pushed higher inside tableBandTop
+  const maxTableWByWidth = W * 0.90;
+  const maxTableHByBand = Math.max(156, availTableBandH - seatBoxH * 0.28 - meBoxH * 0.46);
+  const tableH = Math.round(Math.min(maxTableHByBand, maxTableWByWidth / WR_TABLE_RATIO));
+  const tableW = Math.round(tableH * WR_TABLE_RATIO);
+  const topPad = Math.max(
+    seatBoxH * 0.34,
+    Math.round((availTableBandH - tableH - seatBoxH * 0.34 - meBoxH * 0.46) * 0.26 + seatBoxH * 0.34)
+  );
+  const tableLeft = Math.round(frameLeft + (W - tableW) / 2);
+  const tableTop = Math.round(tableBandTop + topPad);
+
+  // True green felt center in screen coordinates (accounts for subtle 3D bottom wooden edge)
+  const feltCenterX = Math.round(tableLeft + tableW * WR_TABLE_FELT_CX);
+  const feltCenterY = Math.round(tableTop + tableH * WR_TABLE_FELT_CY);
+
+  // Seat center coordinates anchored strictly to the golden/wooden rim of wr-table.png
+  const getSeatCenter = (relIdx: number): { x: number; y: number } => {
+    const padX = seatBoxW * 0.54;
+    if (relIdx === 1) {
+      return {
+        x: Math.min(frameLeft + W - padX, feltCenterX + tableW * 0.445),
+        y: feltCenterY
+      };
+    }
+    if (relIdx === 3) {
+      return {
+        x: Math.max(frameLeft + padX, feltCenterX - tableW * 0.445),
+        y: feltCenterY
+      };
+    }
+    if (relIdx === 2) {
+      return {
+        x: feltCenterX,
+        y: Math.max(tableBandTop + seatBoxH * 0.42, tableTop + tableH * 0.07)
+      };
+    }
+    return {
+      x: feltCenterX,
+      y: Math.min(maxContentBottom - (meBoxH + mePillExtra) / 2, tableTop + tableH * 0.91)
+    };
+  };
+  const mySeatCenter = getSeatCenter(0);
+  const mySeatBottom = Math.round(mySeatCenter.y + (meBoxH + mePillExtra) / 2);
+  const toggleTop = Math.round(mySeatBottom - 6);
+  const logTop = Math.round(mySeatBottom + 10);
+
+  const compassSize = Math.round(tableW * 0.56);
+  const compassH = Math.round(compassSize * (362 / 365));
+  const centerBtnW = Math.round(allFourReady ? tableW * 0.30 : tableW * 0.24);
+  const centerBtnH = Math.round(centerBtnW * (133 / 130));
+  // Explicit pixel square radii so Poco/MIUI HyperOS never renders circular pot/ring as a square.
+  const centerDiscSize = Math.round(Math.min(centerBtnW, centerBtnH) * 0.72);
+  const centerRingSize = Math.round(Math.max(centerBtnW, centerBtnH) + 4);
   const spinDeg = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg']
@@ -616,11 +723,26 @@ export function WaitingRoomScreen({
       }
     }
   }}>
+      {/* Full-bleed Waiting Room Background (wr-bg.jpg) — never stretches or distorts */}
+      <Image source={{
+        uri: uiAsset('/ui-m/wr-bg.jpg'),
+        cache: 'force-cache'
+      }} style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        width: '100%',
+        height: '100%'
+      }} resizeMode="cover" />
+
       {/* Top Layered Header (.m-tophdr: 864x196) */}
       <View style={[styles.topHdr, {
-      width: W,
-      height: hdrH
-    }]}>
+        left: frameLeft,
+        width: W,
+        height: hdrH
+      }]}>
         <Image source={{
         uri: uiAsset('/ui-m/m2-header.png'),
         cache: 'force-cache'
@@ -701,10 +823,10 @@ export function WaitingRoomScreen({
           <Text style={[styles.hdrSubText, {
           fontSize: W * 0.024
         }]} numberOfLines={1}>{t("k9j8n7f")}{' '}
-            {currency === 'USDT' ? `${toFa(entryFee.toFixed(2))} ₮` : t("k199eqa9", {
-            a0: toFa(entryFee)
-          })}{roomGameType === 'hokm' ? ' · ۷ دور' : `${t("k1wmxwjh")}${toFa(targetScore)}`}
-            {antiCheatActive ? t("khrthf0") : ''} · {toFa(readyCount)}/{toFa(4)}{t("kcivj5s")}{' '}
+            {currency === 'USDT' ? `${formatDigits(entryFee.toFixed(2))} ₮` : t("k199eqa9", {
+            a0: formatDigits(entryFee)
+          })}{roomGameType === 'hokm' ? t('kwr_hokm_sub_rounds') : `${t("k1wmxwjh")}${formatDigits(targetScore)}`}
+            {antiCheatActive ? t("khrthf0") : ''} · {formatDigits(readyCount)}/{formatDigits(4)}{t("kcivj5s")}{' '}
           </Text>
         </View>
 
@@ -720,20 +842,26 @@ export function WaitingRoomScreen({
         </TouchableOpacity>
       </View>
 
-      {/* .m-ground-stage (width W, height W * 1.77778, marginTop W * 0.042) */}
-      <View style={{
-      position: 'relative',
-      marginTop: stageTop,
-      width: W,
-      height: stageH
-    }}>
+      {/* Aspect-locked Round Table Layer (wr-table.png) — preserves exact circular shape on all devices */}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: tableLeft,
+          top: tableTop,
+          width: tableW,
+          height: tableH,
+          zIndex: 2
+        }}
+      >
         <Image source={{
-        uri: uiAsset('/ui-m/m2-ground.jpg'),
-        cache: 'force-cache'
-      }} style={styles.full} resizeMode="stretch" />
+          uri: uiAsset('/ui-m/wr-table.png'),
+          cache: 'force-cache'
+        }} style={styles.full} resizeMode="contain" />
+      </View>
 
         {/* Optional Live Cam Status Pill matching Web .m-cam-pill */}
-        {tier?.requiresCameraMic && <View style={styles.camPill}>
+        {tier?.requiresCameraMic && <View style={[styles.camPill, { left: frameLeft + 10, top: tableBandTop + 4 }]}>
             <Text style={[styles.camPillText, {
           fontSize: W * 0.019
         }]}>
@@ -741,130 +869,290 @@ export function WaitingRoomScreen({
             </Text>
           </View>}
 
-        {/* Rule Bar: Simple badge for Hokm, Host toggle for Custom Shelem, Vote bar for Official Shelem */}
-        <View style={[styles.ruleBarWrap, { top: W * 0.016 }]} pointerEvents="box-none">
-          {roomGameType === 'hokm' ? (
-            <View style={styles.ruleBadge}>
-              <Text style={styles.ruleBadgeText}>حکم · ۷ دست / ۷ دور</Text>
-            </View>
-          ) : isCustomRoom ? (
-            <View style={styles.ruleVoteRow}>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                disabled={!isRoomHost || ruleBusy}
-                onPress={() => void handleHostSetRule(false)}
-                style={[
-                  styles.ruleVoteBtn,
-                  !activeJokerMode && styles.ruleVoteBtnActive,
-                  !isRoomHost && styles.ruleVoteBtnDisabled,
-                ]}>
-                <Text style={[styles.ruleVoteText, !activeJokerMode && styles.ruleVoteTextActive]}>
-                  کلاسیک
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                disabled={!isRoomHost || ruleBusy}
-                onPress={() => void handleHostSetRule(true)}
-                style={[
-                  styles.ruleVoteBtn,
-                  activeJokerMode && styles.ruleVoteBtnActive,
-                  !isRoomHost && styles.ruleVoteBtnDisabled,
-                ]}>
-                <Text style={[styles.ruleVoteText, activeJokerMode && styles.ruleVoteTextActive]}>
-                  با جوکر
-                </Text>
-              </TouchableOpacity>
-              {!isRoomHost && (
-                <Text style={styles.ruleHintInline}>فقط میزبان</Text>
-              )}
-            </View>
-          ) : (
-            <View style={styles.ruleOfficialBox}>
-              <View style={styles.ruleVoteRow}>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  disabled={ruleBusy || lockedRule === 'joker'}
-                  onPress={() => void handleVoteRule('classic')}
-                  style={[
-                    styles.ruleVoteBtn,
-                    myRuleVote === 'classic' && styles.ruleVoteBtnActive,
-                    lockedRule === 'classic' && styles.ruleVoteBtnLocked,
-                    lockedRule === 'joker' && styles.ruleVoteBtnDisabled,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.ruleVoteText,
-                      (myRuleVote === 'classic' || lockedRule === 'classic') && styles.ruleVoteTextActive,
-                    ]}>
-                    کلاسیک ({toFa(voteCounts.classic)})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  disabled={ruleBusy || lockedRule === 'classic'}
-                  onPress={() => void handleVoteRule('joker')}
-                  style={[
-                    styles.ruleVoteBtn,
-                    myRuleVote === 'joker' && styles.ruleVoteBtnActive,
-                    lockedRule === 'joker' && styles.ruleVoteBtnLocked,
-                    lockedRule === 'classic' && styles.ruleVoteBtnDisabled,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.ruleVoteText,
-                      (myRuleVote === 'joker' || lockedRule === 'joker') && styles.ruleVoteTextActive,
-                    ]}>
-                    با جوکر ({toFa(voteCounts.joker)})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-              {isMajorityConflict && lockedRule ? (
-                <View style={styles.ruleNoticeRow}>
-                  <TouchableOpacity onPress={() => void handleCancel()} style={styles.ruleLeaveBtn}>
-                    <Text style={styles.ruleLeaveBtnText}>خروج</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.ruleNoticeText} numberOfLines={2}>
-                    اکثریت «{lockedRule === 'joker' ? 'با جوکر' : 'کلاسیک'}» انتخاب کردند؛ می‌توانید بمانید یا خارج شوید.
-                  </Text>
-                </View>
-              ) : isVoteTie ? (
-                <Text style={styles.ruleTieText}>تساوی ۲ به ۲ — تعیین با تک‌آس</Text>
-              ) : null}
-            </View>
-          )}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            disabled={mediaPermBusy || mediaLockDisabled}
-            onPress={() => void handleToggleMediaPermission()}
-            style={[
-              styles.mediaPermBtn,
-              mediaAllowed && styles.mediaPermBtnOn,
-              mediaLockDisabled && styles.ruleVoteBtnDisabled,
-            ]}>
-            <View style={[styles.mediaPermBox, myMediaVote && styles.mediaPermBoxChecked]}>
-              {myMediaVote ? <Text style={styles.mediaPermCheck}>✓</Text> : null}
-            </View>
-            <Text style={[styles.mediaPermText, mediaAllowed && styles.mediaPermTextOn]}>
-              {isCustomRoom
-                ? `اجازه دوربین و میکروفون${!isRoomHost ? ' (فقط میزبان)' : ''}`
-                : `اجازه دوربین و میکروفون (${toFa(mediaConsentCount)}/${toFa(mediaRequiredCount)})`}
-            </Text>
-          </TouchableOpacity>
-        </View>
+        {/* Rule + Camera Bar: Hokm badge + camera square, or Shelem [With Joker] - [Camera Square] - [Classic] */}
+        {(() => {
+          const mediaLitDots = isCustomRoom
+            ? mediaAllowed ? 4 : 0
+            : Math.min(4, Math.max(0, mediaConsentCount));
+          const dotSize = Math.max(5.5, Math.round(camMedSize * 0.165));
+          const dotEdge = -dotSize / 2 + 1;
+          const dotMid = (camMedSize - dotSize) / 2;
+          const dotPositions = [
+            { left: dotMid, top: dotEdge },    // top side
+            { right: dotEdge, top: dotMid },   // right side
+            { left: dotMid, bottom: dotEdge }, // bottom side
+            { left: dotEdge, top: dotMid },    // left side
+          ];
 
-        {/* .m-compass at table center (50%, 42.41%) */}
-        <Image source={{
-        uri: uiAsset('/ui-m/m2-compass.png'),
-        cache: 'force-cache'
-      }} style={{
-        position: 'absolute',
-        left: W * 0.5 - compassSize / 2,
-        top: stageH * 0.4241 - compassH / 2,
-        width: compassSize,
-        height: compassH,
-        opacity: 0.92
-      }} resizeMode="contain" />
+          const renderCamSquareBtn = () => (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              disabled={mediaPermBusy || mediaLockDisabled}
+              onPress={() => void handleToggleMediaPermission()}
+              accessibilityLabel={t('kwr_cam_toggle_a11y')}
+              style={[
+                styles.camMedallionBtn,
+                {
+                  width: camMedSize,
+                  height: camMedSize,
+                  borderRadius: camCornerRadius,
+                },
+                (mediaAllowed || myMediaVote) && styles.camMedallionBtnOn,
+                mediaLockDisabled && styles.ruleVoteBtnDisabled,
+              ]}>
+              <View style={styles.camIconWrap} pointerEvents="none">
+                <View style={styles.camTopBump} />
+                <View style={styles.camBody}>
+                  <View style={[styles.camLensOuter, (mediaAllowed || myMediaVote) && styles.camLensOuterOn]}>
+                    <View style={styles.camLensInner} />
+                  </View>
+                </View>
+                {!myMediaVote && !mediaAllowed && <View style={styles.camSlash} />}
+              </View>
+              {/* 4 indicator dots on the 4 sides — light up green per consent */}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: -2,
+                  top: -2,
+                  width: camMedSize,
+                  height: camMedSize,
+                }}
+              >
+                {dotPositions.map((pos, idx) => {
+                  const lit = idx < mediaLitDots;
+                  return (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.camSideDot,
+                        {
+                          width: dotSize,
+                          height: dotSize,
+                          borderRadius: dotSize / 2,
+                        },
+                        pos,
+                        lit && styles.camSideDotLit,
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+            </TouchableOpacity>
+          );
+
+          return (
+            <View style={[styles.ruleBarWrap, { top: ruleBarTop, left: frameLeft + 10, right: frameLeft + 10 }]} pointerEvents="box-none">
+              {roomGameType === 'hokm' ? (
+                <View style={styles.hokmBarRow}>
+                  <View style={[styles.ruleBadge, { height: camMedSize, justifyContent: 'center' }]}>
+                    <Text style={styles.ruleBadgeText}>{t('kwr_hokm_badge')}</Text>
+                  </View>
+                  {renderCamSquareBtn()}
+                </View>
+              ) : (() => {
+                const jokerSelected = isCustomRoom
+                  ? activeJokerMode
+                  : myRuleVote === 'joker' || lockedRule === 'joker';
+                const classicSelected = isCustomRoom
+                  ? !activeJokerMode
+                  : myRuleVote === 'classic' || lockedRule === 'classic';
+                const jokerDisabled = isCustomRoom ? !isRoomHost || ruleBusy : ruleBusy || lockedRule === 'classic';
+                const classicDisabled = isCustomRoom ? !isRoomHost || ruleBusy : ruleBusy || lockedRule === 'joker';
+                const jokerFillPct = Math.min(100, Math.round((voteCounts.joker / 4) * 100));
+                const classicFillPct = Math.min(100, Math.round((voteCounts.classic / 4) * 100));
+                const btnFontSize = Math.max(9.8, Math.min(13, Math.round(togBtnW * 0.095)));
+
+                return (
+                  <View style={styles.ruleOfficialBox}>
+                    <Animated.View
+                      style={[
+                        styles.shelemTogRow,
+                        { transform: [{ scale: rulePulseAnim }] },
+                        mustSelectRuleFirst && styles.shelemTogRowAttention,
+                      ]}>
+                      {/* Left: With Joker (s-btn-joker.png) + Vote Fill Meter below */}
+                      <View style={[styles.togBtnCol, { width: togBtnW }]}>
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          disabled={jokerDisabled}
+                          onPress={() =>
+                            void (isCustomRoom ? handleHostSetRule(true) : handleVoteRule('joker'))
+                          }
+                          style={[
+                            styles.togArtBtn,
+                            { width: togBtnW, height: togBtnH },
+                            jokerDisabled && styles.togArtBtnDisabled,
+                            !jokerSelected && !jokerDisabled && styles.togArtBtnIdle,
+                          ]}>
+                          <Image
+                            source={{ uri: uiAsset('/ui-s/s-btn-joker.png'), cache: 'force-cache' }}
+                            style={styles.full}
+                            resizeMode="stretch"
+                          />
+                          <View style={styles.togArtLabelJoker} pointerEvents="none">
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.togArtText,
+                                { fontSize: btnFontSize },
+                                jokerSelected ? styles.togArtTextOn : styles.togArtTextOff,
+                              ]}>
+                              {t('kwr_joker_btn')}
+                            </Text>
+                          </View>
+                          {jokerSelected && (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.togArtUnderlineJoker,
+                                lockedRule === 'joker' && styles.togArtUnderlineLocked,
+                              ]}
+                            />
+                          )}
+                        </TouchableOpacity>
+                        {!isCustomRoom && (
+                          <View
+                            style={[
+                              styles.voteMeterRow,
+                              { flexDirection: lang === 'en' ? 'row' : 'row-reverse' },
+                            ]}
+                          >
+                            <View style={styles.voteMeterTrack}>
+                              <View
+                                style={[
+                                  styles.voteMeterFillJoker,
+                                  lockedRule === 'joker' && styles.voteMeterFillLocked,
+                                  { width: `${jokerFillPct}%` },
+                                ]}
+                              />
+                            </View>
+                            <Text
+                              style={[
+                                styles.voteMeterNum,
+                                voteCounts.joker > 0 && styles.voteMeterNumActive,
+                              ]}
+                            >
+                              {formatDigits(voteCounts.joker)}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {/* Center: Rounded-Square Camera Toggle Button (top/bottom flush with side buttons) */}
+                      {renderCamSquareBtn()}
+
+                      {/* Right: Classic (s-btn-classic.png) + Vote Fill Meter below */}
+                      <View style={[styles.togBtnCol, { width: togBtnW }]}>
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          disabled={classicDisabled}
+                          onPress={() =>
+                            void (isCustomRoom ? handleHostSetRule(false) : handleVoteRule('classic'))
+                          }
+                          style={[
+                            styles.togArtBtn,
+                            { width: togBtnW, height: togBtnH },
+                            classicDisabled && styles.togArtBtnDisabled,
+                            !classicSelected && !classicDisabled && styles.togArtBtnIdle,
+                          ]}>
+                          <Image
+                            source={{ uri: uiAsset('/ui-s/s-btn-classic.png'), cache: 'force-cache' }}
+                            style={styles.full}
+                            resizeMode="stretch"
+                          />
+                          <View style={styles.togArtLabelClassic} pointerEvents="none">
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.togArtText,
+                                { fontSize: btnFontSize },
+                                classicSelected ? styles.togArtTextOn : styles.togArtTextOff,
+                              ]}>
+                              {t('kwr_classic_btn')}
+                            </Text>
+                          </View>
+                          {classicSelected && (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.togArtUnderlineClassic,
+                                lockedRule === 'classic' && styles.togArtUnderlineLocked,
+                              ]}
+                            />
+                          )}
+                        </TouchableOpacity>
+                        {!isCustomRoom && (
+                          <View
+                            style={[
+                              styles.voteMeterRow,
+                              { flexDirection: lang === 'en' ? 'row' : 'row-reverse' },
+                            ]}
+                          >
+                            <View style={styles.voteMeterTrack}>
+                              <View
+                                style={[
+                                  styles.voteMeterFillClassic,
+                                  lockedRule === 'classic' && styles.voteMeterFillLocked,
+                                  { width: `${classicFillPct}%` },
+                                ]}
+                              />
+                            </View>
+                            <Text
+                              style={[
+                                styles.voteMeterNum,
+                                voteCounts.classic > 0 && styles.voteMeterNumClassicActive,
+                              ]}
+                            >
+                              {formatDigits(voteCounts.classic)}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    </Animated.View>
+
+                    {isCustomRoom && !isRoomHost ? (
+                      <Text style={styles.ruleHintInline}>{t('kwr_host_only')}</Text>
+                    ) : isMajorityConflict && lockedRule ? (
+                      <View style={styles.ruleNoticeRow}>
+                        <TouchableOpacity onPress={() => void handleCancel()} style={styles.ruleLeaveBtn}>
+                          <Text style={styles.ruleLeaveBtnText}>{t('kwr_leave_btn')}</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.ruleNoticeText} numberOfLines={2}>
+                          {t('kwr_majority_notice', {
+                            a0: lockedRule === 'joker' ? t('kwr_joker_btn') : t('kwr_classic_btn')
+                          })}
+                        </Text>
+                      </View>
+                    ) : isVoteTie ? (
+                      <Text style={styles.ruleTieText}>{t('kwr_tie_ace')}</Text>
+                    ) : null}
+                  </View>
+                );
+              })()}
+            </View>
+          );
+        })()}
+
+        {/* .m-compass at green felt center */}
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: feltCenterX - compassSize / 2,
+            top: feltCenterY - compassH / 2,
+            width: compassSize,
+            height: compassH,
+            opacity: 0.92,
+            zIndex: 4
+          }}
+        >
+          <Image source={{
+            uri: uiAsset('/ui-m/m2-compass.png'),
+            cache: 'force-cache'
+          }} style={styles.full} resizeMode="contain" />
+        </View>
 
         {/* Flying Coins Layer (.m-fly-layer) */}
         {coinsFlying && <View style={{
@@ -875,17 +1163,12 @@ export function WaitingRoomScreen({
         bottom: 0,
         zIndex: 11
       }} pointerEvents="none">
-            {[{
-          flyX: 0.5,
-          flyY: 0.608
-        }, ...OPPONENT_SLOTS.map(o => ({
-          flyX: o.flyX,
-          flyY: o.flyY
-        }))].map((pos, sIdx) => [0, 1, 2].map(coinIdx => {
-          const startX = W * pos.flyX;
-          const startY = stageH * pos.flyY;
-          const endX = W * 0.5;
-          const endY = stageH * 0.4241;
+            {[0, 1, 2, 3].map((relIdx) => [0, 1, 2].map(coinIdx => {
+          const origin = getSeatCenter(relIdx);
+          const startX = origin.x;
+          const startY = origin.y;
+          const endX = feltCenterX;
+          const endY = feltCenterY;
           const delayFrac = coinIdx * 0.11;
           const cSize = W * 0.062;
           const tx = coinFlyAnim.interpolate({
@@ -900,7 +1183,7 @@ export function WaitingRoomScreen({
             inputRange: [0, delayFrac + 0.05, Math.min(0.95, delayFrac + 0.65), 1],
             outputRange: [0, 1, 1, 0]
           });
-          return <Animated.View key={`${sIdx}_${coinIdx}`} style={{
+          return <Animated.View key={`${relIdx}_${coinIdx}`} style={{
             position: 'absolute',
             left: -cSize / 2,
             top: -cSize / 2,
@@ -920,11 +1203,11 @@ export function WaitingRoomScreen({
         }))}
           </View>}
 
-        {/* Center Ready / Pot Button (.m-center-btn at 50%, 42.41%) */}
+        {/* Center Ready / Pot Button (.m-center-btn at felt center) */}
         <Animated.View style={{
         position: 'absolute',
-        left: W * 0.5 - centerBtnW / 2,
-        top: stageH * 0.4241 - centerBtnH / 2,
+        left: feltCenterX - centerBtnW / 2,
+        top: feltCenterY - centerBtnH / 2,
         width: centerBtnW,
         height: centerBtnH,
         zIndex: 12,
@@ -938,8 +1221,8 @@ export function WaitingRoomScreen({
             <Image source={{
             uri: uiAsset('/ui-m/m2-center-btn.png'),
             cache: 'force-cache'
-          }} style={[styles.full, !isFourJoined && !allFourReady ? {
-            opacity: 0.92
+          }} style={[styles.full, !allFourReady && (mustSelectRuleFirst || !isFourJoined) ? {
+            opacity: mustSelectRuleFirst ? 0.72 : 0.92
           } : undefined]} resizeMode="stretch" />
 
             {/* Countdown indicator border ring when all 4 joined (square pixel dimensions for Poco) */}
@@ -951,7 +1234,7 @@ export function WaitingRoomScreen({
             height: centerRingSize,
             borderRadius: centerRingSize / 2,
             borderWidth: 3,
-            borderColor: myReady ? '#34d399' : readyCountdown <= 6 ? '#ff7a6a' : '#ffe083'
+            borderColor: myReady ? '#34d399' : mustSelectRuleFirst ? '#fbbf24' : readyCountdown <= 6 ? '#ff7a6a' : '#ffe083'
           }} />}
 
             <View style={styles.centerInnerWrap} pointerEvents="none">
@@ -981,13 +1264,24 @@ export function WaitingRoomScreen({
                     <Text style={[styles.centerSec, {
                   fontSize: W * 0.019
                 }]} numberOfLines={1}>
-                      {toFa(readyCount)}/{toFa(4)} · {toFa(readyCountdown)}s
+                      {formatDigits(readyCount)}/{formatDigits(4)} · {formatDigits(readyCountdown)}s
                     </Text>
+                  </> : mustSelectRuleFirst ? <>
+                    <Text style={[styles.waitCnt, {
+                  fontSize: W * 0.028
+                }]}>
+                      {isFourJoined ? '🔒' : `${formatDigits(joinedCount)}/${formatDigits(4)}`}
+                    </Text>
+                    <Text style={[styles.waitSub, {
+                  fontSize: W * 0.0185,
+                  color: '#fde68a',
+                  textAlign: 'center'
+                }]} numberOfLines={2}>{t('kwr_pick_mode_short')}</Text>
                   </> : !isFourJoined ? <>
                     <Text style={[styles.waitCnt, {
                   fontSize: W * 0.034
                 }]}>
-                      {toFa(joinedCount)}/{toFa(4)}
+                      {formatDigits(joinedCount)}/{formatDigits(4)}
                     </Text>
                     <Text style={[styles.waitSub, {
                   fontSize: W * 0.02
@@ -1002,7 +1296,7 @@ export function WaitingRoomScreen({
                     <Text style={[styles.centerSec, {
                   fontSize: W * 0.019
                 }]}>
-                      {toFa(readyCountdown)}s
+                      {formatDigits(readyCountdown)}s
                     </Text>
                   </>}
               </View>
@@ -1024,11 +1318,12 @@ export function WaitingRoomScreen({
         const seatReservedByOther = Boolean(seatInfo?.invitedUserId) && seatInfo?.invitedBy !== user.userId;
         const canInviteThisSeat = isPrivateRoom ? isRoomHost : !seatReservedByOther && (myPublicInvitesUsed < 1 || seatInfo?.invitedBy === user.userId);
         const seatOuterW = joined ? seatBoxW : plateW;
-        const seatOuterH = joined ? seatBoxH + W * 0.055 : searchCircleSize + plateH;
+        const seatOuterH = joined ? seatBoxH + W * 0.05 : searchCircleSize + plateH;
+        const oppCenter = getSeatCenter(opp.relIdx);
         return <View key={opp.relIdx} style={{
           position: 'absolute',
-          left: W * opp.leftPct - seatOuterW / 2,
-          top: stageH * opp.topPct - seatOuterH / 2,
+          left: oppCenter.x - seatOuterW / 2,
+          top: oppCenter.y - seatOuterH / 2,
           width: seatOuterW,
           alignItems: 'center',
           zIndex: 8
@@ -1095,7 +1390,7 @@ export function WaitingRoomScreen({
                       <Text style={[styles.lvBadgeText, {
                   fontSize: W * 0.022
                 }]}>
-                        {toFa(displayLevel)}
+                        {formatDigits(displayLevel)}
                       </Text>
                     </View>
 
@@ -1194,11 +1489,11 @@ export function WaitingRoomScreen({
             </View>;
       })}
 
-        {/* Bottom Current Player Seat (.m-seat-me at 50%, 62.6%) */}
+        {/* Bottom Current Player Seat (.m-seat-me anchored to bottom table rim) */}
         <View style={{
         position: 'absolute',
-        left: W * 0.5 - meBoxW / 2,
-        top: stageH * 0.626 - (meBoxH + W * 0.055) / 2,
+        left: mySeatCenter.x - meBoxW / 2,
+        top: mySeatCenter.y - (meBoxH + mePillExtra) / 2,
         width: meBoxW,
         alignItems: 'center',
         zIndex: 8
@@ -1259,7 +1554,7 @@ export function WaitingRoomScreen({
               <Text style={[styles.lvBadgeText, {
               fontSize: W * 0.022
             }]}>
-                {toFa(user.level)}
+                {formatDigits(user.level)}
               </Text>
             </View>
 
@@ -1311,16 +1606,15 @@ export function WaitingRoomScreen({
           zIndex: 3
         }} resizeMode="contain" /> : <View style={[styles.waitPill, {
           marginTop: -W * 0.008,
-          borderColor: 'rgba(255, 224, 130, 0.72)'
+          borderColor: mustSelectRuleFirst ? 'rgba(251, 191, 36, 0.85)' : 'rgba(255, 224, 130, 0.72)'
         }]}>
               <Text style={[styles.waitPillText, {
             fontSize: W * 0.021
           }]}>
-                {isFourJoined ? t("kzw9706") : t("k19am6ex")}
+                {mustSelectRuleFirst ? t('kwr_pick_mode_short') : isFourJoined ? t("kzw9706") : t("k19am6ex")}
               </Text>
             </View>}
         </View>
-      </View>
 
       {/* Collapsible Chat Toggle Pill (.m-chat-toggle) */}
       <TouchableOpacity activeOpacity={0.86} onPress={() => {
@@ -1329,7 +1623,7 @@ export function WaitingRoomScreen({
         return !p;
       });
     }} style={[styles.chatToggleBtn, {
-      right: W * 0.045,
+      right: frameLeft + W * 0.045,
       top: toggleTop,
       paddingVertical: W * 0.01,
       paddingHorizontal: W * 0.024,
@@ -1345,27 +1639,38 @@ export function WaitingRoomScreen({
 
       {/* Translucent Waiting Room Chat & Event Log Box (.m-logbox) */}
       {chatOpen && <View style={[styles.logBox, {
-      left: W * 0.045,
-      right: W * 0.045,
+      left: frameLeft + W * 0.045,
+      right: frameLeft + W * 0.045,
       top: logTop,
       bottom: logBottom,
       borderRadius: W * 0.036,
       paddingVertical: W * 0.022,
       paddingHorizontal: W * 0.03
     }]}>
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{
-        gap: W * 0.014
-      }}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              gap: W * 0.014
+            }}
+            {...({
+              ref: chatScrollRef,
+              onContentSizeChange: () => scrollChatToBottom(true),
+              onLayout: () => scrollChatToBottom(false)
+            } as Record<string, unknown>)}
+          >
             {logs.map(entry => <View key={entry.id} style={[styles.logItem, {
           paddingVertical: W * 0.01,
           paddingHorizontal: W * 0.018,
           borderRadius: W * 0.018
-        }, entry.kind === 'ready' && styles.logItemReady, entry.kind === 'kick' && styles.logItemKick]}>
-                <Text style={[styles.logTime, {
+        }, entry.kind === 'rule' && styles.logItemRule, entry.kind === 'ready' && styles.logItemReady, entry.kind === 'kick' && styles.logItemKick]}>
+                {entry.time ? <Text style={[styles.logTime, {
             fontSize: W * 0.02
-          }]}>{entry.time}</Text>
+          }]}>{formatDigits(entry.time)}</Text> : null}
                 <Text style={[styles.logBody, {
             fontSize: W * 0.026
+          }, entry.kind === 'rule' && {
+            color: '#fde68a',
+            fontWeight: '700'
           }, entry.kind === 'ready' && {
             color: '#9bf3c9',
             fontWeight: '700'
@@ -1384,8 +1689,8 @@ export function WaitingRoomScreen({
 
       {/* Quick Emote Popover (.m-emote-pop) */}
       {emoteOpen && <View style={[styles.emotePop, {
-      right: W * 0.045,
-      bottom: W * 0.142,
+      right: frameLeft + W * 0.045,
+      bottom: trayH + 8,
       borderRadius: W * 0.028,
       padding: W * 0.02,
       gap: W * 0.014
@@ -1393,7 +1698,7 @@ export function WaitingRoomScreen({
           <View style={[styles.emoteGrid, {
         gap: W * 0.014
       }]}>
-            {QUICK_WAITING_PHRASES.map(phrase => <TouchableOpacity key={phrase} onPress={() => void submitChatMessage(phrase)} style={[styles.emoteBtn, {
+            {quickWaitingPhrases.map(phrase => <TouchableOpacity key={phrase} onPress={() => void submitChatMessage(phrase)} style={[styles.emoteBtn, {
           paddingVertical: W * 0.012,
           paddingHorizontal: W * 0.024,
           borderRadius: W * 0.018
@@ -1407,6 +1712,8 @@ export function WaitingRoomScreen({
 
       {/* Bottom mz-bar.png Tray (.chattray — matching Web lines 3975-4034) */}
       <View style={[styles.chatTray, {
+      left: frameLeft,
+      right: undefined,
       width: W,
       height: trayH
     }]}>
@@ -1423,7 +1730,7 @@ export function WaitingRoomScreen({
         {/* #dshChatMic: left 59.877% */}
         <TouchableOpacity onPress={async () => {
         if (!mediaAllowed) {
-          showToast('اجازه دوربین و میکروفون هنوز برای این میز فعال نشده است.');
+          showToast(t('kwr_media_locked_toast'));
           return;
         }
         const next = !micOn;
@@ -1444,7 +1751,7 @@ export function WaitingRoomScreen({
         {/* #dshChatCam: left 69.599% */}
         <TouchableOpacity onPress={async () => {
         if (!mediaAllowed) {
-          showToast('اجازه دوربین و میکروفون هنوز برای این میز فعال نشده است.');
+          showToast(t('kwr_media_locked_toast'));
           return;
         }
         const next = !camOn;
@@ -1491,7 +1798,7 @@ export function WaitingRoomScreen({
                 <TouchableOpacity onPress={() => setInviteSeat(null)} style={styles.modalCloseBox} accessibilityLabel={t("kzh0hg0")}>
                   <Text style={styles.modalCloseX}>✕</Text>
                 </TouchableOpacity>
-                <Text style={styles.modalTitle}>{t("ktlj2ad")}{toFa((inviteSeat ?? 0) + 1)})
+                <Text style={styles.modalTitle}>{t("ktlj2ad")}{formatDigits((inviteSeat ?? 0) + 1)})
                 </Text>
               </View>
 
@@ -1523,7 +1830,7 @@ export function WaitingRoomScreen({
                           {u.displayName}
                         </Text>
                         <Text style={styles.inviteSub} numberOfLines={1}>
-                          {u.handle}{t("k5utrjn")}{toFa(u.level)}
+                          {u.handle}{t("k5utrjn")}{formatDigits(u.level)}
                         </Text>
                       </View>
                     </View>)}
@@ -1533,7 +1840,7 @@ export function WaitingRoomScreen({
               gap: 6
             }}>
                   <View style={styles.friendsHeaderRow}>
-                    <Text style={styles.friendsCount}>{toFa(suggestedFriends.length)}</Text>
+                    <Text style={styles.friendsCount}>{formatDigits(suggestedFriends.length)}</Text>
                     <Text style={styles.friendsLabel}>{t("krlits5")}</Text>
                   </View>
                   {suggestedFriends.slice(0, 6).map(f => <View key={f.key} style={styles.inviteRow}>
@@ -1567,7 +1874,6 @@ export function WaitingRoomScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    direction: 'ltr',
     backgroundColor: '#051319',
     overflow: 'hidden'
   },
@@ -1702,54 +2008,221 @@ const styles = StyleSheet.create({
     right: 10,
     zIndex: 14,
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
-  mediaPermBtn: {
+  hokmBarRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: 'rgba(5, 20, 18, 0.88)',
-    borderWidth: 1,
-    borderColor: 'rgba(203, 213, 225, 0.34)',
-  },
-  mediaPermBtnOn: {
-    backgroundColor: 'rgba(6, 78, 59, 0.9)',
-    borderColor: 'rgba(52, 211, 153, 0.65)',
-  },
-  mediaPermBox: {
-    width: 14,
-    height: 14,
-    borderRadius: 3.5,
-    borderWidth: 1.5,
-    borderColor: '#cbd5e1',
-    alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.28)',
+    gap: 8,
   },
-  mediaPermBoxChecked: {
-    backgroundColor: '#10b981',
-    borderColor: '#a7f3d0',
+  shelemTogRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: 8,
   },
-  mediaPermCheck: {
-    color: '#032016',
+  togBtnCol: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  voteMeterRow: {
+    width: '90%',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 2,
+  },
+  voteMeterTrack: {
+    flex: 1,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(4, 18, 15, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(217, 180, 90, 0.34)',
+    overflow: 'hidden',
+  },
+  voteMeterFillJoker: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#fbbf24',
+  },
+  voteMeterFillClassic: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#2dd4bf',
+  },
+  voteMeterFillLocked: {
+    backgroundColor: '#34d399',
+  },
+  voteMeterNum: {
+    color: '#cbd5e1',
     fontSize: 10,
     fontWeight: '900',
-    lineHeight: 11,
+    minWidth: 10,
+    textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
-  mediaPermText: {
-    color: '#e2e8f0',
-    fontSize: 9.8,
-    fontWeight: '800',
+  voteMeterNumActive: {
+    color: '#fde68a',
   },
-  mediaPermTextOn: {
-    color: '#d1fae5',
+  voteMeterNumClassicActive: {
+    color: '#99f6e4',
+  },
+  shelemTogRowAttention: {
+    borderRadius: 14,
+  },
+  togArtBtn: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togArtBtnIdle: {
+    opacity: 0.86,
+  },
+  togArtBtnDisabled: {
+    opacity: 0.45,
+  },
+  togArtLabelJoker: {
+    position: 'absolute',
+    left: '33%',
+    right: '7%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togArtLabelClassic: {
+    position: 'absolute',
+    left: '34%',
+    right: '11%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togArtText: {
+    fontWeight: '900',
+    textShadowColor: 'rgba(0, 0, 0, 0.7)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  togArtTextOn: {
+    color: '#fffdf3',
+  },
+  togArtTextOff: {
+    color: '#dfd5ba',
+    opacity: 0.84,
+  },
+  togArtUnderlineJoker: {
+    position: 'absolute',
+    bottom: '12%',
+    left: '35%',
+    right: '9%',
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#fff1b8',
+  },
+  togArtUnderlineClassic: {
+    position: 'absolute',
+    bottom: '12%',
+    left: '36%',
+    right: '13%',
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#fff1b8',
+  },
+  togArtUnderlineLocked: {
+    backgroundColor: '#34d399',
+  },
+  camMedallionBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#07241d',
+    borderWidth: 2,
+    borderColor: '#d9b45a',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 4,
+    position: 'relative',
+  },
+  camMedallionBtnOn: {
+    backgroundColor: '#0a4d3a',
+    borderColor: '#34d399',
+  },
+  camIconWrap: {
+    width: 19,
+    height: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  camTopBump: {
+    width: 7,
+    height: 2.5,
+    borderTopLeftRadius: 1.5,
+    borderTopRightRadius: 1.5,
+    backgroundColor: '#f5df9c',
+    marginBottom: 1,
+  },
+  camBody: {
+    width: 17,
+    height: 11,
+    borderRadius: 3,
+    backgroundColor: '#f5df9c',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  camLensOuter: {
+    width: 7.5,
+    height: 7.5,
+    borderRadius: 3.75,
+    backgroundColor: '#09231b',
+    borderWidth: 1.2,
+    borderColor: '#fff8de',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  camLensOuterOn: {
+    backgroundColor: '#10b981',
+    borderColor: '#d1fae5',
+  },
+  camLensInner: {
+    width: 2.6,
+    height: 2.6,
+    borderRadius: 1.3,
+    backgroundColor: '#e2f8f0',
+  },
+  camSlash: {
+    position: 'absolute',
+    width: 19,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#ff5b4a',
+    transform: [{ rotate: '-35deg' }],
+  },
+  camSideDot: {
+    position: 'absolute',
+    backgroundColor: '#0a2d23',
+    borderWidth: 1,
+    borderColor: 'rgba(217, 180, 90, 0.5)',
+  },
+  camSideDotLit: {
+    backgroundColor: '#22c55e',
+    borderColor: '#d1fae5',
+    shadowColor: '#34d399',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 4,
+  },
+  ruleVoteBtnDisabled: {
+    opacity: 0.48,
   },
   ruleBadge: {
     paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 12,
     backgroundColor: 'rgba(6, 26, 22, 0.92)',
     borderWidth: 1,
@@ -1764,49 +2237,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  ruleVoteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(5, 20, 18, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(229, 195, 118, 0.42)',
-  },
-  ruleVoteBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(212, 175, 55, 0.28)',
-  },
-  ruleVoteBtnActive: {
-    backgroundColor: '#d4a337',
-    borderColor: '#fff0b8',
-  },
-  ruleVoteBtnLocked: {
-    backgroundColor: '#10b981',
-    borderColor: '#a7f3d0',
-  },
-  ruleVoteBtnDisabled: {
-    opacity: 0.48,
-  },
-  ruleVoteText: {
-    color: '#e5eef5',
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  ruleVoteTextActive: {
-    color: '#1b1102',
-  },
   ruleHintInline: {
-    color: '#c9d7e4',
+    color: '#e2ecf5',
     fontSize: 9.5,
     fontWeight: '700',
-    marginLeft: 2,
+    backgroundColor: 'rgba(5, 22, 18, 0.85)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
   },
   ruleNoticeRow: {
     flexDirection: 'row',
@@ -2069,6 +2507,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
     backgroundColor: 'rgba(3, 15, 16, 0.38)'
+  },
+  logItemRule: {
+    backgroundColor: 'rgba(146, 102, 20, 0.34)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.32)'
   },
   logItemReady: {
     backgroundColor: 'rgba(16, 86, 62, 0.38)'

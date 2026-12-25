@@ -1027,7 +1027,6 @@ export function TablesScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    direction: 'ltr',
     backgroundColor: '#0a1b2a',
     overflow: 'hidden'
   },

@@ -1226,6 +1226,40 @@ async function startServer() {
     });
   });
 
+  // Fast single-language fetch for instant client language switching & sync.
+  app.get('/api/i18n/:appKey/:lang', (req: Request, res: Response) => {
+    const appKey =
+      String(req.params.appKey || 'rn')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '') || 'rn';
+    const lang = String(req.params.lang || 'fa')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
+    if (!lang) {
+      res.status(400).json({ error: 'Invalid language code' });
+      return;
+    }
+    const filePath = path.join(I18N_DIR, `${appKey}.${lang}.json`);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Language pack not found', app: appKey, lang });
+      return;
+    }
+    try {
+      const pack = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const stat = fs.statSync(filePath);
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({
+        schemaVersion: '1.0.0',
+        app: appKey,
+        lang,
+        updatedAt: stat.mtimeMs,
+        pack,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to read language pack' });
+    }
+  });
+
   // Strict CORS allowlist when configured via ALLOWED_ORIGINS (never wildcard '*' on auth)
   const allowedOrigins = new Set(
     String(process.env.ALLOWED_ORIGINS || '')
@@ -3783,7 +3817,14 @@ async function startServer() {
     }
     const now = Date.now();
     seat.lastSeenAt = now;
-    seat.ready = Boolean((req.body || {}).ready);
+    const nextReady = Boolean((req.body || {}).ready);
+    const rGameType = room.gameType || (room.tierId.startsWith('hokm_') ? 'hokm' : 'shelem');
+    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (nextReady && rGameType === 'shelem' && !isCustom && !room.ruleVotes?.[account.userId]) {
+      res.status(400).json({ error: 'ابتدا از بالای صفحه «با جوکر» یا «کلاسیک» را انتخاب کنید.' });
+      return;
+    }
+    seat.ready = nextReady;
     appendRoomLog(room, {
       userId: account.userId,
       sender: account.displayName,

@@ -118,6 +118,17 @@ class ShelemNativeModule(reactContext: ReactApplicationContext) : ReactContextBa
     }
   }
 
+  @ReactMethod
+  fun setActiveFaceSkin(skin: String?, promise: Promise) {
+    try {
+      ShelemFaceProcessorRegistry.ensureRegistered()
+      ShelemFaceProcessorRegistry.activeSkin = skin?.trim().takeIf { !it.isNullOrEmpty() } ?: "none"
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Profile picture picker + avatar crop (rotate / pan / zoom -> square JPEG)
   // ---------------------------------------------------------------------------

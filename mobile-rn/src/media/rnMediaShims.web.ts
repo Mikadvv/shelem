@@ -68,7 +68,7 @@ export async function acquireLocalMedia(opts: {
             facingMode: 'user',
             width: { ideal: 160, max: 160 },
             height: { ideal: 160, max: 160 },
-            frameRate: { ideal: 10, max: 12 },
+            frameRate: { ideal: 10, max: 10 },
           }
         : false,
       audio: wantAudio ? VOICE_AUDIO_CONSTRAINTS : false,

@@ -148,7 +148,7 @@ export function MatchmakingScreen({
 
   const { transform: faceTransform, objectPosition: faceObjectPosition } = useFaceFramedVideo(
     videoRef,
-    activeCamOn,
+    activeCamOn && !compositedStream,
     arCanvasRef,
     user.activeSkin
   );
@@ -1207,7 +1207,7 @@ export function MatchmakingScreen({
                     className={compositedStream ? 'composited' : ''}
                     style={
                       compositedStream
-                        ? { objectPosition: '50% 50%' }
+                        ? { transform: 'scaleX(-1)', objectPosition: '50% 50%' }
                         : { transform: faceTransform, objectPosition: faceObjectPosition }
                     }
                     onLoadedMetadata={(e) => {
