@@ -3728,13 +3728,13 @@ async function startServer() {
       if (agreed) yes += 1;
     }
     const allowMedia = Boolean(room.allowMedia);
-    const mediaAllowed = isCustom ? allowMedia : activeIds.length > 0 && yes === activeIds.length;
+    const mediaAllowed = true;
     return {
       isCustom,
       allowMedia,
       mediaVotes: activeMediaVotes,
       mediaConsentCount: yes,
-      mediaRequiredCount: activeIds.length,
+      mediaRequiredCount: 3,
       mediaAllowed
     };
   };
@@ -4070,31 +4070,16 @@ async function startServer() {
       return;
     }
     const allow = Boolean((req.body || {}).allow);
-    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
-    if (isCustom) {
-      if (room.hostUserId !== account.userId) {
-        res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u062E\u0635\u0648\u0635\u06CC \u0641\u0642\u0637 \u0633\u0627\u0632\u0646\u062F\u0647 \u0645\u06CC\u0632 \u0645\u062C\u0648\u0632 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F." });
-        return;
-      }
-      room.allowMedia = allow;
-      appendRoomLog(room, {
-        userId: account.userId,
-        sender: "\u0642\u0627\u0646\u0648\u0646 \u0645\u06CC\u0632",
-        text: allow ? "\u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u062C\u0627\u0632\u0647 \u0631\u0648\u0634\u0646 \u06A9\u0631\u062F\u0646 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0641\u0639\u0627\u0644 \u06A9\u0631\u062F." : "\u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u062C\u0627\u0632\u0647 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u06A9\u0631\u062F.",
-        kind: "rule"
-      });
-    } else {
-      if (!room.mediaVotes) room.mediaVotes = {};
-      room.mediaVotes[account.userId] = allow;
-      seat.mediaVote = allow;
-      const ms = computeRoomMediaState(room);
-      appendRoomLog(room, {
-        userId: account.userId,
-        sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
-        text: allow ? `${account.displayName} \u0628\u0627 \u0641\u0639\u0627\u0644 \u0634\u062F\u0646 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${ms.mediaConsentCount}/${ms.mediaRequiredCount}).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F.`,
-        kind: "rule"
-      });
-    }
+    if (!room.mediaVotes) room.mediaVotes = {};
+    room.mediaVotes[account.userId] = allow;
+    seat.mediaVote = allow;
+    const ms = computeRoomMediaState(room);
+    appendRoomLog(room, {
+      userId: account.userId,
+      sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
+      text: allow ? `${account.displayName} \u0628\u0627 \u0641\u0639\u0627\u0644 \u0634\u062F\u0646 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u062F\u0631 \u0628\u0627\u0632\u06CC \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${ms.mediaConsentCount}/\u06F3).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u062F\u0631 \u0628\u0627\u0632\u06CC \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F.`,
+      kind: "rule"
+    });
     room.updatedAt = Date.now();
     saveDb(db);
     res.json({ room: roomView(room) });
@@ -4555,6 +4540,14 @@ async function startServer() {
     }
     const firstHakem = gameType === "hokm" ? runAceDrawSeat(0).winnerSeat : 0;
     const targetScore = gameType === "hokm" ? room.targetRounds || customTable?.targetRounds || HOKM_TARGET_ROUNDS : customTable ? customTable.targetScore : getOfficialTargetScore(room.tierId, jokerMode);
+    const initialMediaVotes = {};
+    let initialMediaYes = 0;
+    for (const s of seats) {
+      if (!s.userId) continue;
+      const agreed = Boolean(room.mediaVotes?.[s.userId]);
+      initialMediaVotes[s.userId] = agreed;
+      if (agreed) initialMediaYes += 1;
+    }
     const match = {
       roomId: room.id,
       tierId: room.tierId,
@@ -4564,7 +4557,8 @@ async function startServer() {
       jokerMode,
       ruleTieBreaker,
       antiCheat: Boolean(customTable?.antiCheat),
-      mediaAllowed: computeRoomMediaState(room).mediaAllowed,
+      mediaVotes: initialMediaVotes,
+      mediaAllowed: initialMediaYes >= 3,
       currency: room.currency,
       entryCoins: room.entryCoins,
       entryUsdt: room.entryUsdt,
@@ -5090,6 +5084,16 @@ async function startServer() {
     const turnLimitSeconds = getLiveTurnLimitSeconds(m.phase);
     const elapsedSec = Math.floor((Date.now() - m.turnStartedAt) / 1e3);
     const turnSecondsLeft = m.phase === "BIDDING" || m.phase === "KITTY_DISCARD" || m.phase === "HOKM_TRUMP" || m.phase === "PLAYING" ? Math.max(0, Math.min(turnLimitSeconds, turnLimitSeconds - elapsedSec)) : 0;
+    const mediaVotes = {};
+    let mediaYes = 0;
+    for (const s of m.seats) {
+      if (!s.userId) continue;
+      const agreed = Boolean(m.mediaVotes?.[s.userId]);
+      mediaVotes[s.userId] = agreed;
+      if (agreed) mediaYes += 1;
+    }
+    const mediaAllowedNow = mediaYes >= 3;
+    m.mediaAllowed = mediaAllowedNow;
     return {
       roomId: m.roomId,
       tierId: m.tierId,
@@ -5104,7 +5108,11 @@ async function startServer() {
         chosenJokerMode: m.ruleTieBreaker.chosenJokerMode
       } : null,
       antiCheat: m.antiCheat,
-      mediaAllowed: Boolean(m.mediaAllowed),
+      mediaAllowed: mediaAllowedNow,
+      mediaVotes,
+      mediaConsentCount: mediaYes,
+      mediaRequiredCount: 3,
+      myMediaVote: Boolean(mediaVotes[userId]),
       currency: m.currency,
       entryCoins: m.entryCoins,
       entryUsdt: m.entryUsdt,
@@ -5179,6 +5187,7 @@ async function startServer() {
           avatarUrl: avatarOf(acc) || s.avatarUrl,
           level: acc?.level ?? s.level,
           isVip: s.isVip,
+          mediaVote: Boolean(mediaVotes[s.userId]),
           pingMs
         };
       }),
@@ -5388,6 +5397,37 @@ async function startServer() {
       seat: mySeat,
       sender: account.displayName,
       text,
+      time: nowHm()
+    });
+    if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
+    m.updatedAt = Date.now();
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+  app.post("/api/matches/live/:roomId/media-permission", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const m = liveMatches.get(String(req.params.roomId || ""));
+    if (!m) {
+      res.status(404).json({ error: "\u0628\u0627\u0632\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0628\u0627\u0632\u06CC \u0646\u06CC\u0633\u062A\u06CC\u062F." });
+      return;
+    }
+    const allow = Boolean((req.body || {}).allow);
+    if (!m.mediaVotes) m.mediaVotes = {};
+    m.mediaVotes[account.userId] = allow;
+    let yes = 0;
+    for (const s of m.seats) {
+      if (s.userId && m.mediaVotes[s.userId]) yes += 1;
+    }
+    m.mediaAllowed = yes >= 3;
+    m.chat.push({
+      id: `mc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      seat: mySeat,
+      sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
+      text: allow ? `${account.displayName} \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${yes}/\u06F3).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F (${yes}/\u06F3).`,
       time: nowHm()
     });
     if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
@@ -5920,7 +5960,7 @@ async function startServer() {
       res.status(403).json({ error: "\u0634\u0645\u0627 \u0639\u0636\u0648 \u0627\u06CC\u0646 \u0645\u06CC\u0632 \u0646\u06CC\u0633\u062A\u06CC\u062F." });
       return;
     }
-    const mediaAllowed = match ? Boolean(match.mediaAllowed) : room ? computeRoomMediaState(room).mediaAllowed : false;
+    const mediaAllowed = match ? Object.values(match.mediaVotes || {}).filter(Boolean).length >= 3 || Boolean(match.mediaAllowed) : room ? computeRoomMediaState(room).mediaAllowed : false;
     const url = String(process.env.LIVEKIT_URL || "").trim();
     const apiKey = String(process.env.LIVEKIT_API_KEY || "").trim();
     const apiSecret = String(process.env.LIVEKIT_API_SECRET || "").trim();

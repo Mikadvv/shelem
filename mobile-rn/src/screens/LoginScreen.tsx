@@ -1,6 +1,7 @@
 import { useI18n } from "../i18n";
 import React, { useState } from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { APP_CONFIG } from '../config/env';
 import { uiAsset } from '../data/tables';
 import { PressFX } from '../components/PressFX';
 import type { AssetPrepProgress } from '../data/assetCache';
@@ -422,7 +423,7 @@ export function LoginScreen({
             />
             <View style={styles.versionBadgeTextWrap}>
               <Text style={[styles.versionBadgeTxt, { fontSize: Math.max(9.5, verH * 0.37) }]}>
-                {t('klogin_version_badge', { a0: '2.0' })}
+                {t('klogin_version_badge', { a0: APP_CONFIG.APP_VERSION_NAME })}
               </Text>
             </View>
           </View>

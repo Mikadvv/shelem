@@ -10,9 +10,9 @@ declare const require: (id: string) => any;
 
 const LOW_BW_VIDEO_CONSTRAINTS = {
   facingMode: 'user',
-  width: { ideal: 160, max: 160 },
-  height: { ideal: 160, max: 160 },
-  frameRate: { ideal: 10, max: 10 },
+  width: { ideal: 240, max: 360 },
+  height: { ideal: 320, max: 480 },
+  frameRate: { ideal: 15, max: 15 },
 };
 
 const OPUS_LOW_BW_FMTP =

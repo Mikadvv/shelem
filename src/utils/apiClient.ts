@@ -910,6 +910,7 @@ export interface LiveMatchSeatView {
   avatarUrl: string;
   level: number;
   isVip: boolean;
+  mediaVote?: boolean;
   pingMs?: number;
 }
 
@@ -919,6 +920,11 @@ export interface LiveMatchView {
   title: string;
   jokerMode: boolean;
   antiCheat: boolean;
+  mediaAllowed?: boolean;
+  mediaVotes?: Record<string, boolean>;
+  mediaConsentCount?: number;
+  mediaRequiredCount?: number;
+  myMediaVote?: boolean;
   currency: 'COINS' | 'USDT';
   entryCoins: number;
   entryUsdt: number;
@@ -1024,6 +1030,16 @@ export async function chatLiveMatchOnServer(
   return apiFetch(`/api/matches/live/${encodeURIComponent(roomId)}/chat`, {
     method: 'POST',
     body: JSON.stringify({ text }),
+  });
+}
+
+export async function setLiveMatchMediaPermissionOnServer(
+  roomId: string,
+  allow: boolean
+): Promise<{ match: LiveMatchView }> {
+  return apiFetch(`/api/matches/live/${encodeURIComponent(roomId)}/media-permission`, {
+    method: 'POST',
+    body: JSON.stringify({ allow }),
   });
 }
 

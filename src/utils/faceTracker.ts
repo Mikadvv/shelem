@@ -206,16 +206,17 @@ function detectSkinHeadCentroid(
   w: number,
   h: number
 ): { cx: number; cy: number; sizeRel: number } | null {
-  let sumX = 0;
-  let sumY = 0;
-  let sumW = 0;
-  let minX = w;
-  let maxX = 0;
-  let minY = h;
-  let maxY = 0;
-  let skinCount = 0;
+  const rowCount = new Float32Array(h);
+  const rowSumX = new Float32Array(h);
+  const rowMinX = new Int16Array(h).fill(w);
+  const rowMaxX = new Int16Array(h).fill(-1);
+  let totalSkin = 0;
 
   for (let y = 0; y < h; y++) {
+    let rCnt = 0;
+    let rSumX = 0;
+    let rMinX = w;
+    let rMaxX = -1;
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
       const idx = p * 4;
@@ -228,38 +229,86 @@ function detectSkinHeadCentroid(
       const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
 
       const isSkin =
-        yVal > 42 &&
-        cb >= 77 &&
-        cb <= 129 &&
-        cr >= 133 &&
-        cr <= 176 &&
-        r > g &&
-        r > b;
+        yVal > 35 &&
+        cb >= 74 &&
+        cb <= 132 &&
+        cr >= 130 &&
+        cr <= 178 &&
+        r > b + 6 &&
+        r >= g - 4;
 
       if (!isSkin) continue;
-      skinCount++;
+      totalSkin++;
 
-      const motion = prevGray ? Math.abs(gray[p] - prevGray[p]) : 12;
-      const weight = motion > 8 ? 2.4 : 1.0;
+      const motion = prevGray ? Math.abs(gray[p] - prevGray[p]) : 10;
+      const weight = motion > 8 ? 1.8 : 1.0;
 
-      sumX += x * weight;
-      sumY += y * weight;
-      sumW += weight;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
+      rCnt += weight;
+      rSumX += x * weight;
+      if (x < rMinX) rMinX = x;
+      if (x > rMaxX) rMaxX = x;
+    }
+    rowCount[y] = rCnt;
+    rowSumX[y] = rSumX;
+    rowMinX[y] = rMinX;
+    rowMaxX[y] = rMaxX;
+  }
+
+  const areaFrac = totalSkin / (w * h);
+  if (areaFrac < 0.012 || areaFrac > 0.62) return null;
+
+  // Locate strongest compact head-sized vertical band so torso/arms never pull pan off the face
+  const minDim = Math.min(w, h);
+  const winH = clamp(Math.round(minDim * 0.46), 18, h);
+  let bestScore = -1;
+  let bestStartY = 0;
+
+  let curSum = 0;
+  for (let y = 0; y < h; y++) {
+    curSum += rowCount[y];
+    if (y >= winH) curSum -= rowCount[y - winH];
+    if (y >= winH - 1) {
+      const y0 = y - winH + 1;
+      // Gentle upper tie-breaker prefers face over lower neck/chest if density is similar
+      const topBias = 1.0 - (y0 / Math.max(1, h)) * 0.14;
+      const score = curSum * topBias;
+      if (score > bestScore) {
+        bestScore = score;
+        bestStartY = y0;
+      }
     }
   }
 
-  const areaFrac = skinCount / (w * h);
-  if (areaFrac < 0.015 || areaFrac > 0.52 || sumW <= 0) return null;
+  if (bestScore <= 0) return null;
 
-  const spanX = (maxX - minX) / w;
-  const spanY = (maxY - minY) / h;
-  const cx = sumX / sumW / w;
-  const cy = clamp(sumY / sumW / h - spanY * 0.08, 0.08, 0.92);
-  const sizeRel = clamp(Math.max(spanX, spanY * 0.85), 0.22, 0.65);
+  const bestEndY = Math.min(h - 1, bestStartY + winH - 1);
+  let sumX = 0;
+  let sumY = 0;
+  let sumW = 0;
+  let minX = w;
+  let maxX = 0;
+  let minY = bestEndY;
+  let maxY = bestStartY;
+
+  for (let y = bestStartY; y <= bestEndY; y++) {
+    const cnt = rowCount[y];
+    if (cnt <= 0) continue;
+    sumX += rowSumX[y];
+    sumY += y * cnt;
+    sumW += cnt;
+    if (rowMinX[y] < minX) minX = rowMinX[y];
+    if (rowMaxX[y] > maxX) maxX = rowMaxX[y];
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  if (sumW <= 0) return null;
+
+  const spanX = Math.max(0, maxX - minX) / w;
+  const spanY = Math.max(0, maxY - minY) / h;
+  const cx = clamp(sumX / sumW / w, 0.06, 0.94);
+  const cy = clamp(sumY / sumW / h - spanY * 0.06, 0.06, 0.94);
+  const sizeRel = clamp(Math.max(spanX * (w / minDim), spanY * 0.85 * (h / minDim)), 0.24, 0.65);
   return { cx, cy, sizeRel };
 }
 
@@ -326,7 +375,7 @@ export function useFaceFramedVideo(
       if (cancelled) return;
       rafId = window.requestAnimationFrame(stepLoop);
 
-      const minIntervalMs = activeSkin !== 'none' ? 32 : 120;
+      const minIntervalMs = activeSkin !== 'none' ? 28 : 48;
       if (nowPerf - lastTickAt < minIntervalMs) return;
       lastTickAt = nowPerf;
 
@@ -371,7 +420,7 @@ export function useFaceFramedVideo(
         }
       }
 
-      // 2) Pico cascade + Skin/Motion fallback while MediaPipe loads or on heavy angles
+      // 2) Instant Pico cascade + Skin/Motion fallback while MediaPipe loads or on heavy angles
       if (rawCenterX === null && scratchCtx) {
         const w = 176;
         const h = Math.max(96, Math.round((176 * vh) / vw));
@@ -390,11 +439,9 @@ export function useFaceFramedVideo(
 
         if (classifier) {
           const rawDets = runPicoCascade(gray, h, w, classifier);
-          memorySlots[memoryCursor] = rawDets;
-          memoryCursor = (memoryCursor + 1) % memorySlots.length;
-          const clusters = clusterPicoDetections(memorySlots.flat(), 0.25);
+          const clusters = clusterPicoDetections(rawDets, 0.25);
 
-          if (clusters.length > 0 && clusters[0][3] >= 1.5) {
+          if (clusters.length > 0 && clusters[0][3] >= 1.2) {
             const [r, c, s] = clusters[0];
             rawCenterX = c / w;
             rawCenterY = clamp((r - s * 0.04) / h, 0.06, 0.94);
@@ -414,10 +461,11 @@ export function useFaceFramedVideo(
         prevGray = gray;
       }
 
-      // 3) Compute smoothed camera pose (update React state max ~8Hz to keep React fast)
+      // 3) Compute zero-lag smoothed camera pose
       const now = Date.now();
       let target: FramePose = { ...DEFAULT_LOWER_FRAME };
       let shouldUpdatePose = true;
+      const wasValid = now - lastValidAt < 2000 && lastValidAt > 0;
 
       if (rawCenterX !== null && rawCenterY !== null) {
         lastValidAt = now;
@@ -465,7 +513,13 @@ export function useFaceFramedVideo(
       }
 
       if (shouldUpdatePose) {
-        const alpha = activeSkin !== 'none' ? 0.24 : 0.36;
+        const jumpDelta = Math.max(
+          Math.abs(target.objX - smoothed.objX),
+          Math.abs(target.objY - smoothed.objY),
+          Math.abs(target.tx - smoothed.tx),
+          Math.abs(target.ty - smoothed.ty)
+        );
+        const alpha = !wasValid || jumpDelta > 8 ? 1.0 : 0.78;
         smoothed = {
           zoom: smoothed.zoom + (target.zoom - smoothed.zoom) * alpha,
           tx: smoothed.tx + (target.tx - smoothed.tx) * alpha,
@@ -473,7 +527,7 @@ export function useFaceFramedVideo(
           objX: smoothed.objX + (target.objX - smoothed.objX) * alpha,
           objY: smoothed.objY + (target.objY - smoothed.objY) * alpha,
         };
-        if (now - lastPoseStateAt >= 120) {
+        if (alpha === 1.0 || now - lastPoseStateAt >= 50) {
           lastPoseStateAt = now;
           setFrame({ ...smoothed });
         }
@@ -647,9 +701,6 @@ export function useCompositedFaceStream(
       if (cancelled) return;
       rafId = window.requestAnimationFrame(stepLoop);
 
-      if (nowPerf - lastDrawAt < 95) return; // Strict <= 10 fps compositor cadence
-      lastDrawAt = nowPerf;
-
       if (hiddenVid.readyState < 2 || hiddenVid.videoWidth <= 0 || hiddenVid.videoHeight <= 0) {
         return;
       }
@@ -661,12 +712,13 @@ export function useCompositedFaceStream(
       if (!cropInitialized) {
         cropSize = minDim * 0.86;
         cropX = (vw - cropSize) * 0.5;
-        cropY = clamp(vh * 0.54 - cropSize * 0.5, 0, Math.max(0, vh - cropSize));
+        cropY = clamp(vh * 0.5 - cropSize * 0.5, 0, Math.max(0, vh - cropSize));
         cropInitialized = true;
       }
 
       const skin = activeSkinRef.current;
-      const detectIntervalMs = skin !== 'none' ? 38 : 110;
+      // Track continuously (~24Hz) independently of the 10fps outgoing frame emitter so panning has zero lag
+      const detectIntervalMs = skin !== 'none' ? 32 : 42;
       let rawCenterX: number | null = null;
       let rawCenterY: number | null = null;
       let rawSizeRel = 0.38;
@@ -725,10 +777,8 @@ export function useCompositedFaceStream(
 
           if (classifier) {
             const rawDets = runPicoCascade(gray, h, w, classifier);
-            memorySlots[memoryCursor] = rawDets;
-            memoryCursor = (memoryCursor + 1) % memorySlots.length;
-            const clusters = clusterPicoDetections(memorySlots.flat(), 0.25);
-            if (clusters.length > 0 && clusters[0][3] >= 1.5) {
+            const clusters = clusterPicoDetections(rawDets, 0.25);
+            if (clusters.length > 0 && clusters[0][3] >= 1.2) {
               const [r, c, s] = clusters[0];
               rawCenterX = c / w;
               rawCenterY = clamp((r - s * 0.04) / h, 0.06, 0.94);
@@ -750,24 +800,43 @@ export function useCompositedFaceStream(
         const now = Date.now();
         let targetSize = minDim * 0.86;
         let targetX = (vw - targetSize) * 0.5;
-        let targetY = clamp(vh * 0.54 - targetSize * 0.5, 0, Math.max(0, vh - targetSize));
+        let targetY = clamp(vh * 0.5 - targetSize * 0.5, 0, Math.max(0, vh - targetSize));
         let shouldEase = true;
+        const wasLocked = hasFaceLock;
 
         if (rawCenterX !== null && rawCenterY !== null) {
           lastValidAt = now;
           hasFaceLock = true;
           setFaceDetected(true);
           const estEyeCx = rawCenterX;
-          const estEyeCy = clamp(rawCenterY - rawSizeRel * 0.11, 0.08, 0.86);
+          const estEyeCy = clamp(rawCenterY - rawSizeRel * 0.11, 0.06, 0.88);
           const estEyeDist = clamp(rawSizeRel * 0.39, 0.1, 0.38);
-          smoothEyeCx += (estEyeCx - smoothEyeCx) * 0.32;
-          smoothEyeCy += (estEyeCy - smoothEyeCy) * 0.32;
-          smoothEyeDistNorm += (estEyeDist - smoothEyeDistNorm) * 0.32;
 
           const faceBoxPx = Math.max(minDim * 0.18, rawSizeRel * minDim);
-          targetSize = clamp(faceBoxPx * 2.15, minDim * 0.44, minDim);
+          targetSize = clamp(faceBoxPx * 2.05, minDim * 0.48, minDim * 0.95);
           targetX = clamp(rawCenterX * vw - targetSize * 0.5, 0, Math.max(0, vw - targetSize));
           targetY = clamp(rawCenterY * vh - targetSize * 0.47, 0, Math.max(0, vh - targetSize));
+
+          const jump = Math.max(
+            Math.abs(targetX - cropX),
+            Math.abs(targetY - cropY),
+            Math.abs(targetSize - cropSize)
+          );
+          if (!wasLocked || jump > minDim * 0.055) {
+            // Instant snap on first lock or head move across top/mid/bottom
+            cropSize = targetSize;
+            cropX = targetX;
+            cropY = targetY;
+            smoothEyeCx = estEyeCx;
+            smoothEyeCy = estEyeCy;
+            smoothEyeDistNorm = estEyeDist;
+            shouldEase = false;
+          } else {
+            const eyeAlpha = 0.78;
+            smoothEyeCx += (estEyeCx - smoothEyeCx) * eyeAlpha;
+            smoothEyeCy += (estEyeCy - smoothEyeCy) * eyeAlpha;
+            smoothEyeDistNorm += (estEyeDist - smoothEyeDistNorm) * eyeAlpha;
+          }
         } else if (now - lastValidAt < 2000) {
           shouldEase = false;
         } else {
@@ -776,12 +845,23 @@ export function useCompositedFaceStream(
         }
 
         if (shouldEase) {
-          const alpha = skin !== 'none' ? 0.26 : 0.34;
-          cropSize += (targetSize - cropSize) * alpha;
-          cropX += (targetX - cropX) * alpha;
-          cropY += (targetY - cropY) * alpha;
+          const delta = Math.max(
+            Math.abs(targetX - cropX),
+            Math.abs(targetY - cropY),
+            Math.abs(targetSize - cropSize)
+          );
+          if (delta > minDim * 0.012) {
+            const alpha = 0.78;
+            cropSize += (targetSize - cropSize) * alpha;
+            cropX += (targetX - cropX) * alpha;
+            cropY += (targetY - cropY) * alpha;
+          }
         }
       }
+
+      // Emit outgoing composited stream frame at max 10 FPS (~95ms interval); frame 0 draws immediately
+      if (lastDrawAt !== 0 && nowPerf - lastDrawAt < 95) return;
+      lastDrawAt = nowPerf;
 
       // Clamp active crop cleanly inside source video bounds
       const safeSize = Math.max(16, Math.min(minDim, cropSize));

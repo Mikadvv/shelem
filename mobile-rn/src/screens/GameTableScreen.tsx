@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, ImageBackground, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat, updateActiveSkin } from '../api/client';
+import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat, setLiveMatchMediaPermission, updateActiveSkin } from '../api/client';
 import { CardView } from '../components/CardView';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
@@ -1036,6 +1036,7 @@ export function GameTableScreen({
   const [aiTakeover, setAiTakeover] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
+  const [mediaPermBusy, setMediaPermBusy] = useState(false);
   const [emoteOpen, setEmoteOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
@@ -1285,6 +1286,28 @@ export function GameTableScreen({
     setTapHint(msg);
     if (tapHintTimerRef.current) clearTimeout(tapHintTimerRef.current);
     tapHintTimerRef.current = setTimeout(() => setTapHint(null), 1800);
+  };
+  const myLiveMediaVote = Boolean(liveMatch?.mediaVotes?.[user.userId] ?? liveMatch?.seats?.[0]?.mediaVote);
+  const handleToggleLiveMediaPermission = async () => {
+    if (!isLive || !roomId || mediaPermBusy) return;
+    const nextAllow = !myLiveMediaVote;
+    setMediaPermBusy(true);
+    try {
+      const res = await setLiveMatchMediaPermission(roomId, nextAllow);
+      setLiveMatch(res.match);
+      const count = res.match.mediaConsentCount ?? 0;
+      if (res.match.mediaAllowed) {
+        showTapHint(t('kg_live_media_unlocked', { a0: toFa(count) }));
+      } else if (nextAllow) {
+        showTapHint(t('kg_live_media_vote_on', { a0: toFa(count) }));
+      } else {
+        showTapHint(t('kg_live_media_vote_off', { a0: toFa(count) }));
+      }
+    } catch (err) {
+      showTapHint(err instanceof Error ? err.message : t('kwr_err_media'));
+    } finally {
+      setMediaPermBusy(false);
+    }
   };
 
   // Authentic 4-stage dealing: 12 -> 12 -> 12 -> kitty (4/6) -> 12 to dealer
@@ -2633,6 +2656,80 @@ export function GameTableScreen({
               </Text>
             </ImageBackground>
           </TouchableOpacity>
+
+          {/* ---------------- IN-GAME CAMERA PERMISSION BUTTON WITH 4 LAYOUT-MATCHED DOTS ---------------- */}
+          {isLive && liveMatch ? (() => {
+            const camPermSize = Math.round(W * 0.094);
+            const camPermRadius = Math.round(camPermSize * 0.26);
+            const camDotSize = Math.max(5.5, Math.round(camPermSize * 0.175));
+            const camDotEdge = -camDotSize / 2 + 1;
+            const camDotMid = (camPermSize - camDotSize) / 2;
+            const camDotPositions = [
+              { left: camDotMid, top: camDotEdge },    // Top -> Partner (seat 2)
+              { right: camDotEdge, top: camDotMid },   // Right -> Right Opponent (seat 1)
+              { left: camDotMid, bottom: camDotEdge }, // Bottom -> Me (seat 0)
+              { left: camDotEdge, top: camDotMid },    // Left -> Left Opponent (seat 3)
+            ];
+            const camSeatVotes = [
+              Boolean(liveMatch.seats?.[2]?.userId && liveMatch.seats?.[2]?.mediaVote),
+              Boolean(liveMatch.seats?.[1]?.userId && liveMatch.seats?.[1]?.mediaVote),
+              Boolean(myLiveMediaVote || (liveMatch.seats?.[0]?.userId && liveMatch.seats?.[0]?.mediaVote)),
+              Boolean(liveMatch.seats?.[3]?.userId && liveMatch.seats?.[3]?.mediaVote),
+            ];
+            return (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={mediaPermBusy}
+                onPress={() => void handleToggleLiveMediaPermission()}
+                accessibilityLabel={t('kwr_cam_toggle_a11y')}
+                style={[
+                  styles.camPermBtn,
+                  {
+                    right: W * 0.0386,
+                    top: W * 0.254,
+                    width: camPermSize,
+                    height: camPermSize,
+                    borderRadius: camPermRadius,
+                  },
+                  (mediaAllowed || myLiveMediaVote) && styles.camPermBtnOn,
+                ]}>
+                <View style={styles.camPermIconWrap} pointerEvents="none">
+                  <View style={styles.camPermTopBump} />
+                  <View style={styles.camPermBody}>
+                    <View style={[styles.camPermLensOuter, (mediaAllowed || myLiveMediaVote) && styles.camPermLensOuterOn]}>
+                      <View style={styles.camPermLensInner} />
+                    </View>
+                  </View>
+                  {!myLiveMediaVote && !mediaAllowed && <View style={styles.camPermSlash} />}
+                </View>
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: -2,
+                    top: -2,
+                    width: camPermSize,
+                    height: camPermSize,
+                  }}>
+                  {camDotPositions.map((pos, idx) => (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.camPermSideDot,
+                        {
+                          width: camDotSize,
+                          height: camDotSize,
+                          borderRadius: camDotSize / 2,
+                        },
+                        pos,
+                        camSeatVotes[idx] && styles.camPermSideDotLit,
+                      ]}
+                    />
+                  ))}
+                </View>
+              </TouchableOpacity>
+            );
+          })() : null}
 
           {liveError || tapHint ? <View style={[styles.errBannerWrap, {
           top: W * 0.25
@@ -4203,5 +4300,87 @@ const styles = StyleSheet.create({
     color: '#fecaca',
     fontSize: 11.5,
     fontWeight: '900'
+  },
+  camPermBtn: {
+    position: 'absolute',
+    zIndex: 60,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#07241d',
+    borderWidth: 2,
+    borderColor: '#d9b45a',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 4
+  },
+  camPermBtnOn: {
+    backgroundColor: '#0a4d3a',
+    borderColor: '#34d399'
+  },
+  camPermIconWrap: {
+    width: 19,
+    height: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative'
+  },
+  camPermTopBump: {
+    width: 7,
+    height: 2.5,
+    borderTopLeftRadius: 1.5,
+    borderTopRightRadius: 1.5,
+    backgroundColor: '#f5df9c',
+    marginBottom: 1
+  },
+  camPermBody: {
+    width: 17,
+    height: 11,
+    borderRadius: 3,
+    backgroundColor: '#f5df9c',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  camPermLensOuter: {
+    width: 7.5,
+    height: 7.5,
+    borderRadius: 3.75,
+    backgroundColor: '#09231b',
+    borderWidth: 1.2,
+    borderColor: '#fff8de',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  camPermLensOuterOn: {
+    backgroundColor: '#10b981',
+    borderColor: '#d1fae5'
+  },
+  camPermLensInner: {
+    width: 2.6,
+    height: 2.6,
+    borderRadius: 1.3,
+    backgroundColor: '#e2f8f0'
+  },
+  camPermSlash: {
+    position: 'absolute',
+    width: 19,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#ff5b4a',
+    transform: [{ rotate: '-35deg' }]
+  },
+  camPermSideDot: {
+    position: 'absolute',
+    backgroundColor: '#0a2d23',
+    borderWidth: 1,
+    borderColor: 'rgba(217, 180, 90, 0.5)'
+  },
+  camPermSideDotLit: {
+    backgroundColor: '#22c55e',
+    borderColor: '#d1fae5',
+    shadowColor: '#34d399',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 4
   }
 });

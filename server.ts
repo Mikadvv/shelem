@@ -3473,15 +3473,14 @@ async function startServer() {
       if (agreed) yes += 1;
     }
     const allowMedia = Boolean(room.allowMedia);
-    const mediaAllowed = isCustom
-      ? allowMedia
-      : activeIds.length > 0 && yes === activeIds.length;
+    // In the Waiting Room camera and microphone are always allowed; votes carry into the Game Table (where >= 3 approvals unlock media).
+    const mediaAllowed = true;
     return {
       isCustom,
       allowMedia,
       mediaVotes: activeMediaVotes,
       mediaConsentCount: yes,
-      mediaRequiredCount: activeIds.length,
+      mediaRequiredCount: 3,
       mediaAllowed,
     };
   };
@@ -3905,35 +3904,18 @@ async function startServer() {
       return;
     }
     const allow = Boolean((req.body || {}).allow);
-    const isCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
-    if (isCustom) {
-      if (room.hostUserId !== account.userId) {
-        res.status(403).json({ error: 'در میزهای خصوصی فقط سازنده میز مجوز دوربین و میکروفون را تعیین می‌کند.' });
-        return;
-      }
-      room.allowMedia = allow;
-      appendRoomLog(room, {
-        userId: account.userId,
-        sender: 'قانون میز',
-        text: allow
-          ? 'میزبان اجازه روشن کردن دوربین و میکروفون را در این میز فعال کرد.'
-          : 'میزبان اجازه دوربین و میکروفون را غیرفعال کرد.',
-        kind: 'rule',
-      });
-    } else {
-      if (!room.mediaVotes) room.mediaVotes = {};
-      room.mediaVotes[account.userId] = allow;
-      seat.mediaVote = allow;
-      const ms = computeRoomMediaState(room);
-      appendRoomLog(room, {
-        userId: account.userId,
-        sender: 'مجوز رسانه',
-        text: allow
-          ? `${account.displayName} با فعال شدن دوربین و میکروفون موافقت کرد (${ms.mediaConsentCount}/${ms.mediaRequiredCount}).`
-          : `${account.displayName} موافقت با دوربین و میکروفون را لغو کرد.`,
-        kind: 'rule',
-      });
-    }
+    if (!room.mediaVotes) room.mediaVotes = {};
+    room.mediaVotes[account.userId] = allow;
+    seat.mediaVote = allow;
+    const ms = computeRoomMediaState(room);
+    appendRoomLog(room, {
+      userId: account.userId,
+      sender: 'مجوز رسانه',
+      text: allow
+        ? `${account.displayName} با فعال شدن دوربین و میکروفون در بازی موافقت کرد (${ms.mediaConsentCount}/۳).`
+        : `${account.displayName} موافقت با دوربین و میکروفون در بازی را لغو کرد.`,
+      kind: 'rule',
+    });
     room.updatedAt = Date.now();
     saveDb(db);
     res.json({ room: roomView(room) });
@@ -4308,6 +4290,7 @@ async function startServer() {
     jokerMode: boolean;
     ruleTieBreaker?: AceTieBreakerResult | null;
     antiCheat: boolean;
+    mediaVotes: Record<string, boolean>;
     mediaAllowed: boolean;
     currency: AssetSymbol;
     entryCoins: number;
@@ -4519,6 +4502,15 @@ async function startServer() {
         ? customTable.targetScore
         : getOfficialTargetScore(room.tierId, jokerMode);
 
+    const initialMediaVotes: Record<string, boolean> = {};
+    let initialMediaYes = 0;
+    for (const s of seats) {
+      if (!s.userId) continue;
+      const agreed = Boolean(room.mediaVotes?.[s.userId]);
+      initialMediaVotes[s.userId] = agreed;
+      if (agreed) initialMediaYes += 1;
+    }
+
     const match: LiveMatchState = {
       roomId: room.id,
       tierId: room.tierId,
@@ -4528,7 +4520,8 @@ async function startServer() {
       jokerMode,
       ruleTieBreaker,
       antiCheat: Boolean(customTable?.antiCheat),
-      mediaAllowed: computeRoomMediaState(room).mediaAllowed,
+      mediaVotes: initialMediaVotes,
+      mediaAllowed: initialMediaYes >= 3,
       currency: room.currency,
       entryCoins: room.entryCoins,
       entryUsdt: room.entryUsdt,
@@ -5108,6 +5101,16 @@ async function startServer() {
       m.phase === 'PLAYING'
         ? Math.max(0, Math.min(turnLimitSeconds, turnLimitSeconds - elapsedSec))
         : 0;
+    const mediaVotes: Record<string, boolean> = {};
+    let mediaYes = 0;
+    for (const s of m.seats) {
+      if (!s.userId) continue;
+      const agreed = Boolean(m.mediaVotes?.[s.userId]);
+      mediaVotes[s.userId] = agreed;
+      if (agreed) mediaYes += 1;
+    }
+    const mediaAllowedNow = mediaYes >= 3;
+    m.mediaAllowed = mediaAllowedNow;
     return {
       roomId: m.roomId,
       tierId: m.tierId,
@@ -5124,7 +5127,11 @@ async function startServer() {
           }
         : null,
       antiCheat: m.antiCheat,
-      mediaAllowed: Boolean(m.mediaAllowed),
+      mediaAllowed: mediaAllowedNow,
+      mediaVotes,
+      mediaConsentCount: mediaYes,
+      mediaRequiredCount: 3,
+      myMediaVote: Boolean(mediaVotes[userId]),
       currency: m.currency,
       entryCoins: m.entryCoins,
       entryUsdt: m.entryUsdt,
@@ -5211,6 +5218,7 @@ async function startServer() {
           avatarUrl: avatarOf(acc) || s.avatarUrl,
           level: acc?.level ?? s.level,
           isVip: s.isVip,
+          mediaVote: Boolean(mediaVotes[s.userId]),
           pingMs,
         };
       }),
@@ -5430,6 +5438,40 @@ async function startServer() {
       seat: mySeat,
       sender: account.displayName,
       text,
+      time: nowHm(),
+    });
+    if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
+    m.updatedAt = Date.now();
+    res.json({ match: serializeLiveMatchForUser(m, account.userId) });
+  });
+
+  app.post('/api/matches/live/:roomId/media-permission', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const m = liveMatches.get(String(req.params.roomId || ''));
+    if (!m) {
+      res.status(404).json({ error: 'بازی یافت نشد.' });
+      return;
+    }
+    const mySeat = m.seats.findIndex((s) => s.userId === account.userId);
+    if (mySeat < 0) {
+      res.status(403).json({ error: 'شما عضو این بازی نیستید.' });
+      return;
+    }
+    const allow = Boolean((req.body || {}).allow);
+    if (!m.mediaVotes) m.mediaVotes = {};
+    m.mediaVotes[account.userId] = allow;
+    let yes = 0;
+    for (const s of m.seats) {
+      if (s.userId && m.mediaVotes[s.userId]) yes += 1;
+    }
+    m.mediaAllowed = yes >= 3;
+    m.chat.push({
+      id: `mc_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      seat: mySeat,
+      sender: 'مجوز رسانه',
+      text: allow
+        ? `${account.displayName} با دوربین و میکروفون موافقت کرد (${yes}/۳).`
+        : `${account.displayName} موافقت دوربین و میکروفون را لغو کرد (${yes}/۳).`,
       time: nowHm(),
     });
     if (m.chat.length > 50) m.chat.splice(0, m.chat.length - 50);
@@ -6090,7 +6132,7 @@ async function startServer() {
       return;
     }
     const mediaAllowed = match
-      ? Boolean(match.mediaAllowed)
+      ? Object.values(match.mediaVotes || {}).filter(Boolean).length >= 3 || Boolean(match.mediaAllowed)
       : room
       ? computeRoomMediaState(room).mediaAllowed
       : false;

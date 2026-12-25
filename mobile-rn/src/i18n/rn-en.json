@@ -902,7 +902,7 @@
   "kwr_media_perm_host": "Allow camera & mic (Host only)",
   "kwr_media_perm_count": "Allow camera & mic ({a0}/{a1})",
   "kwr_media_host_toast": "Only the host can change media permission for this custom table.",
-  "kwr_media_locked_toast": "Camera & microphone permission is not enabled for this table yet.",
+  "kwr_media_locked_toast": "At least 3 players must confirm the camera permission button at the table to enable camera & mic.",
   "klogin_panel_title": "Enter Game",
   "klogin_btn_google": "Sign in with Google",
   "klogin_btn_guest": "Play as Guest",
@@ -918,9 +918,9 @@
   "kwr_tie_ace": "2–2 Tie — Ace draw decides",
   "kwr_select_mode_first": "Please choose \"With Joker\" or \"Classic\" at the top first.",
   "kwr_pick_mode_short": "Pick Mode",
-  "kwr_guide_shelem_official": "Table Guide: First select \"With Joker\" or \"Classic\" at the top, optionally tap the center camera icon to allow media, then tap Ready at the center.",
-  "kwr_guide_shelem_custom": "Table Guide: The host sets \"With Joker / Classic\" and the center camera icon; the game starts once all 4 players tap Ready.",
-  "kwr_guide_hokm": "Hokm Guide: Match is 7 hands; optionally tap the camera icon at the top, then tap Ready on the table.",
+  "kwr_guide_shelem_official": "Table Guide: Select \"With Joker\" or \"Classic\" at the top, then tap Ready. Camera & mic are open in the waiting room; tap the camera icon to vote for in-game camera & mic (needs 3/4).",
+  "kwr_guide_shelem_custom": "Table Guide: The host sets \"With Joker / Classic\". Camera & mic are open in the waiting room; tap the center camera icon to vote for in-game camera & mic (needs 3/4).",
+  "kwr_guide_hokm": "Hokm Guide: Match is 7 hands. Camera & mic are open in the waiting room; tap the top camera icon to vote for in-game camera & mic (needs 3/4).",
   "kwr_hokm_sub_rounds": " · 7 Hands",
   "kwr_err_rule": "Failed to update table mode.",
   "kwr_err_vote": "Failed to submit rule vote.",
@@ -933,5 +933,8 @@
   "kg_live_eyewear_title": "🕶 Live Camera Glasses",
   "kg_live_eyewear_preview_hint": "Turn on camera to preview glasses on your face",
   "kg_live_eyewear_cam_on": "Live Camera Test",
-  "kg_live_eyewear_cam_off": "Turn Off Camera"
+  "kg_live_eyewear_cam_off": "Turn Off Camera",
+  "kg_live_media_vote_on": "Camera vote confirmed ({a0}/3)",
+  "kg_live_media_vote_off": "Camera vote removed ({a0}/3)",
+  "kg_live_media_unlocked": "In-game camera & microphone unlocked! ({a0} confirmed)"
 }

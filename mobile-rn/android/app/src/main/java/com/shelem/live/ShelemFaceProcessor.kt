@@ -56,7 +56,7 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
   companion object {
     private const val OUT_SIZE = 160
     private const val MIN_OUTPUT_INTERVAL_NS = 95_000_000L // ~10 fps max
-    private const val DETECT_INTERVAL_MS = 145L
+    private const val DETECT_INTERVAL_MS = 0L // Run detection on every outgoing frame for zero panning lag
     private const val HOLD_VALID_MS = 2000L
   }
 
@@ -258,7 +258,7 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
 
     val bmp = srcBitmap
     if (bmp != null) {
-      val scaleDet = min(1f, 112f / minDim)
+      val scaleDet = min(1f, 180f / minDim)
       var targetDetW = (srcW * scaleDet).toInt().coerceAtLeast(32)
       if (targetDetW % 2 != 0) targetDetW += 1
       val targetDetH = ((srcH * targetDetW.toFloat()) / srcW).toInt().coerceAtLeast(32)
@@ -313,25 +313,42 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
 
     var targetSize = minDim * 0.86f
     var targetX = (srcW - targetSize) * 0.5f
-    var targetY = (srcH * 0.52f - targetSize * 0.5f).coerceIn(0f, max(0f, srcH - targetSize))
+    var targetY = (srcH * 0.50f - targetSize * 0.5f).coerceIn(0f, max(0f, srcH - targetSize))
     var shouldEase = true
+    val wasLocked = hasValidFace
 
     if (detEyeCx != null && detEyeCy != null) {
       hasValidFace = true
       lastValidMs = nowMs
 
-      val eyeAlpha = if (skin != "none") 0.34f else 0.28f
-      smoothEyeCx += (detEyeCx - smoothEyeCx) * eyeAlpha
-      smoothEyeCy += (detEyeCy - smoothEyeCy) * eyeAlpha
-      smoothEyeDistNorm += (detEyeDistNorm - smoothEyeDistNorm) * eyeAlpha
-      smoothRollDeg += (detRollDeg - smoothRollDeg) * 0.22f
-
-      val faceCenterX = smoothEyeCx * srcW
-      val faceCenterY = smoothEyeCy * srcH + smoothEyeDistNorm * minDim * 0.24f
-      val estFaceSizePx = max(minDim * 0.20f, smoothEyeDistNorm * minDim * 2.45f)
-      targetSize = (estFaceSizePx * 2.15f).coerceIn(minDim * 0.44f, minDim)
+      val faceCenterX = detEyeCx * srcW
+      val faceCenterY = detEyeCy * srcH + detEyeDistNorm * minDim * 0.24f
+      val estFaceSizePx = max(minDim * 0.20f, detEyeDistNorm * minDim * 2.45f)
+      targetSize = (estFaceSizePx * 2.05f).coerceIn(minDim * 0.48f, minDim * 0.95f)
       targetX = (faceCenterX - targetSize * 0.5f).coerceIn(0f, max(0f, srcW - targetSize))
       targetY = (faceCenterY - targetSize * 0.48f).coerceIn(0f, max(0f, srcH - targetSize))
+
+      val jump = max(
+        max(abs(targetX - smoothCropX), abs(targetY - smoothCropY)),
+        abs(targetSize - smoothCropSize)
+      )
+      if (!wasLocked || jump > minDim * 0.055f) {
+        // Immediate zero-lag snap on first face lock or real movement across top/middle/bottom
+        smoothEyeCx = detEyeCx
+        smoothEyeCy = detEyeCy
+        smoothEyeDistNorm = detEyeDistNorm
+        smoothRollDeg = detRollDeg
+        smoothCropSize = targetSize
+        smoothCropX = targetX
+        smoothCropY = targetY
+        shouldEase = false
+      } else {
+        val eyeAlpha = 0.78f
+        smoothEyeCx += (detEyeCx - smoothEyeCx) * eyeAlpha
+        smoothEyeCy += (detEyeCy - smoothEyeCy) * eyeAlpha
+        smoothEyeDistNorm += (detEyeDistNorm - smoothEyeDistNorm) * eyeAlpha
+        smoothRollDeg += (detRollDeg - smoothRollDeg) * 0.45f
+      }
     } else if ((nowMs - lastValidMs) < HOLD_VALID_MS) {
       shouldEase = false
     } else {
@@ -339,27 +356,35 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
     }
 
     if (shouldEase) {
-      val cropAlpha = if (skin != "none") 0.26f else 0.32f
-      smoothCropSize += (targetSize - smoothCropSize) * cropAlpha
-      smoothCropX += (targetX - smoothCropX) * cropAlpha
-      smoothCropY += (targetY - smoothCropY) * cropAlpha
+      val delta = max(
+        max(abs(targetX - smoothCropX), abs(targetY - smoothCropY)),
+        abs(targetSize - smoothCropSize)
+      )
+      if (delta > minDim * 0.012f) {
+        val cropAlpha = 0.78f
+        smoothCropSize += (targetSize - smoothCropSize) * cropAlpha
+        smoothCropX += (targetX - smoothCropX) * cropAlpha
+        smoothCropY += (targetY - smoothCropY) * cropAlpha
+      }
     }
   }
 
   private data class SkinHeadResult(val eyeCx: Float, val eyeCy: Float, val eyeDistNorm: Float)
 
   private fun detectSkinHeadCentroid(): SkinHeadResult? {
-    var sumX = 0f
-    var sumY = 0f
-    var count = 0
-    var minX = srcW
-    var maxX = 0
-    var minY = srcH
-    var maxY = 0
+    val rowCount = IntArray(srcH)
+    val rowSumX = FloatArray(srcH)
+    val rowMinX = IntArray(srcH) { srcW }
+    val rowMaxX = IntArray(srcH) { -1 }
+    var totalSkin = 0
     var totalSamples = 0
 
     for (y in 0 until srcH step 2) {
       val rowOffset = y * srcW
+      var rCnt = 0
+      var rSumX = 0f
+      var rMinX = srcW
+      var rMaxX = -1
       for (x in 0 until srcW step 2) {
         totalSamples++
         val px = srcPixels[rowOffset + x]
@@ -369,30 +394,75 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
         val yVal = 0.299f * r + 0.587f * g + 0.114f * b
         val cb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
         val cr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
-        if (yVal > 42f && cb in 77f..129f && cr in 133f..176f && r > g && r > b) {
-          sumX += x
-          sumY += y
-          count++
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-          if (y < minY) minY = y
-          if (y > maxY) maxY = y
+        if (yVal > 35f && cb in 74f..132f && cr in 130f..178f && r > b + 6 && r >= g - 4) {
+          totalSkin++
+          rCnt++
+          rSumX += x
+          if (x < rMinX) rMinX = x
+          if (x > rMaxX) rMaxX = x
+        }
+      }
+      rowCount[y] = rCnt
+      rowSumX[y] = rSumX
+      rowMinX[y] = rMinX
+      rowMaxX[y] = rMaxX
+    }
+
+    if (totalSkin == 0 || totalSamples == 0) return null
+    val frac = totalSkin.toFloat() / totalSamples
+    if (frac < 0.012f || frac > 0.62f) return null
+
+    // Find strongest compact head-sized vertical band so neck/hands don't drag vertical pan off the face
+    val minDim = min(srcW, srcH)
+    val winH = (minDim * 0.46f).toInt().coerceIn(16, srcH)
+    var bestScore = -1f
+    var bestStartY = 0
+    var curSum = 0
+    for (y in 0 until srcH) {
+      curSum += rowCount[y]
+      if (y >= winH) curSum -= rowCount[y - winH]
+      if (y >= winH - 1) {
+        val y0 = y - winH + 1
+        val topBias = 1.0f - (y0.toFloat() / max(1, srcH)) * 0.14f
+        val score = curSum * topBias
+        if (score > bestScore) {
+          bestScore = score
+          bestStartY = y0
         }
       }
     }
+    if (bestScore <= 0f) return null
 
-    if (count == 0 || totalSamples == 0) return null
-    val frac = count.toFloat() / totalSamples
-    if (frac < 0.015f || frac > 0.55f) return null
+    val bestEndY = min(srcH - 1, bestStartY + winH - 1)
+    var sumX = 0f
+    var sumY = 0f
+    var count = 0
+    var minX = srcW
+    var maxX = 0
+    var minY = bestEndY
+    var maxY = bestStartY
 
-    val spanX = (maxX - minX).toFloat() / srcW
-    val spanY = (maxY - minY).toFloat() / srcH
+    for (y in bestStartY..bestEndY) {
+      val cnt = rowCount[y]
+      if (cnt <= 0) continue
+      sumX += rowSumX[y]
+      sumY += y * cnt
+      count += cnt
+      if (rowMinX[y] < minX) minX = rowMinX[y]
+      if (rowMaxX[y] > maxX) maxX = rowMaxX[y]
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    if (count <= 0) return null
+
+    val spanX = max(0, maxX - minX).toFloat() / srcW
+    val spanY = max(0, maxY - minY).toFloat() / srcH
     val faceCx = (sumX / count) / srcW
-    val faceCy = ((sumY / count) / srcH - spanY * 0.08f).coerceIn(0.10f, 0.90f)
-    val faceSizeRel = max(spanX, spanY * 0.85f).coerceIn(0.22f, 0.62f)
+    val faceCy = ((sumY / count) / srcH - spanY * 0.06f).coerceIn(0.06f, 0.94f)
+    val faceSizeRel = max(spanX * (srcW.toFloat() / minDim), spanY * 0.85f * (srcH.toFloat() / minDim)).coerceIn(0.24f, 0.65f)
     return SkinHeadResult(
-      eyeCx = faceCx.coerceIn(0.10f, 0.90f),
-      eyeCy = (faceCy - faceSizeRel * 0.12f).coerceIn(0.08f, 0.85f),
+      eyeCx = faceCx.coerceIn(0.08f, 0.92f),
+      eyeCy = (faceCy - faceSizeRel * 0.11f).coerceIn(0.06f, 0.88f),
       eyeDistNorm = (faceSizeRel * 0.39f).coerceIn(0.10f, 0.38f)
     )
   }

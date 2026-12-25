@@ -89,18 +89,12 @@ export function WaitingRoomScreen({
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [mediaPermBusy, setMediaPermBusy] = useState(false);
-  const mediaAllowed = Boolean(room.mediaAllowed);
+  const mediaAllowed = true;
   const [myPingMs, setMyPingMs] = useState<number | null>(() => getLatestServerPingMs());
   useEffect(() => {
     const id = setInterval(() => setMyPingMs(getLatestServerPingMs()), 5000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => {
-    if (!mediaAllowed && (micOn || camOn)) {
-      setMicOn(false);
-      setCamOn(false);
-    }
-  }, [mediaAllowed, micOn, camOn]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const {
     localDisplayStream,
@@ -111,9 +105,9 @@ export function WaitingRoomScreen({
   } = useLiveSeatMedia({
     userId: user.userId,
     roomId: room.id,
-    rtcEnabled: mediaAllowed,
-    camOn: mediaAllowed && camOn,
-    micOn: mediaAllowed && micOn,
+    rtcEnabled: true,
+    camOn,
+    micOn,
     displayName: user.displayName,
     activeSkin: user.activeSkin || 'none',
     autoRequest: false,
@@ -388,11 +382,7 @@ export function WaitingRoomScreen({
   };
   const handleToggleMediaPermission = async () => {
     if (mediaPermBusy) return;
-    if (isCustomRoom && !isRoomHost) {
-      showToast(t('kwr_media_host_toast'));
-      return;
-    }
-    const currentVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
+    const currentVote = Boolean(room.mediaVotes?.[user.userId]);
     setMediaPermBusy(true);
     try {
       const res = await setRoomMediaPermission(room.id, !currentVote);
@@ -567,9 +557,9 @@ export function WaitingRoomScreen({
   const isVoteTie = voteCounts.joker === 2 && voteCounts.classic === 2;
   const mustSelectRuleFirst = roomGameType === 'shelem' && !isCustomRoom && !myRuleVote;
   const mediaConsentCount = room.mediaConsentCount ?? 0;
-  const mediaRequiredCount = room.mediaRequiredCount ?? joinedCount;
-  const myMediaVote = isCustomRoom ? Boolean(room.allowMedia) : Boolean(room.mediaVotes?.[user.userId]);
-  const mediaLockDisabled = isCustomRoom && !isRoomHost;
+  const mediaRequiredCount = room.mediaRequiredCount ?? 3;
+  const myMediaVote = Boolean(room.mediaVotes?.[user.userId]);
+  const mediaLockDisabled = false;
 
   // Always show a clear localized guide as the first message in chat
   const guideText =
@@ -871,17 +861,21 @@ export function WaitingRoomScreen({
 
         {/* Rule + Camera Bar: Hokm badge + camera square, or Shelem [With Joker] - [Camera Square] - [Classic] */}
         {(() => {
-          const mediaLitDots = isCustomRoom
-            ? mediaAllowed ? 4 : 0
-            : Math.min(4, Math.max(0, mediaConsentCount));
+          const seatVoteByDot = [
+            Boolean(getDisplaySeat(2)?.userId && getDisplaySeat(2)?.mediaVote), // Top dot -> Partner
+            Boolean(getDisplaySeat(1)?.userId && getDisplaySeat(1)?.mediaVote), // Right dot -> Right Opponent
+            Boolean(myMediaVote || (getDisplaySeat(0)?.userId && getDisplaySeat(0)?.mediaVote)), // Bottom dot -> Me
+            Boolean(getDisplaySeat(3)?.userId && getDisplaySeat(3)?.mediaVote), // Left dot -> Left Opponent
+          ];
+          const liveUnlocked = mediaConsentCount >= mediaRequiredCount;
           const dotSize = Math.max(5.5, Math.round(camMedSize * 0.165));
           const dotEdge = -dotSize / 2 + 1;
           const dotMid = (camMedSize - dotSize) / 2;
           const dotPositions = [
-            { left: dotMid, top: dotEdge },    // top side
-            { right: dotEdge, top: dotMid },   // right side
-            { left: dotMid, bottom: dotEdge }, // bottom side
-            { left: dotEdge, top: dotMid },    // left side
+            { left: dotMid, top: dotEdge },    // top side -> Partner (relIdx 2)
+            { right: dotEdge, top: dotMid },   // right side -> Right Opponent (relIdx 1)
+            { left: dotMid, bottom: dotEdge }, // bottom side -> Me (relIdx 0)
+            { left: dotEdge, top: dotMid },    // left side -> Left Opponent (relIdx 3)
           ];
 
           const renderCamSquareBtn = () => (
@@ -897,19 +891,19 @@ export function WaitingRoomScreen({
                   height: camMedSize,
                   borderRadius: camCornerRadius,
                 },
-                (mediaAllowed || myMediaVote) && styles.camMedallionBtnOn,
+                (myMediaVote || liveUnlocked) && styles.camMedallionBtnOn,
                 mediaLockDisabled && styles.ruleVoteBtnDisabled,
               ]}>
               <View style={styles.camIconWrap} pointerEvents="none">
                 <View style={styles.camTopBump} />
                 <View style={styles.camBody}>
-                  <View style={[styles.camLensOuter, (mediaAllowed || myMediaVote) && styles.camLensOuterOn]}>
+                  <View style={[styles.camLensOuter, (myMediaVote || liveUnlocked) && styles.camLensOuterOn]}>
                     <View style={styles.camLensInner} />
                   </View>
                 </View>
-                {!myMediaVote && !mediaAllowed && <View style={styles.camSlash} />}
+                {!myMediaVote && !liveUnlocked && <View style={styles.camSlash} />}
               </View>
-              {/* 4 indicator dots on the 4 sides — light up green per consent */}
+              {/* 4 indicator dots on the 4 sides — aligned with table seat positions (top=partner, right, bottom=me, left) */}
               <View
                 pointerEvents="none"
                 style={{
@@ -921,7 +915,7 @@ export function WaitingRoomScreen({
                 }}
               >
                 {dotPositions.map((pos, idx) => {
-                  const lit = idx < mediaLitDots;
+                  const lit = seatVoteByDot[idx];
                   return (
                     <View
                       key={idx}
@@ -1729,10 +1723,6 @@ export function WaitingRoomScreen({
 
         {/* #dshChatMic: left 59.877% */}
         <TouchableOpacity onPress={async () => {
-        if (!mediaAllowed) {
-          showToast(t('kwr_media_locked_toast'));
-          return;
-        }
         const next = !micOn;
         setMicOn(next);
         if (next) {
@@ -1743,17 +1733,13 @@ export function WaitingRoomScreen({
         }
       }} style={[styles.ctBtn, {
         left: '59.877%',
-        opacity: mediaAllowed ? 1 : 0.45
+        opacity: 1
       }]} accessibilityLabel={t("k1rtnkjr")}>
-          {(!mediaAllowed || !micOn) && <View style={styles.ctSlash} />}
+          {!micOn && <View style={styles.ctSlash} />}
         </TouchableOpacity>
 
         {/* #dshChatCam: left 69.599% */}
         <TouchableOpacity onPress={async () => {
-        if (!mediaAllowed) {
-          showToast(t('kwr_media_locked_toast'));
-          return;
-        }
         const next = !camOn;
         setCamOn(next);
         if (next) {
@@ -1764,9 +1750,9 @@ export function WaitingRoomScreen({
         }
       }} style={[styles.ctBtn, {
         left: '69.599%',
-        opacity: mediaAllowed ? 1 : 0.45
+        opacity: 1
       }]} accessibilityLabel={t("k1stlalj")}>
-          {(!mediaAllowed || !camOn) && <View style={styles.ctSlash} />}
+          {!camOn && <View style={styles.ctSlash} />}
         </TouchableOpacity>
 
         {/* #dshChatEmoji: left 79.321% */}

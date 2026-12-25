@@ -60,23 +60,23 @@ jobs:
 
       - name: Copy APK to versioned filename
         run: |
-          cp mobile-rn/android/app/build/outputs/apk/release/app-release.apk shelem-hokm-v2.0.0.apk
+          cp mobile-rn/android/app/build/outputs/apk/release/app-release.apk shelem-hokm-v1.0.10.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: shelem-hokm-v2.0.0-apk
-          path: shelem-hokm-v2.0.0.apk
+          name: shelem-hokm-v1.0.10-apk
+          path: shelem-hokm-v1.0.10.apk
 
-      - name: Publish GitHub Release v2.0.0
+      - name: Publish GitHub Release v1.0.10
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: Shelem & Hokm v2.0.0
+          tag_name: v1.0.10
+          name: Shelem & Hokm v1.0.10
           body: |
-            - Pre-publish native Android & Web face-centering + active AR eyewear skin compositing capped at <= 10 fps (~90 kbps max)
+            - Instant vertical/horizontal pre-publish face panning + active AR eyewear skin compositing capped at <= 10 fps (~90 kbps max)
+            - Waiting room camera & mic open by default; live Game Table camera/mic unlocks on >= 3 player confirmations with seat-matched 4 green indicator lights
             - Live AR camera eyewear preview in Market & in-game eyewear switcher inside Table drawer
-            - Redesigned Login & Waiting Room UI, Joker/Classic rule voting meter, 4-dot camera consent badge, and chat auto-scroll
             - Multi-language support (FA / EN / AR) and low-bandwidth Opus mono audio (18 kbps DTX/FEC)
-          files: shelem-hokm-v2.0.0.apk
+          files: shelem-hokm-v1.0.10.apk

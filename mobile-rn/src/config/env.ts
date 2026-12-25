@@ -8,7 +8,7 @@ export const APP_CONFIG = {
   WEB_APP_URL: 'https://shelem.ccmaker.ir',
   PACKAGE_NAME: 'com.shelem.live',
   // Unified pre-launch version (all platforms share the same version name).
-  APP_VERSION_NAME: '2.0.0',
+  APP_VERSION_NAME: '1.0.10',
   APP_VERSION_CODE: 14,
   // Deferred until sister sets up Google Cloud Console & AppLovin MAX accounts:
   ENABLE_GOOGLE_AUTH: false,

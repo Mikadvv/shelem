@@ -436,6 +436,16 @@ export async function sendLiveMatchChat(roomId: string, text: string): Promise<{
     })
   });
 }
+export async function setLiveMatchMediaPermission(roomId: string, allow: boolean): Promise<{
+  match: LiveMatchView;
+}> {
+  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/media-permission`, {
+    method: 'POST',
+    body: JSON.stringify({
+      allow
+    })
+  });
+}
 export async function fetchFriends(): Promise<{
   friends: FriendItem[];
 }> {

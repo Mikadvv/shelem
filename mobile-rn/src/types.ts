@@ -228,6 +228,7 @@ export interface LiveMatchSeat {
   avatarUrl?: string;
   level?: number;
   isVip?: boolean;
+  mediaVote?: boolean;
   pingMs?: number;
 }
 
@@ -239,6 +240,10 @@ export interface LiveMatchView {
   jokerMode: boolean;
   antiCheat?: boolean;
   mediaAllowed?: boolean;
+  mediaVotes?: Record<string, boolean>;
+  mediaConsentCount?: number;
+  mediaRequiredCount?: number;
+  myMediaVote?: boolean;
   currency: 'COINS' | 'USDT';
   entryCoins: number;
   entryUsdt: number;
