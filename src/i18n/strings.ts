@@ -366,7 +366,7 @@ export interface AppStrings {
 export const STRINGS: Record<AppLanguage, AppStrings> = {
   fa: {
     common: {
-      appName: 'شاه شلم لایو',
+      appName: 'لایو شلم',
       cancel: 'انصراف',
       close: 'بستن',
       confirm: 'تایید',
@@ -417,7 +417,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       usdtBalanceAria: 'موجودی تتر',
     },
     login: {
-      title: 'شاه شلم لایو',
+      title: 'لایو شلم',
       subtitle: 'میزهای زنده ۴ نفره با تصویر و صوت واقعی',
       displayNameLabel: 'نام نمایشی',
       displayNamePlaceholder: 'مثلاً علی رضایی',
@@ -445,9 +445,9 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       win: 'برد',
       loss: 'باخت',
       noMatches: 'هنوز مسابقه‌ای ثبت نشده است.',
-      weeklyLeagueTitle: 'لیگ هفتگی شاه شلم',
-      monthlyLeagueTitle: 'لیگ ماهانه شاه شلم',
-      seasonalLeagueTitle: 'لیگ فصلی شاه شلم',
+      weeklyLeagueTitle: 'لیگ هفتگی لایو شلم',
+      monthlyLeagueTitle: 'لیگ ماهانه لایو شلم',
+      seasonalLeagueTitle: 'لیگ فصلی لایو شلم',
       prize50: 'جایزه: ۵۰ تتر',
       prize100: 'جایزه: ۱۰۰ تتر',
       prize200: 'جایزه: ۲۰۰ تتر',
@@ -680,7 +680,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       notifyNever: 'هیچ‌وقت',
     },
     menu: {
-      title: 'منوی شاه شلم',
+      title: 'منوی لایو شلم',
       supportTitle: 'پشتیبانی و ارتباط با ما',
       aboutTitle: 'راهنما و درباره بازی',
       privacyTitle: 'حریم خصوصی و امنیت',
@@ -692,7 +692,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       supportSub: 'ثبت درخواست راهنمایی یا پیگیری',
       privacyRow: 'حریم خصوصی و قوانین کاربری',
       privacySub: 'تنظیمات نمایش اطلاعات و امنیت حساب',
-      aboutRow: 'درباره شاه شلم',
+      aboutRow: 'درباره لایو شلم',
       aboutSub: 'اطلاعات نسخه و راهنمای سریع',
       myProfile: 'پروفایل من',
       walletRow: 'کیف پول و تراکنش‌ها',
@@ -702,7 +702,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       friendsRow: 'دوستان و چت',
       settingsRow: 'تنظیمات',
       signInOrRegister: 'ورود / ایجاد حساب کاربری',
-      versionLabel: 'شاه شلم لایو · نسخه ۱.۰.۰',
+      versionLabel: 'لایو شلم · نسخه ۱.۰.۰',
     },
     notifications: {
       title: 'اعلان‌ها',
@@ -728,7 +728,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
   },
   en: {
     common: {
-      appName: 'Shah Shelem Live',
+      appName: 'Live Shelem',
       cancel: 'Cancel',
       close: 'Close',
       confirm: 'Confirm',
@@ -779,7 +779,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       usdtBalanceAria: 'USDT balance',
     },
     login: {
-      title: 'Shah Shelem Live',
+      title: 'Live Shelem',
       subtitle: 'Live 4-player tables with real video & voice',
       displayNameLabel: 'Display Name',
       displayNamePlaceholder: 'e.g. Alex Carter',
@@ -807,9 +807,9 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       win: 'Win',
       loss: 'Loss',
       noMatches: 'No matches played yet.',
-      weeklyLeagueTitle: 'Shah Shelem Weekly League',
-      monthlyLeagueTitle: 'Shah Shelem Monthly League',
-      seasonalLeagueTitle: 'Shah Shelem Seasonal League',
+      weeklyLeagueTitle: 'Live Shelem Weekly League',
+      monthlyLeagueTitle: 'Live Shelem Monthly League',
+      seasonalLeagueTitle: 'Live Shelem Seasonal League',
       prize50: 'Prize: 50 USDT',
       prize100: 'Prize: 100 USDT',
       prize200: 'Prize: 200 USDT',
@@ -1042,7 +1042,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       notifyNever: 'Never',
     },
     menu: {
-      title: 'Shah Shelem Menu',
+      title: 'Live Shelem Menu',
       supportTitle: 'Support & Contact',
       aboutTitle: 'Guide & About',
       privacyTitle: 'Privacy & Security',
@@ -1054,7 +1054,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       supportSub: 'Send a help ticket or report',
       privacyRow: 'Privacy & Terms',
       privacySub: 'Account security & visibility',
-      aboutRow: 'About Shah Shelem',
+      aboutRow: 'About Live Shelem',
       aboutSub: 'Version info & quick guide',
       myProfile: 'My Profile',
       walletRow: 'Wallet & Transactions',
@@ -1064,7 +1064,7 @@ export const STRINGS: Record<AppLanguage, AppStrings> = {
       friendsRow: 'Friends & Chat',
       settingsRow: 'Settings',
       signInOrRegister: 'Sign In / Create Account',
-      versionLabel: 'Shah Shelem Live · v1.0.0',
+      versionLabel: 'Live Shelem · v1.0.0',
     },
     notifications: {
       title: 'Notifications',

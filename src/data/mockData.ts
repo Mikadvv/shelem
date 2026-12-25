@@ -88,7 +88,7 @@ export const HONORS_CATALOG: HonorDefinition[] = [
     id: 'wins_1000',
     title: 'افسانه جاودان',
     medalImg: '/assets/ui-p/pf-medal-1.png',
-    description: 'کسب ۱,۰۰۰ برد در میزهای رسمی (لیگ)؛ نشان برتر اسطوره‌های باشگاه شاه شلم.',
+    description: 'کسب ۱,۰۰۰ برد در میزهای رسمی (لیگ)؛ نشان برتر اسطوره‌های باشگاه لایو شلم.',
     target: 1000,
     unitLabel: 'برد رسمی',
     metric: 'defaultWins',
@@ -250,7 +250,7 @@ export const TABLE_TIERS: TableTier[] = [
   },
   {
     id: 'shah_heavy',
-    title: 'میز طلایی - شاه شلم',
+    title: 'میز طلایی - لایو شلم',
     subtitle: '۴ نفره · با جوکر · دوربین اجباری',
     currency: 'COINS',
     entryFee: 100,

@@ -1,13 +1,16 @@
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
+  acquireLocalMedia,
   attachEchoSafeAudioToStream,
+  PlatformVideoView,
   setStreamMicEnabled,
   stopStreamSafely,
   VOICE_AUDIO_CONSTRAINTS,
-} from '../../../src/utils/audioProcessor';
-import { useCompositedFaceStream } from '../../../src/utils/faceTracker';
-import { useRtcRoom, type RtcRemotePeer } from '../../../src/utils/rtcRoom';
+  useCompositedFaceStream,
+  useRtcRoom,
+  type RtcRemotePeer,
+} from './rnMediaShims';
 import type { VipSkinId } from '../types';
 
 // Shared raw media stream cache across Waiting Room -> Game Table handoff
@@ -64,9 +67,7 @@ export function useLiveSeatMedia({
   handoffOnMatchStartRef,
 }: UseLiveSeatMediaOptions) {
   const isWeb = Platform.OS === 'web' && typeof navigator !== 'undefined';
-  const [rawStream, setRawStream] = useState<MediaStream | null>(() => {
-    return isWeb ? getSharedRawStream(userId) : null;
-  });
+  const [rawStream, setRawStream] = useState<MediaStream | null>(() => getSharedRawStream(userId));
 
   const activeCamOn = Boolean(camOn && rawStream?.getVideoTracks().some((t) => t.readyState === 'live'));
 
@@ -78,10 +79,10 @@ export function useLiveSeatMedia({
   );
   const effectiveLocalStream = compositedStream || rawStream;
 
-  // WebRTC mesh: send composited stream and camOn state to remote peers
+  // WebRTC mesh (web + native): send composited/raw stream and camOn state to remote peers
   const rtc = useRtcRoom({
-    roomId: isWeb ? roomId : null,
-    enabled: Boolean(isWeb && rtcEnabled && roomId),
+    roomId,
+    enabled: Boolean(rtcEnabled && roomId),
     displayName,
     localStream: effectiveLocalStream,
     camOn: activeCamOn,
@@ -101,10 +102,25 @@ export function useLiveSeatMedia({
     wantVideo?: boolean;
     wantAudio?: boolean;
   }): Promise<MediaStream | null> => {
-    if (!isWeb || !navigator.mediaDevices?.getUserMedia) return null;
     const wantVideo = opts?.wantVideo ?? true;
     const wantAudio = opts?.wantAudio ?? true;
     if (!wantVideo && !wantAudio) return null;
+
+    // Native (Android): react-native-webrtc camera/mic through the native module.
+    if (!isWeb) {
+      try {
+        const fresh = (await acquireLocalMedia({ wantVideo, wantAudio })) as unknown as MediaStream | null;
+        if (!fresh) return null;
+        const prev = rawStream || getSharedRawStream(userId);
+        if (prev && prev !== fresh) stopStreamSafely(prev);
+        setSharedRawStream(userId, fresh);
+        setRawStream(fresh);
+        return fresh;
+      } catch {
+        return null;
+      }
+    }
+    if (!navigator.mediaDevices?.getUserMedia) return null;
 
     try {
       let fresh: MediaStream | null = null;
@@ -157,7 +173,6 @@ export function useLiveSeatMedia({
   };
 
   useEffect(() => {
-    if (!isWeb) return;
     if (autoRequest && !rawStream) {
       void requestMedia({ wantVideo: camOn, wantAudio: micOn });
     }
@@ -207,19 +222,29 @@ export interface SeatMediaSlotProps {
  * strictly inside ornate circle (Waiting Room) or rounded-square (Game Table) frames.
  * Plays live audio while falling back cleanly to avatar image when camera is off/missing.
  */
-export function SeatMediaSlot({
+function SeatMediaSlotInner({
   stream,
   camOn = true,
   fallbackAvatarUri,
   fallbackAlt = '',
-  shape: _shape,
+  shape,
   borderRadius,
   muted = false,
   style,
 }: SeatMediaSlotProps) {
+  // A circle must stay a perfect circle for every seat (self + remote peers),
+  // a rounded square follows the seat frame window radius.
+  const radius = shape === 'circle' ? 9999 : borderRadius;
   const isWeb = Platform.OS === 'web' && typeof document !== 'undefined';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hasFrames, setHasFrames] = useState(false);
+  // Stable source object: the avatar <Image> must never be reset/reloaded when
+  // the parent table re-renders (clock ticks, turn changes, …), otherwise the
+  // portrait blinks out for a frame on Android.
+  const avatarSource = useMemo(
+    () => ({ uri: fallbackAvatarUri, cache: 'force-cache' as const }),
+    [fallbackAvatarUri]
+  );
 
   useEffect(() => {
     if (!isWeb) return;
@@ -275,16 +300,19 @@ export function SeatMediaSlot({
       style={[
         styles.slotContainer,
         {
-          borderRadius,
+          borderRadius: radius,
         },
         style,
       ]}
     >
       <Image
-        source={{ uri: fallbackAvatarUri, cache: 'force-cache' }}
-        style={[styles.full, { borderRadius }]}
+        source={avatarSource}
+        style={[styles.full, { borderRadius: radius }]}
         resizeMode="cover"
       />
+      {!isWeb && stream && camOn ? (
+        <PlatformVideoView stream={stream} muted={muted} borderRadius={radius} />
+      ) : null}
       {isWeb && stream
         ? createElement('video', {
             ref: videoRef,
@@ -299,9 +327,10 @@ export function SeatMediaSlot({
               bottom: 0,
               width: '100%',
               height: '100%',
-              borderRadius: `${borderRadius}px`,
+              borderRadius: shape === 'circle' ? '50%' : `${radius}px`,
               objectFit: 'cover',
               objectPosition: '50% 50%',
+              transform: muted ? 'scaleX(-1)' : undefined,
               opacity: showVideo ? 1 : 0,
               pointerEvents: 'none',
               transition: 'opacity 0.2s ease',
@@ -311,6 +340,13 @@ export function SeatMediaSlot({
     </View>
   );
 }
+
+/**
+ * Memoised so the seat portrait ignores parent re-renders that don't change
+ * its own props (turn clock ticks, bid state, …). Without this the avatar
+ * <Image> is re-created every second and can drop to a blank frame on Android.
+ */
+export const SeatMediaSlot = React.memo(SeatMediaSlotInner);
 
 const styles = StyleSheet.create({
   slotContainer: {

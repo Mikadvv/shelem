@@ -46,9 +46,9 @@ function buildFallbackSduiConfig(period: LeaguePeriod, user: UserProfile): Serve
       : user.leaguePointsSeasonal ?? 0;
 
   const titleMap: Record<LeaguePeriod, string> = {
-    weekly: 'لیگ هفتگی شاه شلم',
-    monthly: 'لیگ ماهانه شاه شلم',
-    seasonal: 'لیگ فصلی شاه شلم',
+    weekly: 'لیگ هفتگی لایو شلم',
+    monthly: 'لیگ ماهانه لایو شلم',
+    seasonal: 'لیگ فصلی لایو شلم',
   };
   const subtitleMap: Record<LeaguePeriod, string> = {
     weekly: 'امتیاز برد و باخت در میزهای رسمی طول هفته',
@@ -460,7 +460,7 @@ export function LeaguesScreen({
                           : `/assets/av-${(idx % 3) + 1}.jpg`,
                         level: entry.isMe ? user.level : 5 + (6 - idx) * 2,
                         isVip: entry.isVip,
-                        vipTierTitle: entry.isVip ? 'مدعی لیگ شاه شلم' : 'بازیکن لیگ',
+                        vipTierTitle: entry.isVip ? 'مدعی لیگ لایو شلم' : 'بازیکن لیگ',
                         phoneVerified: true,
                         gamesPlayed: entry.isMe ? user.gamesPlayed : 80 + (6 - idx) * 18,
                         wins: entry.isMe
@@ -524,7 +524,7 @@ export function LeaguesScreen({
               <ChevronRight className="w-4 h-4" />
             </button>
           )}
-          <h1 className="text-lg font-extrabold text-[#f5d87d]">لیگ‌های شاه شلم</h1>
+          <h1 className="text-lg font-extrabold text-[#f5d87d]">لیگ‌های لایو شلم</h1>
         </div>
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#06221b] border border-[#f5d87d]/35 text-xs font-bold text-[#f5d87d] tabular-nums">
           <Trophy className="w-3.5 h-3.5" />

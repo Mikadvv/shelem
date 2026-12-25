@@ -932,7 +932,7 @@ function LocalGameTableScreen({
       setSwapCount(0);
       setPhase('KITTY_DISCARD');
       setTurnSeat(0);
-      setTurnSeconds(20);
+      setTurnSeconds(35);
       playUiTone('win', soundEnabled);
     } else {
       const merged = sortHand([...hands[winnerSeat], ...kitty]);
@@ -959,7 +959,7 @@ function LocalGameTableScreen({
         kept = localRes.kept;
       }
 
-      const dPts = discards.reduce((sum, c) => sum + c.points, 0) + 5;
+      const dPts = discards.reduce((sum, c) => sum + c.points, 0);
       setHands((prev) => {
         const copy: [Card[], Card[], Card[], Card[]] = [...prev] as [Card[], Card[], Card[], Card[]];
         copy[winnerSeat] = kept;
@@ -968,13 +968,8 @@ function LocalGameTableScreen({
       setDiscardedCards(discards);
       setTrumpSuit(null);
       setDiscardedPoints(dPts);
-      if (SEAT_INFO[winnerSeat].team === 'A') {
-        setTricksTeamA(1);
-        setTricksTeamB(0);
-      } else {
-        setTricksTeamA(0);
-        setTricksTeamB(1);
-      }
+      setTricksTeamA(0);
+      setTricksTeamB(0);
       setPhase('PLAYING');
       setTurnSeat(winnerSeat);
       setTurnSeconds(15);
@@ -1147,15 +1142,19 @@ function LocalGameTableScreen({
 
       if (isLastTrick) {
         const bidderTeam = bidderSeat !== null ? SEAT_INFO[bidderSeat].team : 'A';
-        const finalA = nextScoreA + (bidderTeam === 'A' ? discardedPoints : 0);
-        const finalB = nextScoreB + (bidderTeam === 'B' ? discardedPoints : 0);
+        // برگ‌های دورریخته حکم یک «دستِ از پیش برده» است: امتیاز برگ‌ها + ۵ امتیاز دست
+        const finalA = nextScoreA + (bidderTeam === 'A' ? discardedPoints + 5 : 0);
+        const finalB = nextScoreB + (bidderTeam === 'B' ? discardedPoints + 5 : 0);
         setScoreTeamA(finalA);
         setScoreTeamB(finalB);
 
         const bidderIsA = bidderTeam === 'A';
         const bidderScore = bidderIsA ? finalA : finalB;
         const oppScore = bidderIsA ? finalB : finalA;
-        const wasShelem = tricksTeamA === 12 || tricksTeamB === 12 || finalA === 0 || finalB === 0;
+        const finalTricksA = tricksTeamA + (winnerTeam === 'A' ? 1 : 0);
+        const finalTricksB = tricksTeamB + (winnerTeam === 'B' ? 1 : 0);
+        const bidderTricks = bidderIsA ? finalTricksA : finalTricksB;
+        const wasShelem = bidderTricks === 12;
 
         const scoreRes = calculateShelemHandScore({
           bidderIsA,
@@ -1410,14 +1409,14 @@ function LocalGameTableScreen({
     if (phase === 'KITTY_DISCARD') {
       const merged = sortHand([...hands[0], ...kitty]);
       const { discards, kept } = chooseBotKittyDiscards(merged, tier.jokerMode);
-      const dPts = discards.reduce((s, c) => s + c.points, 0) + 5;
+      const dPts = discards.reduce((s, c) => s + c.points, 0);
       setHands((prev) => [kept, prev[1], prev[2], prev[3]]);
       setKitty([]);
       setDiscardedCards(discards);
       setDiscardedPoints(dPts);
       setPickedHandCardId(null);
       setPickedKittyCardId(null);
-      setTricksTeamA(1);
+      setTricksTeamA(0);
       setTricksTeamB(0);
       setPhase('PLAYING');
       setTurnSeat(0);
@@ -1550,12 +1549,12 @@ function LocalGameTableScreen({
 
   const confirmKittySwapDone = () => {
     if (phase !== 'KITTY_DISCARD') return;
-    const dPts = kitty.reduce((s, c) => s + c.points, 0) + 5;
+    const dPts = kitty.reduce((s, c) => s + c.points, 0);
     setDiscardedCards(kitty);
     setDiscardedPoints(dPts);
     setPickedHandCardId(null);
     setPickedKittyCardId(null);
-    setTricksTeamA(1);
+    setTricksTeamA(0);
     setTricksTeamB(0);
     setPhase('PLAYING');
     setTurnSeat(0);

@@ -322,7 +322,7 @@ export function MenuModal({
 
           {subView === 'about' && (
             <div className="royal-panel rounded-2xl p-4 space-y-3 text-xs text-[#d9c79b] leading-relaxed">
-              <div className="font-extrabold text-[#f5d87d] text-sm">شاه شلم لایو</div>
+              <div className="font-extrabold text-[#f5d87d] text-sm">لایو شلم</div>
               <p>نسخه اپلیکیشن: {toFa('1.0.0')}</p>
               <p>
                 باشگاه شلم ۴ نفره آنلاین با میزهای رسمی و خصوصی، رده‌بندی هفتگی، ماهانه و فصلی، بازپخش کامل دست‌ها و سیستم ضدتقلب.

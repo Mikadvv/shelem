@@ -36,6 +36,9 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 const DATA_DIR = path.resolve(APP_ROOT, '.data');
 const DB_PATH = path.resolve(DATA_DIR, 'shelem-ledger.json');
+// Custom (cropped) profile pictures are stored here and served from /assets.
+const AVATAR_UPLOAD_DIR = path.resolve(APP_ROOT, 'public/assets/uploads/avatars');
+const AVATAR_MAX_BYTES = 900_000;
 
 type AssetSymbol = 'COINS' | 'USDT';
 type MediaMode = 'REQUIRED' | 'OFF' | 'OPTIONAL';
@@ -136,21 +139,85 @@ const VIP_PACK_CATALOG: Record<
   },
 };
 
-const SERVER_WHEEL_PRIZES: Array<{
+type WheelPrizeConfig = {
   id: string;
   label: string;
   type: 'COINS' | 'USDT' | 'VIP_3D' | 'SKIN_7D';
   value: number;
-}> = [
-  { id: 'p1', label: '۵ سکه', type: 'COINS', value: 5 },
-  { id: 'p2', label: 'اسکین ۷ روزه', type: 'SKIN_7D', value: 7 },
-  { id: 'p3', label: '۱۰ سکه', type: 'COINS', value: 10 },
-  { id: 'p4', label: '۳ روز VIP', type: 'VIP_3D', value: 3 },
-  { id: 'p5', label: '۲۰ سکه', type: 'COINS', value: 20 },
-  { id: 'p6', label: '۱ تتر', type: 'USDT', value: 1 },
-  { id: 'p7', label: '۳۰ سکه', type: 'COINS', value: 30 },
-  { id: 'p8', label: '۵۰ سکه', type: 'COINS', value: 50 },
+  color?: string;
+};
+
+let SERVER_WHEEL_PRIZES: WheelPrizeConfig[] = [
+  { id: 'p1', label: '۵ سکه', type: 'COINS', value: 5, color: '#0d4f40' },
+  { id: 'p2', label: 'اسکین ۷ روزه', type: 'SKIN_7D', value: 7, color: '#3e276b' },
+  { id: 'p3', label: '۱۰ سکه', type: 'COINS', value: 10, color: '#145340' },
+  { id: 'p4', label: '۳ روز VIP', type: 'VIP_3D', value: 3, color: '#785113' },
+  { id: 'p5', label: '۲۰ سکه', type: 'COINS', value: 20, color: '#0b4437' },
+  { id: 'p6', label: '۱ تتر', type: 'USDT', value: 1, color: '#10625b' },
+  { id: 'p7', label: '۳۰ سکه', type: 'COINS', value: 30, color: '#5f3b0c' },
+  { id: 'p8', label: '۵۰ سکه', type: 'COINS', value: 50, color: '#845916' },
 ];
+
+// ---------------------------------------------------------------------------
+// Owner-editable runtime config (no app update & no rebuild required).
+// Stored in .data/app-config.json on the server; edit the file and it applies
+// on the next request. Missing keys fall back to these defaults.
+// ---------------------------------------------------------------------------
+const I18N_DIR = path.resolve(DATA_DIR, 'i18n');
+const APP_CONFIG_PATH = path.resolve(DATA_DIR, 'app-config.json');
+
+const DEFAULT_APP_CONFIG = {
+  app: {
+    latestVersionCode: 7,
+    latestVersionName: '1.0.3',
+    apkUrl: 'https://shelem.ccmaker.ir/download/app-release.apk',
+    playStoreUrl: '',
+    forceUpdate: false,
+    notes: 'نسخه 1.0.3: دانلودر تصاویر پیش از شروع بازی (لود سریع و آفلاین)، تایمر تعویض زمین ۳۵ ثانیه، رفع کرش نسخه React، پشتیبانی واقعی، تماس تصویری WebRTC، ترجمه کامل انگلیسی',
+  },
+  wheelPrizes: [
+    { id: 'p1', label: '۵ سکه', type: 'COINS', value: 5, color: '#0d4f40' },
+    { id: 'p2', label: 'اسکین ۷ روزه', type: 'SKIN_7D', value: 7, color: '#3e276b' },
+    { id: 'p3', label: '۱۰ سکه', type: 'COINS', value: 10, color: '#145340' },
+    { id: 'p4', label: '۳ روز VIP', type: 'VIP_3D', value: 3, color: '#785113' },
+    { id: 'p5', label: '۲۰ سکه', type: 'COINS', value: 20, color: '#0b4437' },
+    { id: 'p6', label: '۱ تتر', type: 'USDT', value: 1, color: '#10625b' },
+    { id: 'p7', label: '۳۰ سکه', type: 'COINS', value: 30, color: '#5f3b0c' },
+    { id: 'p8', label: '۵۰ سکه', type: 'COINS', value: 50, color: '#845916' },
+  ] as WheelPrizeConfig[],
+  dailyStreakCoins: [5, 5, 5, 5, 5, 15, 15, 15, 15, 15, 50, 50, 50, 50, 100],
+};
+
+function loadOwnerAppConfig(): typeof DEFAULT_APP_CONFIG {
+  let parsed: any = null;
+  try {
+    if (fs.existsSync(APP_CONFIG_PATH)) {
+      parsed = JSON.parse(fs.readFileSync(APP_CONFIG_PATH, 'utf8'));
+    }
+  } catch {
+    parsed = null;
+  }
+  const merged: typeof DEFAULT_APP_CONFIG = {
+    ...DEFAULT_APP_CONFIG,
+    ...(parsed && typeof parsed === 'object' ? parsed : {}),
+    app: { ...DEFAULT_APP_CONFIG.app, ...((parsed && parsed.app) || {}) },
+  };
+  if (!Array.isArray(merged.wheelPrizes) || merged.wheelPrizes.length === 0) {
+    merged.wheelPrizes = DEFAULT_APP_CONFIG.wheelPrizes;
+  }
+  if (!Array.isArray(merged.dailyStreakCoins) || merged.dailyStreakCoins.length === 0) {
+    merged.dailyStreakCoins = DEFAULT_APP_CONFIG.dailyStreakCoins;
+  }
+  return merged;
+}
+
+let OWNER_CONFIG = loadOwnerAppConfig();
+SERVER_WHEEL_PRIZES = OWNER_CONFIG.wheelPrizes;
+
+function refreshOwnerConfig(): void {
+  OWNER_CONFIG = loadOwnerAppConfig();
+  SERVER_WHEEL_PRIZES = OWNER_CONFIG.wheelPrizes;
+}
 
 type LedgerTxType =
   | 'GENESIS_ALLOCATION'
@@ -241,6 +308,23 @@ interface ServerAccount {
   trialSkinExpiresAt?: number | null;
   createdAt: number;
 }
+
+// ── Deterministic default avatars ──────────────────────────────────────────
+// An account that never picked a picture gets a stable preset derived from
+// its userId, so the same player looks identical on every phone and on web.
+const DEFAULT_AVATAR_POOL = ['/assets/av-1.jpg', '/assets/av-2.jpg', '/assets/av-3.jpg'];
+const defaultAvatarFor = (userId: string): string => {
+  let h = 2166136261;
+  for (let i = 0; i < userId.length; i++) {
+    h ^= userId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return DEFAULT_AVATAR_POOL[(h >>> 0) % DEFAULT_AVATAR_POOL.length];
+};
+const avatarOf = (acc?: { userId?: string; avatarUrl?: string } | null): string => {
+  if (!acc) return '';
+  return acc.avatarUrl || (acc.userId ? defaultAvatarFor(acc.userId) : '');
+};
 
 interface ServerDirectMessage {
   id: string;
@@ -396,6 +480,18 @@ interface LedgerDb {
   rooms: Record<string, RoomRecord>;
   notifications: ServerNotification[];
   directMessages: ServerDirectMessage[];
+  supportTickets: ServerSupportTicket[];
+}
+
+interface ServerSupportTicket {
+  id: string;
+  userId: string;
+  handle: string;
+  subject: string;
+  message: string;
+  status: 'OPEN' | 'ANSWERED' | 'CLOSED';
+  createdAt: number;
+  replies: Array<{ from: 'SUPPORT' | 'USER'; text: string; createdAt: number }>;
 }
 
 const SYSTEM_ACCOUNTS = new Set([
@@ -411,7 +507,7 @@ const SYSTEM_ACCOUNTS = new Set([
 ]);
 
 const SYSTEM_LABELS: Record<string, string> = {
-  TREASURY: 'خزانه مرکزی شاه شلم',
+  TREASURY: 'خزانه مرکزی لایو شلم',
   TRON_BRIDGE: 'پل شبکه ترون (TRC-20)',
   LIQUIDITY_POOL: 'استخر نقدینگی تبدیل',
   MATCH_ESCROW: 'صندوق امانت میز بازی',
@@ -495,6 +591,7 @@ function createInitialDb(): LedgerDb {
     rooms: {},
     notifications: [],
     directMessages: [],
+    supportTickets: [],
   };
 
   return db;
@@ -527,6 +624,7 @@ function loadDb(): LedgerDb {
           rooms: parsed.rooms || {},
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
+          supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
         };
       }
     }
@@ -987,13 +1085,110 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self)');
     next();
   });
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   const authRateLimit = createRateLimiter(60_000, 30);
   const financeRateLimit = createRateLimiter(60_000, 45);
 
   app.get('/healthz', (_req: Request, res: Response) => {
     res.json({ ok: true, users: Object.keys(db.accounts).length, timestamp: Date.now() });
+  });
+
+  // Support tickets (real server persistence; owner reviews them in the ledger file).
+  app.post('/api/support/tickets', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const { subject, message } = (req.body || {}) as { subject?: string; message?: string };
+    const cleanSubject = String(subject || '').trim().slice(0, 120);
+    const cleanMessage = String(message || '').trim().slice(0, 2000);
+    if (cleanSubject.length < 2 || cleanMessage.length < 3) {
+      res.status(400).json({ error: 'موضوع و متن پیام را کامل وارد کنید.' });
+      return;
+    }
+    const ticket: ServerSupportTicket = {
+      id: `tkt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      userId: account.userId,
+      handle: account.handle,
+      subject: cleanSubject,
+      message: cleanMessage,
+      status: 'OPEN',
+      createdAt: Date.now(),
+      replies: [],
+    };
+    db.supportTickets.push(ticket);
+    if (db.supportTickets.length > 1000) {
+      db.supportTickets.splice(0, db.supportTickets.length - 1000);
+    }
+    pushNotification(account.userId, {
+      type: 'INFO',
+      message: `تیکت پشتیبانی شما با شماره ${ticket.id} ثبت شد و توسط پشتیبانی بررسی می‌شود.`,
+    });
+    saveDb(db);
+    res.json({
+      ticket: { id: ticket.id, status: ticket.status, createdAt: ticket.createdAt },
+      message: 'تیکت شما ثبت شد و توسط پشتیبانی بررسی می‌شود.',
+    });
+  });
+
+  app.get('/api/support/tickets', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const tickets = db.supportTickets
+      .filter((t) => t.userId === account.userId)
+      .slice(-50)
+      .reverse();
+    res.json({ tickets });
+  });
+
+  // Owner-editable public app config (update prompt, store links, wheel prizes, daily streak).
+  app.get('/api/app/config', (_req: Request, res: Response) => {
+    refreshOwnerConfig();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      schemaVersion: '1.0.0',
+      updatedAt: Date.now(),
+      app: OWNER_CONFIG.app,
+      wheelPrizes: OWNER_CONFIG.wheelPrizes,
+      dailyStreakCoins: OWNER_CONFIG.dailyStreakCoins,
+    });
+  });
+
+  // Server-driven language packs: .data/i18n/<app>.<lang>.json (e.g. rn.fa.json, web.en.json)
+  app.get('/api/i18n/:appKey?', (req: Request, res: Response) => {
+    const appKey =
+      String(req.params.appKey || 'rn')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '') || 'rn';
+    const packs: Record<string, unknown> = {};
+    let languages: string[] = [];
+    try {
+      if (fs.existsSync(I18N_DIR)) {
+        for (const f of fs.readdirSync(I18N_DIR)) {
+          const m = /^([a-z0-9_-]+)\.([a-z0-9_-]+)\.json$/i.exec(f);
+          if (!m || m[1].toLowerCase() !== appKey) continue;
+          const lang = m[2].toLowerCase();
+          try {
+            packs[lang] = JSON.parse(fs.readFileSync(path.join(I18N_DIR, f), 'utf8'));
+            languages.push(lang);
+          } catch {
+            // skip malformed pack file
+          }
+        }
+      }
+    } catch {
+      // ignore fs errors
+    }
+    languages = Array.from(new Set(languages)).sort((a, b) =>
+      a === 'fa' ? -1 : b === 'fa' ? 1 : a.localeCompare(b)
+    );
+    const defaultLanguage = languages.includes('fa') ? 'fa' : languages[0] || 'fa';
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      schemaVersion: '1.0.0',
+      updatedAt: Date.now(),
+      app: appKey,
+      defaultLanguage,
+      languages,
+      packs,
+    });
   });
 
   // Strict CORS allowlist when configured via ALLOWED_ORIGINS (never wildcard '*' on auth)
@@ -1151,7 +1346,7 @@ async function startServer() {
           handle: account.handle,
           displayName: account.displayName,
           bio: account.bio || '',
-          avatarUrl: account.avatarUrl,
+          avatarUrl: avatarOf(account),
           phone: account.phone || '',
           phoneVerified: Boolean(account.phoneVerified),
           walletAddress: account.walletAddress,
@@ -1184,7 +1379,7 @@ async function startServer() {
         handle: account.handle,
         displayName: account.displayName,
         bio: account.bio || '',
-        avatarUrl: account.avatarUrl,
+        avatarUrl: avatarOf(account),
         phone: account.phone || '',
         phoneVerified: Boolean(account.phoneVerified),
         walletAddress: account.walletAddress,
@@ -1617,6 +1812,7 @@ async function startServer() {
   // 8. Rewards Claim (Server-enforced amounts, streak, daily wheel & ad respin credits)
   app.post('/api/rewards/claim', requireAuth, financeRateLimit, (req: AuthedRequest, res: Response) => {
     try {
+      refreshOwnerConfig();
       const account = req.authAccount!;
       const { rewardType, amount, asset = 'COINS', viaAd = false } = req.body as {
         rewardType?: 'DAILY_GIFT' | 'WHEEL_SPIN' | 'REFERRAL_BONUS' | 'AD_REWARD';
@@ -1648,7 +1844,8 @@ async function startServer() {
         const keptStreak =
           current.lastClaimDate === yesterday && current.lastPlayedDate === yesterday;
         const nextDay = keptStreak ? (current.day >= 15 ? 1 : current.day + 1) : 1;
-        const rewardCoins = nextDay <= 5 ? 5 : nextDay <= 10 ? 15 : nextDay <= 14 ? 50 : 100;
+        const streakTable = OWNER_CONFIG.dailyStreakCoins;
+        const rewardCoins = Number(streakTable[Math.min(nextDay, streakTable.length) - 1] ?? 5);
         const nextClaimed = nextDay === 1 ? [1] : Array.from(new Set([...current.claimedDays, nextDay]));
 
         db.dailyStreakByUser[account.userId] = {
@@ -2255,9 +2452,9 @@ async function startServer() {
 
     const prizeMap = { weekly: 50, monthly: 100, seasonal: 200 };
     const titleMap = {
-      weekly: 'لیگ هفتگی شاه شلم',
-      monthly: 'لیگ ماهانه شاه شلم',
-      seasonal: 'لیگ فصلی شاه شلم',
+      weekly: 'لیگ هفتگی لایو شلم',
+      monthly: 'لیگ ماهانه لایو شلم',
+      seasonal: 'لیگ فصلی لایو شلم',
     };
     const subtitleMap = {
       weekly: 'بر اساس امتیاز برد و باخت در میزهای رسمی طول هفته',
@@ -2933,17 +3130,37 @@ async function startServer() {
     }
 
     if (typeof avatarUrl === 'string' && avatarUrl.trim()) {
-      const trimmed = avatarUrl.trim().slice(0, 300);
-      if (trimmed.startsWith('/')) {
-        account.avatarUrl = trimmed;
-      } else {
+      const rawAvatar = avatarUrl.trim();
+      const dataMatch = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawAvatar);
+      if (dataMatch) {
+        // Cropped picture from the in-app editor: store it as a file and keep
+        // only a small /assets URL on the account.
         try {
-          const parsed = new URL(trimmed);
-          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-            account.avatarUrl = trimmed;
+          const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ''), 'base64');
+          if (buf.length > 0 && buf.length <= AVATAR_MAX_BYTES) {
+            const ext = dataMatch[1].toLowerCase() === 'png' ? 'png' : dataMatch[1].toLowerCase() === 'webp' ? 'webp' : 'jpg';
+            fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+            const safeId = account.userId.replace(/[^a-zA-Z0-9_]/g, '');
+            const fileName = `${safeId}_${Date.now()}.${ext}`;
+            fs.writeFileSync(path.join(AVATAR_UPLOAD_DIR, fileName), buf);
+            account.avatarUrl = `/assets/uploads/avatars/${fileName}`;
           }
         } catch {
-          // ignore unsafe/invalid URL
+          // ignore unreadable uploads
+        }
+      } else {
+        const trimmed = rawAvatar.slice(0, 300);
+        if (trimmed.startsWith('/')) {
+          account.avatarUrl = trimmed;
+        } else {
+          try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+              account.avatarUrl = trimmed;
+            }
+          } catch {
+            // ignore unsafe/invalid URL
+          }
         }
       }
     }
@@ -2958,7 +3175,7 @@ async function startServer() {
         handle: account.handle,
         displayName: account.displayName,
         bio: account.bio || '',
-        avatarUrl: account.avatarUrl,
+        avatarUrl: avatarOf(account),
         phone: account.phone || '',
         phoneVerified: Boolean(account.phoneVerified),
         walletAddress: account.walletAddress,
@@ -3055,7 +3272,7 @@ async function startServer() {
           return {
             seat: rel,
             name: s.name,
-            avatar: s.avatarUrl || `/assets/av-${(s.seat % 3) + 1}.jpg`,
+            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${(s.seat % 3) + 1}.jpg`,
             level: acc?.level ?? s.level ?? 0,
             pingMs,
           };
@@ -3081,14 +3298,17 @@ async function startServer() {
   const roomSeatView = (room: RoomRecord, seat: RoomSeat) => {
     const acc = seat.userId ? db.accounts[seat.userId] : undefined;
     const inv = seat.invitedUserId ? db.accounts[seat.invitedUserId] : undefined;
+    const pingMs =
+      acc?.pingUpdatedAt && Date.now() - acc.pingUpdatedAt < 60_000 ? acc.pingMs : undefined;
     return {
       seat: seat.seat,
       userId: seat.userId || null,
       name: acc ? acc.displayName : '',
       handle: acc ? acc.handle : '',
-      avatarUrl: acc?.avatarUrl || '',
+      avatarUrl: avatarOf(acc),
       level: acc ? acc.level ?? 0 : 0,
       isVip: acc ? Boolean(acc.isVip) : false,
+      pingMs,
       ready: Boolean(seat.ready),
       invitedUserId: seat.invitedUserId || null,
       invitedBy: seat.invitedBy || null,
@@ -3700,7 +3920,7 @@ async function startServer() {
 
   const liveMatches = new Map<string, LiveMatchState>();
   const LIVE_TURN_BID_SEC = 15;
-  const LIVE_TURN_KITTY_SEC = 20;
+  const LIVE_TURN_KITTY_SEC = 35;
   const LIVE_TURN_PLAY_SEC = 15;
   const getLiveTurnLimitSeconds = (phase: LivePhase): number => {
     if (phase === 'KITTY_DISCARD') return LIVE_TURN_KITTY_SEC;
@@ -3769,7 +3989,7 @@ async function startServer() {
         userId: s.userId || '',
         name: acc?.displayName || `بازیکن ${idx + 1}`,
         handle: acc?.handle || `@player_${idx + 1}`,
-        avatarUrl: acc?.avatarUrl || '',
+        avatarUrl: avatarOf(acc),
         level: acc?.level ?? 0,
         isVip: acc ? isAccountVipActive(acc) : false,
       };
@@ -3961,7 +4181,11 @@ async function startServer() {
     }
     if (trumpSuit && ['hearts', 'spades', 'diamonds', 'clubs'].includes(trumpSuit)) {
       m.trumpSuit = trumpSuit;
-      m.hands = m.hands.map((h) => sortHand(h, trumpSuit)) as [GameCard[], GameCard[], GameCard[], GameCard[]];
+      // Remove the discarded cards from the hakem's hand before sorting with the new trump.
+      m.hands[seat] = sortHand(hand.filter((c) => !uniqueIds.has(c.id)), trumpSuit);
+      m.hands = m.hands.map((h, idx) =>
+        idx === seat ? m.hands[seat] : sortHand(h, trumpSuit)
+      ) as [GameCard[], GameCard[], GameCard[], GameCard[]];
     } else {
       m.trumpSuit = null;
       m.hands[seat] = sortHand(hand.filter((c) => !uniqueIds.has(c.id)));
@@ -4044,7 +4268,8 @@ async function startServer() {
     if (m.tricksPlayed >= 12) {
       const bidderIsA = (m.bidderSeat ?? 0) % 2 === 0;
       const bidderTricks = bidderIsA ? m.tricksTeamA : m.tricksTeamB;
-      const bidderPts = (bidderIsA ? m.scoreTeamA : m.scoreTeamB) + m.discardedPoints;
+      // برگ‌های دورریخته حکم یک «دستِ از پیش برده» است: امتیاز برگ‌ها + ۵ امتیاز دست
+      const bidderPts = (bidderIsA ? m.scoreTeamA : m.scoreTeamB) + m.discardedPoints + 5;
       const oppPts = bidderIsA ? m.scoreTeamB : m.scoreTeamA;
       const wasShelem = bidderTricks === 12;
 
@@ -4259,7 +4484,7 @@ async function startServer() {
           userId: s.userId,
           name: s.name,
           handle: s.handle,
-          avatarUrl: s.avatarUrl,
+          avatarUrl: avatarOf(acc) || s.avatarUrl,
           level: acc?.level ?? s.level,
           isVip: s.isVip,
           pingMs,
@@ -4504,7 +4729,7 @@ async function startServer() {
         userId: a.userId,
         handle: a.handle,
         displayName: a.displayName,
-        avatarUrl: a.avatarUrl,
+        avatarUrl: avatarOf(a),
         level: a.level ?? 0,
         isVip: Boolean(a.isVip),
         status: getUserPresenceStatus(a),
@@ -4536,7 +4761,7 @@ async function startServer() {
         userId: acc.userId,
         handle: acc.handle,
         displayName: acc.displayName,
-        avatarUrl: acc.avatarUrl,
+        avatarUrl: avatarOf(acc),
         level: acc.level ?? 0,
         isVip: Boolean(acc.isVip),
         status: getUserPresenceStatus(acc),
@@ -4586,7 +4811,7 @@ async function startServer() {
         displayName: target.displayName,
         handle: target.handle,
         bio: target.bio || '',
-        avatarUrl: target.avatarUrl || '/assets/av-1.jpg',
+        avatarUrl: avatarOf(target) || '/assets/av-1.jpg',
         level: target.level ?? 0,
         isVip: isAccountVipActive(target),
         phoneVerified: Boolean(target.phoneVerified),
@@ -4649,7 +4874,7 @@ async function startServer() {
           id: acc.userId,
           name: acc.displayName,
           handle: acc.handle,
-          avatarUrl: acc.avatarUrl || '',
+          avatarUrl: avatarOf(acc),
           level: acc.level ?? 0,
           isVip: isAccountVipActive(acc),
           status: (pres === 'in_game' ? 'in_game' : pres === 'online' ? 'online' : 'offline') as
@@ -4833,7 +5058,16 @@ async function startServer() {
           read: m.read,
         };
       });
-    if (dirty) saveDb(db);
+    if (dirty) {
+      // Reading the thread also clears the "new message" alerts this peer left
+      // in the notification centre, so nothing stays unread after it is seen.
+      for (const n of db.notifications) {
+        if (!n.read && n.userId === me.userId && n.fromUserId === target.userId) {
+          n.read = true;
+        }
+      }
+      saveDb(db);
+    }
     res.json({ messages });
   });
 

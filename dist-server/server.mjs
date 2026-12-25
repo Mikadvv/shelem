@@ -744,6 +744,8 @@ var PORT = Number(process.env.PORT) || 3e3;
 var IS_PROD = process.env.NODE_ENV === "production";
 var DATA_DIR = path.resolve(APP_ROOT, ".data");
 var DB_PATH = path.resolve(DATA_DIR, "shelem-ledger.json");
+var AVATAR_UPLOAD_DIR = path.resolve(APP_ROOT, "public/assets/uploads/avatars");
+var AVATAR_MAX_BYTES = 9e5;
 var COINS_PER_USDT = 1e3;
 var TOMAN_PER_USDT = Number(process.env.TOMAN_PER_USDT) || 3e5;
 var AD_DAILY_LIMIT = 5;
@@ -784,7 +786,11 @@ var FIAT_COIN_PACKAGES = {
   fiat_4: { coins: 5e3, priceToman: 138e4, label: "\u0628\u0633\u062A\u0647 \u0634\u0627\u0647\u0627\u0646\u0647 VIP" }
 };
 var SKIN_PRICE_CATALOG = {
-  cyber_visor: { name: "\u0639\u06CC\u0646\u06A9 \u0646\u0626\u0648\u0646\u06CC \u0633\u0627\u06CC\u0628\u0631\u067E\u0627\u0646\u06A9", priceCoins: 1500 }
+  none: { name: "\u0628\u062F\u0648\u0646 \u0639\u06CC\u0646\u06A9", priceCoins: 0 },
+  gold_shades: { name: "\u0639\u06CC\u0646\u06A9 \u0637\u0644\u0627\u06CC\u06CC \u0634\u0627\u0647", priceCoins: 0 },
+  thug_glasses: { name: "\u0639\u06CC\u0646\u06A9 \u067E\u06CC\u06A9\u0633\u0644\u06CC \u0645\u0634\u06A9\u06CC", priceCoins: 0 },
+  heart_glasses: { name: "\u0639\u06CC\u0646\u06A9 \u0642\u0644\u0628\u06CC \u0642\u0631\u0645\u0632", priceCoins: 0 },
+  cyber_visor: { name: "\u0648\u06CC\u0632\u0648\u0631 \u0646\u0626\u0648\u0646\u06CC \u0622\u06CC\u0646\u062F\u0647", priceCoins: 250 }
 };
 var VIP_PACK_CATALOG = {
   vip_7d: {
@@ -816,15 +822,79 @@ var VIP_PACK_CATALOG = {
   }
 };
 var SERVER_WHEEL_PRIZES = [
-  { id: "p1", label: "\u06F5 \u0633\u06A9\u0647", type: "COINS", value: 5 },
-  { id: "p2", label: "\u0627\u0633\u06A9\u06CC\u0646 \u06F7 \u0631\u0648\u0632\u0647", type: "SKIN_7D", value: 7 },
-  { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10 },
-  { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3 },
-  { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20 },
-  { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1 },
-  { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30 },
-  { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50 }
+  { id: "p1", label: "\u06F5 \u0633\u06A9\u0647", type: "COINS", value: 5, color: "#0d4f40" },
+  { id: "p2", label: "\u0627\u0633\u06A9\u06CC\u0646 \u06F7 \u0631\u0648\u0632\u0647", type: "SKIN_7D", value: 7, color: "#3e276b" },
+  { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10, color: "#145340" },
+  { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3, color: "#785113" },
+  { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20, color: "#0b4437" },
+  { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1, color: "#10625b" },
+  { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30, color: "#5f3b0c" },
+  { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50, color: "#845916" }
 ];
+var I18N_DIR = path.resolve(DATA_DIR, "i18n");
+var APP_CONFIG_PATH = path.resolve(DATA_DIR, "app-config.json");
+var DEFAULT_APP_CONFIG = {
+  app: {
+    latestVersionCode: 7,
+    latestVersionName: "1.0.3",
+    apkUrl: "https://shelem.ccmaker.ir/download/app-release.apk",
+    playStoreUrl: "",
+    forceUpdate: false,
+    notes: "\u0646\u0633\u062E\u0647 1.0.3: \u062F\u0627\u0646\u0644\u0648\u062F\u0631 \u062A\u0635\u0627\u0648\u06CC\u0631 \u067E\u06CC\u0634 \u0627\u0632 \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC (\u0644\u0648\u062F \u0633\u0631\u06CC\u0639 \u0648 \u0622\u0641\u0644\u0627\u06CC\u0646)\u060C \u062A\u0627\u06CC\u0645\u0631 \u062A\u0639\u0648\u06CC\u0636 \u0632\u0645\u06CC\u0646 \u06F3\u06F5 \u062B\u0627\u0646\u06CC\u0647\u060C \u0631\u0641\u0639 \u06A9\u0631\u0634 \u0646\u0633\u062E\u0647 React\u060C \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0648\u0627\u0642\u0639\u06CC\u060C \u062A\u0645\u0627\u0633 \u062A\u0635\u0648\u06CC\u0631\u06CC WebRTC\u060C \u062A\u0631\u062C\u0645\u0647 \u06A9\u0627\u0645\u0644 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC"
+  },
+  wheelPrizes: [
+    { id: "p1", label: "\u06F5 \u0633\u06A9\u0647", type: "COINS", value: 5, color: "#0d4f40" },
+    { id: "p2", label: "\u0627\u0633\u06A9\u06CC\u0646 \u06F7 \u0631\u0648\u0632\u0647", type: "SKIN_7D", value: 7, color: "#3e276b" },
+    { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10, color: "#145340" },
+    { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3, color: "#785113" },
+    { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20, color: "#0b4437" },
+    { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1, color: "#10625b" },
+    { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30, color: "#5f3b0c" },
+    { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50, color: "#845916" }
+  ],
+  dailyStreakCoins: [5, 5, 5, 5, 5, 15, 15, 15, 15, 15, 50, 50, 50, 50, 100]
+};
+function loadOwnerAppConfig() {
+  let parsed = null;
+  try {
+    if (fs.existsSync(APP_CONFIG_PATH)) {
+      parsed = JSON.parse(fs.readFileSync(APP_CONFIG_PATH, "utf8"));
+    }
+  } catch {
+    parsed = null;
+  }
+  const merged = {
+    ...DEFAULT_APP_CONFIG,
+    ...parsed && typeof parsed === "object" ? parsed : {},
+    app: { ...DEFAULT_APP_CONFIG.app, ...parsed && parsed.app || {} }
+  };
+  if (!Array.isArray(merged.wheelPrizes) || merged.wheelPrizes.length === 0) {
+    merged.wheelPrizes = DEFAULT_APP_CONFIG.wheelPrizes;
+  }
+  if (!Array.isArray(merged.dailyStreakCoins) || merged.dailyStreakCoins.length === 0) {
+    merged.dailyStreakCoins = DEFAULT_APP_CONFIG.dailyStreakCoins;
+  }
+  return merged;
+}
+var OWNER_CONFIG = loadOwnerAppConfig();
+SERVER_WHEEL_PRIZES = OWNER_CONFIG.wheelPrizes;
+function refreshOwnerConfig() {
+  OWNER_CONFIG = loadOwnerAppConfig();
+  SERVER_WHEEL_PRIZES = OWNER_CONFIG.wheelPrizes;
+}
+var DEFAULT_AVATAR_POOL = ["/assets/av-1.jpg", "/assets/av-2.jpg", "/assets/av-3.jpg"];
+var defaultAvatarFor = (userId) => {
+  let h = 2166136261;
+  for (let i = 0; i < userId.length; i++) {
+    h ^= userId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return DEFAULT_AVATAR_POOL[(h >>> 0) % DEFAULT_AVATAR_POOL.length];
+};
+var avatarOf = (acc) => {
+  if (!acc) return "";
+  return acc.avatarUrl || (acc.userId ? defaultAvatarFor(acc.userId) : "");
+};
 var SYSTEM_ACCOUNTS = /* @__PURE__ */ new Set([
   "TREASURY",
   "TRON_BRIDGE",
@@ -837,7 +907,7 @@ var SYSTEM_ACCOUNTS = /* @__PURE__ */ new Set([
   "SUPPORT_VAULT"
 ]);
 var SYSTEM_LABELS = {
-  TREASURY: "\u062E\u0632\u0627\u0646\u0647 \u0645\u0631\u06A9\u0632\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645",
+  TREASURY: "\u062E\u0632\u0627\u0646\u0647 \u0645\u0631\u06A9\u0632\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
   TRON_BRIDGE: "\u067E\u0644 \u0634\u0628\u06A9\u0647 \u062A\u0631\u0648\u0646 (TRC-20)",
   LIQUIDITY_POOL: "\u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC \u062A\u0628\u062F\u06CC\u0644",
   MATCH_ESCROW: "\u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u06CC\u0632 \u0628\u0627\u0632\u06CC",
@@ -903,7 +973,8 @@ function createInitialDb() {
     p2pOrders: [],
     rooms: {},
     notifications: [],
-    directMessages: []
+    directMessages: [],
+    supportTickets: []
   };
   return db2;
 }
@@ -933,7 +1004,8 @@ function loadDb() {
           p2pOrders: Array.isArray(parsed.p2pOrders) ? parsed.p2pOrders : [],
           rooms: parsed.rooms || {},
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-          directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : []
+          directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
+          supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : []
         };
       }
     }
@@ -1189,12 +1261,24 @@ function ensureAccountProgressDefaults(account) {
   if (typeof account.pendingReferrals !== "number") account.pendingReferrals = 0;
   if (!Array.isArray(account.unlockedHonors)) account.unlockedHonors = [];
   if (!Array.isArray(account.claimedHonorRewards)) account.claimedHonorRewards = [];
+  if (!Array.isArray(account.ownedSkins) || account.ownedSkins.length === 0) {
+    account.ownedSkins = ["none", "gold_shades", "thug_glasses", "heart_glasses"];
+  }
+  if (!account.activeSkin || !SKIN_PRICE_CATALOG[account.activeSkin]) {
+    account.activeSkin = "none";
+  }
 }
 function serializeAccountProgress(account) {
   ensureAccountProgressDefaults(account);
   const level = account.level;
   const xpNext = getXpRequiredForLevel(level);
   const xp = Math.min(xpNext - 1, Math.max(0, Math.floor(account.xp)));
+  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const streak = db.dailyStreakByUser[account.userId];
+  const trialActive = typeof account.trialSkinExpiresAt === "number" && account.trialSkinExpiresAt > Date.now();
+  const activeSkin = account.activeSkin && (account.ownedSkins.includes(account.activeSkin) || isAccountVipActive(account) || trialActive && (!account.trialSkinId || account.trialSkinId === account.activeSkin)) ? account.activeSkin : "none";
+  const verifiedRefs = account.verifiedReferrals;
+  const pendingRefs = account.pendingReferrals;
   return {
     level,
     xp,
@@ -1202,10 +1286,23 @@ function serializeAccountProgress(account) {
     defaultWins: account.defaultWins,
     defaultLosses: account.defaultLosses,
     leaguePoints: { ...account.leaguePoints },
-    verifiedReferrals: account.verifiedReferrals,
-    pendingReferrals: account.pendingReferrals,
+    verifiedReferrals: verifiedRefs,
+    pendingReferrals: pendingRefs,
+    referralCode: account.handle.replace(/^@/, "").toUpperCase().slice(0, 8) || "SHAH1405",
+    referralEarnings: verifiedRefs * 150 + pendingRefs * 50,
     unlockedHonors: [...account.unlockedHonors],
-    claimedHonorRewards: [...account.claimedHonorRewards]
+    claimedHonorRewards: [...account.claimedHonorRewards],
+    ownedSkins: [...account.ownedSkins],
+    activeSkin,
+    trialSkinId: trialActive ? account.trialSkinId || null : null,
+    trialSkinExpiresAt: trialActive ? account.trialSkinExpiresAt || null : null,
+    dailyStreakDay: streak?.day ?? 1,
+    dailyClaimedDays: streak?.claimedDays ?? [],
+    lastDailyClaimDate: streak?.lastClaimDate ?? null,
+    lastPlayedDate: streak?.lastPlayedDate ?? null,
+    dailyClaimedToday: streak?.lastClaimDate === today,
+    canSpinToday: db.claimedWheelByUser[account.userId] !== today,
+    adRespinCredits: db.adRespinCredits[account.userId] || 0
   };
 }
 function unlockHonorIfEligible(account, honorId, rewardCoins = 0) {
@@ -1301,11 +1398,93 @@ async function startServer() {
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
     next();
   });
-  app.use(express.json({ limit: "512kb" }));
+  app.use(express.json({ limit: "2mb" }));
   const authRateLimit = createRateLimiter(6e4, 30);
   const financeRateLimit = createRateLimiter(6e4, 45);
   app.get("/healthz", (_req, res) => {
     res.json({ ok: true, users: Object.keys(db.accounts).length, timestamp: Date.now() });
+  });
+  app.post("/api/support/tickets", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const { subject, message } = req.body || {};
+    const cleanSubject = String(subject || "").trim().slice(0, 120);
+    const cleanMessage = String(message || "").trim().slice(0, 2e3);
+    if (cleanSubject.length < 2 || cleanMessage.length < 3) {
+      res.status(400).json({ error: "\u0645\u0648\u0636\u0648\u0639 \u0648 \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645 \u0631\u0627 \u06A9\u0627\u0645\u0644 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    const ticket = {
+      id: `tkt_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      userId: account.userId,
+      handle: account.handle,
+      subject: cleanSubject,
+      message: cleanMessage,
+      status: "OPEN",
+      createdAt: Date.now(),
+      replies: []
+    };
+    db.supportTickets.push(ticket);
+    if (db.supportTickets.length > 1e3) {
+      db.supportTickets.splice(0, db.supportTickets.length - 1e3);
+    }
+    pushNotification(account.userId, {
+      type: "INFO",
+      message: `\u062A\u06CC\u06A9\u062A \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0634\u0645\u0627 \u0628\u0627 \u0634\u0645\u0627\u0631\u0647 ${ticket.id} \u062B\u0628\u062A \u0634\u062F \u0648 \u062A\u0648\u0633\u0637 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`
+    });
+    saveDb(db);
+    res.json({
+      ticket: { id: ticket.id, status: ticket.status, createdAt: ticket.createdAt },
+      message: "\u062A\u06CC\u06A9\u062A \u0634\u0645\u0627 \u062B\u0628\u062A \u0634\u062F \u0648 \u062A\u0648\u0633\u0637 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F."
+    });
+  });
+  app.get("/api/support/tickets", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const tickets = db.supportTickets.filter((t) => t.userId === account.userId).slice(-50).reverse();
+    res.json({ tickets });
+  });
+  app.get("/api/app/config", (_req, res) => {
+    refreshOwnerConfig();
+    res.setHeader("Cache-Control", "no-cache");
+    res.json({
+      schemaVersion: "1.0.0",
+      updatedAt: Date.now(),
+      app: OWNER_CONFIG.app,
+      wheelPrizes: OWNER_CONFIG.wheelPrizes,
+      dailyStreakCoins: OWNER_CONFIG.dailyStreakCoins
+    });
+  });
+  app.get("/api/i18n/:appKey?", (req, res) => {
+    const appKey = String(req.params.appKey || "rn").toLowerCase().replace(/[^a-z0-9_-]/g, "") || "rn";
+    const packs = {};
+    let languages = [];
+    try {
+      if (fs.existsSync(I18N_DIR)) {
+        for (const f of fs.readdirSync(I18N_DIR)) {
+          const m = /^([a-z0-9_-]+)\.([a-z0-9_-]+)\.json$/i.exec(f);
+          if (!m || m[1].toLowerCase() !== appKey) continue;
+          const lang = m[2].toLowerCase();
+          try {
+            packs[lang] = JSON.parse(fs.readFileSync(path.join(I18N_DIR, f), "utf8"));
+            languages.push(lang);
+          } catch {
+          }
+        }
+      }
+    } catch {
+    }
+    languages = Array.from(new Set(languages)).sort(
+      (a, b) => a === "fa" ? -1 : b === "fa" ? 1 : a.localeCompare(b)
+    );
+    const defaultLanguage = languages.includes("fa") ? "fa" : languages[0] || "fa";
+    res.setHeader("Cache-Control", "no-cache");
+    res.json({
+      schemaVersion: "1.0.0",
+      updatedAt: Date.now(),
+      app: appKey,
+      defaultLanguage,
+      languages,
+      packs
+    });
   });
   const allowedOrigins = new Set(
     String(process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean)
@@ -1432,7 +1611,7 @@ async function startServer() {
           handle: account.handle,
           displayName: account.displayName,
           bio: account.bio || "",
-          avatarUrl: account.avatarUrl,
+          avatarUrl: avatarOf(account),
           phone: account.phone || "",
           phoneVerified: Boolean(account.phoneVerified),
           walletAddress: account.walletAddress,
@@ -1464,7 +1643,7 @@ async function startServer() {
         handle: account.handle,
         displayName: account.displayName,
         bio: account.bio || "",
-        avatarUrl: account.avatarUrl,
+        avatarUrl: avatarOf(account),
         phone: account.phone || "",
         phoneVerified: Boolean(account.phoneVerified),
         walletAddress: account.walletAddress,
@@ -1715,28 +1894,69 @@ async function startServer() {
   app.post("/api/market/buy-skin", requireAuth, financeRateLimit, (req, res) => {
     try {
       const account = req.authAccount;
+      ensureAccountProgressDefaults(account);
       const { skinId, skinName } = req.body;
-      const entry = skinId && SKIN_PRICE_CATALOG[skinId] || Object.values(SKIN_PRICE_CATALOG).find((s) => s.name === (skinName || "").trim());
-      if (!entry) {
+      const matchedKey = (skinId && SKIN_PRICE_CATALOG[skinId] ? skinId : void 0) || Object.keys(SKIN_PRICE_CATALOG).find(
+        (key) => SKIN_PRICE_CATALOG[key].name === (skinName || "").trim()
+      );
+      const entry = matchedKey ? SKIN_PRICE_CATALOG[matchedKey] : void 0;
+      if (!entry || !matchedKey) {
         res.status(400).json({ error: "\u0627\u06CC\u0646 \u0627\u0641\u06A9\u062A \u06CC\u0627 \u0627\u0633\u06A9\u06CC\u0646 \u062F\u0631 \u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
         return;
       }
-      appendDoubleEntryTx({
-        type: "VIP_SKIN_PURCHASE",
-        titleFa: `\u062E\u0631\u06CC\u062F \u0627\u0641\u06A9\u062A VIP: ${entry.name}`,
-        asset: "COINS",
-        amount: entry.priceCoins,
-        fromAccount: account.userId,
-        toAccount: "MARKET_VAULT"
-      });
+      if (!account.ownedSkins.includes(matchedKey) && entry.priceCoins > 0) {
+        appendDoubleEntryTx({
+          type: "VIP_SKIN_PURCHASE",
+          titleFa: `\u062E\u0631\u06CC\u062F \u0627\u0641\u06A9\u062A VIP: ${entry.name}`,
+          asset: "COINS",
+          amount: entry.priceCoins,
+          fromAccount: account.userId,
+          toAccount: "MARKET_VAULT"
+        });
+      }
+      if (!account.ownedSkins.includes(matchedKey)) {
+        account.ownedSkins.push(matchedKey);
+      }
+      account.activeSkin = matchedKey;
+      saveDb(db);
       res.json({
         coins: account.coins,
         usdt: account.usdt,
+        ownedSkins: [...account.ownedSkins],
+        activeSkin: account.activeSkin,
         transactions: getUserTransactionsView(account.userId)
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : "\u0645\u0648\u062C\u0648\u062F\u06CC \u0633\u06A9\u0647 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
     }
+  });
+  app.post("/api/user/skin", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    ensureAccountProgressDefaults(account);
+    const { activeSkin, setAsTrial } = req.body || {};
+    const nextSkin = (activeSkin || "none").trim();
+    if (!SKIN_PRICE_CATALOG[nextSkin]) {
+      res.status(400).json({ error: "\u0627\u0633\u06A9\u06CC\u0646 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const trialActive = typeof account.trialSkinExpiresAt === "number" && account.trialSkinExpiresAt > Date.now();
+    const vipActive = isAccountVipActive(account);
+    const isOwned = account.ownedSkins.includes(nextSkin) || SKIN_PRICE_CATALOG[nextSkin].priceCoins === 0;
+    if (!isOwned && !vipActive && !trialActive) {
+      res.status(403).json({ error: "\u0627\u0628\u062A\u062F\u0627 \u0627\u06CC\u0646 \u0639\u06CC\u0646\u06A9 \u0631\u0627 \u062E\u0631\u06CC\u062F\u0627\u0631\u06CC \u06CC\u0627 \u0628\u0627 \u0627\u06A9\u0627\u0646\u062A VIP \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (setAsTrial && trialActive) {
+      account.trialSkinId = nextSkin;
+    }
+    account.activeSkin = nextSkin;
+    saveDb(db);
+    res.json({
+      activeSkin: account.activeSkin,
+      ownedSkins: [...account.ownedSkins],
+      trialSkinId: account.trialSkinId || null,
+      trialSkinExpiresAt: account.trialSkinExpiresAt ?? null
+    });
   });
   app.post("/api/market/buy-vip", requireAuth, financeRateLimit, (req, res) => {
     try {
@@ -1783,6 +2003,7 @@ async function startServer() {
   });
   app.post("/api/rewards/claim", requireAuth, financeRateLimit, (req, res) => {
     try {
+      refreshOwnerConfig();
       const account = req.authAccount;
       const { rewardType, amount, asset = "COINS", viaAd = false } = req.body;
       if (!rewardType || rewardType === "AD_REWARD") {
@@ -1804,7 +2025,8 @@ async function startServer() {
         }
         const keptStreak = current.lastClaimDate === yesterday && current.lastPlayedDate === yesterday;
         const nextDay = keptStreak ? current.day >= 15 ? 1 : current.day + 1 : 1;
-        const rewardCoins = nextDay <= 5 ? 5 : nextDay <= 10 ? 15 : nextDay <= 14 ? 50 : 100;
+        const streakTable = OWNER_CONFIG.dailyStreakCoins;
+        const rewardCoins = Number(streakTable[Math.min(nextDay, streakTable.length) - 1] ?? 5);
         const nextClaimed = nextDay === 1 ? [1] : Array.from(/* @__PURE__ */ new Set([...current.claimedDays, nextDay]));
         db.dailyStreakByUser[account.userId] = {
           day: nextDay,
@@ -1827,6 +2049,9 @@ async function startServer() {
           awardedCoins: rewardCoins,
           streakDay: nextDay,
           claimedDays: nextClaimed,
+          lastClaimDate: today,
+          lastPlayedDate: current.lastPlayedDate,
+          dailyClaimedToday: true,
           transactions: getUserTransactionsView(account.userId)
         });
         return;
@@ -1870,9 +2095,9 @@ async function startServer() {
           }
           db.claimedWheelByUser[account.userId] = today;
         }
-        const matchedPrize = SERVER_WHEEL_PRIZES.find(
-          (p) => p.type === asset && p.value === Number(amount)
-        );
+        const reqPrizeId = typeof req.body.prizeId === "string" ? req.body.prizeId : void 0;
+        const reqLabel = typeof req.body.label === "string" ? req.body.label.trim() : "";
+        const matchedPrize = reqPrizeId && SERVER_WHEEL_PRIZES.find((p) => p.id === reqPrizeId) || reqLabel && SERVER_WHEEL_PRIZES.find((p) => p.label === reqLabel) || SERVER_WHEEL_PRIZES.find((p) => p.type === asset && p.value === Number(amount));
         const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto.randomInt(0, SERVER_WHEEL_PRIZES.length)];
         if (prize.type === "COINS" || prize.type === "USDT") {
           appendDoubleEntryTx({
@@ -1883,6 +2108,15 @@ async function startServer() {
             fromAccount: "TREASURY",
             toAccount: account.userId
           });
+        } else if (prize.type === "VIP_3D") {
+          const baseStart = Math.max(Date.now(), account.vipExpiresAt || 0);
+          account.isVip = true;
+          account.vipExpiresAt = baseStart + prize.value * 864e5;
+          saveDb(db);
+        } else if (prize.type === "SKIN_7D") {
+          const baseStart = Math.max(Date.now(), account.trialSkinExpiresAt || 0);
+          account.trialSkinExpiresAt = baseStart + prize.value * 864e5;
+          saveDb(db);
         } else {
           saveDb(db);
         }
@@ -1890,6 +2124,11 @@ async function startServer() {
           coins: account.coins,
           usdt: account.usdt,
           prize,
+          isVip: isAccountVipActive(account),
+          vipExpiresAt: account.vipExpiresAt ?? null,
+          trialSkinExpiresAt: account.trialSkinExpiresAt ?? null,
+          canSpinToday: db.claimedWheelByUser[account.userId] !== today,
+          adRespinCredits: db.adRespinCredits[account.userId] || 0,
           transactions: getUserTransactionsView(account.userId)
         });
         return;
@@ -2297,9 +2536,9 @@ async function startServer() {
     if (authAccount) ensureAccountProgressDefaults(authAccount);
     const prizeMap = { weekly: 50, monthly: 100, seasonal: 200 };
     const titleMap = {
-      weekly: "\u0644\u06CC\u06AF \u0647\u0641\u062A\u06AF\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645",
-      monthly: "\u0644\u06CC\u06AF \u0645\u0627\u0647\u0627\u0646\u0647 \u0634\u0627\u0647 \u0634\u0644\u0645",
-      seasonal: "\u0644\u06CC\u06AF \u0641\u0635\u0644\u06CC \u0634\u0627\u0647 \u0634\u0644\u0645"
+      weekly: "\u0644\u06CC\u06AF \u0647\u0641\u062A\u06AF\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
+      monthly: "\u0644\u06CC\u06AF \u0645\u0627\u0647\u0627\u0646\u0647 \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
+      seasonal: "\u0644\u06CC\u06AF \u0641\u0635\u0644\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645"
     };
     const subtitleMap = {
       weekly: "\u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0645\u062A\u06CC\u0627\u0632 \u0628\u0631\u062F \u0648 \u0628\u0627\u062E\u062A \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0637\u0648\u0644 \u0647\u0641\u062A\u0647",
@@ -2857,16 +3096,33 @@ async function startServer() {
       }
     }
     if (typeof avatarUrl === "string" && avatarUrl.trim()) {
-      const trimmed = avatarUrl.trim().slice(0, 300);
-      if (trimmed.startsWith("/")) {
-        account.avatarUrl = trimmed;
-      } else {
+      const rawAvatar = avatarUrl.trim();
+      const dataMatch = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawAvatar);
+      if (dataMatch) {
         try {
-          const parsed = new URL(trimmed);
-          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-            account.avatarUrl = trimmed;
+          const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ""), "base64");
+          if (buf.length > 0 && buf.length <= AVATAR_MAX_BYTES) {
+            const ext = dataMatch[1].toLowerCase() === "png" ? "png" : dataMatch[1].toLowerCase() === "webp" ? "webp" : "jpg";
+            fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+            const safeId = account.userId.replace(/[^a-zA-Z0-9_]/g, "");
+            const fileName = `${safeId}_${Date.now()}.${ext}`;
+            fs.writeFileSync(path.join(AVATAR_UPLOAD_DIR, fileName), buf);
+            account.avatarUrl = `/assets/uploads/avatars/${fileName}`;
           }
         } catch {
+        }
+      } else {
+        const trimmed = rawAvatar.slice(0, 300);
+        if (trimmed.startsWith("/")) {
+          account.avatarUrl = trimmed;
+        } else {
+          try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+              account.avatarUrl = trimmed;
+            }
+          } catch {
+          }
         }
       }
     }
@@ -2880,7 +3136,7 @@ async function startServer() {
         handle: account.handle,
         displayName: account.displayName,
         bio: account.bio || "",
-        avatarUrl: account.avatarUrl,
+        avatarUrl: avatarOf(account),
         phone: account.phone || "",
         phoneVerified: Boolean(account.phoneVerified),
         walletAddress: account.walletAddress,
@@ -2969,7 +3225,7 @@ async function startServer() {
           return {
             seat: rel,
             name: s.name,
-            avatar: s.avatarUrl || `/assets/av-${s.seat % 3 + 1}.jpg`,
+            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${s.seat % 3 + 1}.jpg`,
             level: acc?.level ?? s.level ?? 0,
             pingMs
           };
@@ -2985,14 +3241,16 @@ async function startServer() {
   const roomSeatView = (room, seat) => {
     const acc = seat.userId ? db.accounts[seat.userId] : void 0;
     const inv = seat.invitedUserId ? db.accounts[seat.invitedUserId] : void 0;
+    const pingMs = acc?.pingUpdatedAt && Date.now() - acc.pingUpdatedAt < 6e4 ? acc.pingMs : void 0;
     return {
       seat: seat.seat,
       userId: seat.userId || null,
       name: acc ? acc.displayName : "",
       handle: acc ? acc.handle : "",
-      avatarUrl: acc?.avatarUrl || "",
+      avatarUrl: avatarOf(acc),
       level: acc ? acc.level ?? 0 : 0,
       isVip: acc ? Boolean(acc.isVip) : false,
+      pingMs,
       ready: Boolean(seat.ready),
       invitedUserId: seat.invitedUserId || null,
       invitedBy: seat.invitedBy || null,
@@ -3458,7 +3716,7 @@ async function startServer() {
   });
   const liveMatches = /* @__PURE__ */ new Map();
   const LIVE_TURN_BID_SEC = 15;
-  const LIVE_TURN_KITTY_SEC = 20;
+  const LIVE_TURN_KITTY_SEC = 35;
   const LIVE_TURN_PLAY_SEC = 15;
   const getLiveTurnLimitSeconds = (phase) => {
     if (phase === "KITTY_DISCARD") return LIVE_TURN_KITTY_SEC;
@@ -3522,7 +3780,7 @@ async function startServer() {
         userId: s.userId || "",
         name: acc?.displayName || `\u0628\u0627\u0632\u06CC\u06A9\u0646 ${idx + 1}`,
         handle: acc?.handle || `@player_${idx + 1}`,
-        avatarUrl: acc?.avatarUrl || "",
+        avatarUrl: avatarOf(acc),
         level: acc?.level ?? 0,
         isVip: acc ? isAccountVipActive(acc) : false
       };
@@ -3695,7 +3953,10 @@ async function startServer() {
     }
     if (trumpSuit && ["hearts", "spades", "diamonds", "clubs"].includes(trumpSuit)) {
       m.trumpSuit = trumpSuit;
-      m.hands = m.hands.map((h) => sortHand2(h, trumpSuit));
+      m.hands[seat] = sortHand2(hand.filter((c) => !uniqueIds.has(c.id)), trumpSuit);
+      m.hands = m.hands.map(
+        (h, idx) => idx === seat ? m.hands[seat] : sortHand2(h, trumpSuit)
+      );
     } else {
       m.trumpSuit = null;
       m.hands[seat] = sortHand2(hand.filter((c) => !uniqueIds.has(c.id)));
@@ -3773,7 +4034,7 @@ async function startServer() {
     if (m.tricksPlayed >= 12) {
       const bidderIsA = (m.bidderSeat ?? 0) % 2 === 0;
       const bidderTricks = bidderIsA ? m.tricksTeamA : m.tricksTeamB;
-      const bidderPts = (bidderIsA ? m.scoreTeamA : m.scoreTeamB) + m.discardedPoints;
+      const bidderPts = (bidderIsA ? m.scoreTeamA : m.scoreTeamB) + m.discardedPoints + 5;
       const oppPts = bidderIsA ? m.scoreTeamB : m.scoreTeamA;
       const wasShelem = bidderTricks === 12;
       const scoreRes = calculateShelemHandScore({
@@ -3972,7 +4233,7 @@ async function startServer() {
           userId: s.userId,
           name: s.name,
           handle: s.handle,
-          avatarUrl: s.avatarUrl,
+          avatarUrl: avatarOf(acc) || s.avatarUrl,
           level: acc?.level ?? s.level,
           isVip: s.isVip,
           pingMs
@@ -4191,7 +4452,7 @@ async function startServer() {
       userId: a.userId,
       handle: a.handle,
       displayName: a.displayName,
-      avatarUrl: a.avatarUrl,
+      avatarUrl: avatarOf(a),
       level: a.level ?? 0,
       isVip: Boolean(a.isVip),
       status: getUserPresenceStatus(a),
@@ -4211,7 +4472,7 @@ async function startServer() {
         userId: acc.userId,
         handle: acc.handle,
         displayName: acc.displayName,
-        avatarUrl: acc.avatarUrl,
+        avatarUrl: avatarOf(acc),
         level: acc.level ?? 0,
         isVip: Boolean(acc.isVip),
         status: getUserPresenceStatus(acc),
@@ -4257,7 +4518,7 @@ async function startServer() {
         displayName: target.displayName,
         handle: target.handle,
         bio: target.bio || "",
-        avatarUrl: target.avatarUrl || "/assets/av-1.jpg",
+        avatarUrl: avatarOf(target) || "/assets/av-1.jpg",
         level: target.level ?? 0,
         isVip: isAccountVipActive(target),
         phoneVerified: Boolean(target.phoneVerified),
@@ -4308,7 +4569,7 @@ async function startServer() {
         id: acc.userId,
         name: acc.displayName,
         handle: acc.handle,
-        avatarUrl: acc.avatarUrl || "",
+        avatarUrl: avatarOf(acc),
         level: acc.level ?? 0,
         isVip: isAccountVipActive(acc),
         status: pres === "in_game" ? "in_game" : pres === "online" ? "online" : "offline",
@@ -4468,7 +4729,14 @@ async function startServer() {
         read: m.read
       };
     });
-    if (dirty) saveDb(db);
+    if (dirty) {
+      for (const n of db.notifications) {
+        if (!n.read && n.userId === me.userId && n.fromUserId === target.userId) {
+          n.read = true;
+        }
+      }
+      saveDb(db);
+    }
     res.json({ messages });
   });
   app.post("/api/messages/:handle", requireAuth, (req, res) => {

@@ -4636,3 +4636,8 @@ body {
 
 
 
+
+/* ---- media frame clipping fixes: waiting-room circles + table rounded squares ---- */
+.m-seat-av-hole > div, .m-seat-av-hole img, .m-seat-av-hole video, .m-me-hole > div, .m-me-hole .m-me-vidwrap, .m-me-hole img, .m-me-hole video { border-radius: 50% !important; overflow: hidden; }
+.app .seat .av, .app .myavatar .av { overflow: hidden; }
+.app .seat .av img, .app .seat .av video, .app .myavatar .av img, .app .myavatar .av video, .app .seat .av > div, .app .myavatar .av > div { border-radius: inherit; }

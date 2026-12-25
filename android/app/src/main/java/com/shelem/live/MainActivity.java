@@ -84,9 +84,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setGeolocationEnabled(true);
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setOffscreenPreRaster(true);
         if (Build.VERSION.SDK_INT >= 21) {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         }

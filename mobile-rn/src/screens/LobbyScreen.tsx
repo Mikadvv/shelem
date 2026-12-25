@@ -1,18 +1,8 @@
+import { t } from "../i18n";
 import React, { useState } from 'react';
-import {
-  Image,
-  ImageBackground,
-  Modal,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Image, ImageBackground, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { uiAsset } from '../data/tables';
 import type { UserAccount } from '../types';
-
 interface LobbyScreenProps {
   user: UserAccount;
   onOpenTables: () => void;
@@ -27,13 +17,21 @@ interface LobbyScreenProps {
   onJoinPrivateCode: (code: string) => Promise<void>;
   onRequestAuth: () => void;
 }
-
-const SLIDES = [
-  { id: 'weekly', title: 'لیگ هفتگی شاه شلم', prize: 'جایزه ۵۰ تتر + سکه' },
-  { id: 'monthly', title: 'لیگ ماهانه قهرمانان', prize: 'جایزه ۱۰۰ تتر + تاج' },
-  { id: 'seasonal', title: 'لیگ فصلی افسانه‌ها', prize: 'جایزه ۲۰۰ تتر + مدال' },
-];
-
+function getSLides(): any[] {
+  return [{
+  id: 'weekly',
+  title: t('k1pskmbx'),
+  prize: t('kcj60tx')
+}, {
+  id: 'monthly',
+  title: t('km2prhg'),
+  prize: t('k7zyda3')
+}, {
+  id: 'seasonal',
+  title: t('kndjs2b'),
+  prize: t('k1vbla5a')
+}];
+}
 export function LobbyScreen({
   user,
   onOpenTables,
@@ -44,17 +42,18 @@ export function LobbyScreen({
   onOpenReferral,
   onOpenPractice,
   onJoinPrivateCode,
-  onRequestAuth,
+  onRequestAuth
 }: LobbyScreenProps) {
   const win = useWindowDimensions();
-  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [boxSize, setBoxSize] = useState<{
+    w: number;
+    h: number;
+  }>({
+    w: 0,
+    h: 0
+  });
   const W = boxSize.w > 0 ? Math.min(boxSize.w, 460) : Math.min(win.width, 460);
-  const estH = Math.max(
-    340,
-    win.height -
-      Math.max(74, Math.round(Math.min(win.height, W * 2.1674) * 0.105)) -
-      Math.max(60, Math.round(Math.min(win.height, W * 2.1674) * 0.0825))
-  );
+  const estH = Math.max(340, win.height - Math.max(74, Math.round(Math.min(win.height, W * 2.1674) * 0.105)) - Math.max(60, Math.round(Math.min(win.height, W * 2.1674) * 0.0825)));
   const H = boxSize.h > 0 ? boxSize.h : estH;
 
   // Base item sizes proportional to width; clamp softly if container height is compact
@@ -66,25 +65,21 @@ export function LobbyScreen({
   const baseQImgH = W * 0.158;
   // Minimum content height of all items + text labels (~86px for dots + captions)
   const rawItemsH = baseBannerH + basePlateH * 3 + baseWheelH + baseQImgH + 86;
-  const k = Math.max(0.58, Math.min(1, (H * 0.88) / rawItemsH));
-
+  const k = Math.max(0.58, Math.min(1, H * 0.88 / rawItemsH));
   const bannerW = baseBannerW * k;
   const bannerH = baseBannerH * k;
   const plateW = basePlateW * k;
   const plateH = basePlateH * k;
   const platesGap = Math.max(4, Math.min(16, H * 0.018));
-
   const [slideIdx, setSlideIdx] = useState(0);
   const [privateOpen, setPrivateOpen] = useState(false);
   const [privateCode, setPrivateCode] = useState('');
   const [privateErr, setPrivateErr] = useState<string | null>(null);
-
-  const slide = SLIDES[slideIdx];
-
+  const slide = getSLides()[slideIdx];
   const submitPrivate = async () => {
     const clean = privateCode.trim().toUpperCase();
     if (clean.length < 4) {
-      setPrivateErr('کد دعوت حداقل ۴ کاراکتر است.');
+      setPrivateErr(t("k10yqes2"));
       return;
     }
     setPrivateErr(null);
@@ -93,198 +88,232 @@ export function LobbyScreen({
       setPrivateOpen(false);
       setPrivateCode('');
     } catch (err) {
-      setPrivateErr(err instanceof Error ? err.message : 'کد دعوت یافت نشد.');
+      setPrivateErr(err instanceof Error ? err.message : t("k1ltoaek"));
     }
   };
-
-  return (
-    <View
-      style={[
-        styles.root,
-        {
-          paddingTop: Math.max(4, H * 0.016),
-          paddingBottom: Math.max(6, H * 0.024),
-        },
-      ]}
-      onLayout={(e) => {
-        const { width, height } = e.nativeEvent.layout;
-        if (width > 0 && height > 0) setBoxSize({ w: width, h: height });
-      }}
-    >
+  return <View style={[styles.root, {
+    paddingTop: Math.max(4, H * 0.016),
+    paddingBottom: Math.max(6, H * 0.024)
+  }]} onLayout={e => {
+    const {
+      width,
+      height
+    } = e.nativeEvent.layout;
+    if (width > 0 && height > 0) setBoxSize({
+      w: width,
+      h: height
+    });
+  }}>
       {/* Top Carousel League Banner (h-banner.png) + Dots */}
       <View style={styles.topGroup}>
         <View style={styles.centerRow}>
-          <TouchableOpacity
-            onPress={() => setSlideIdx((p) => (p - 1 + SLIDES.length) % SLIDES.length)}
-            style={styles.arrowBtn}
-          >
+          <TouchableOpacity onPress={() => setSlideIdx(p => (p - 1 + getSLides().length) % getSLides().length)} style={styles.arrowBtn}>
             <Text style={styles.arrowText}>‹</Text>
           </TouchableOpacity>
 
           <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
-            <ImageBackground
-              source={{ uri: uiAsset('/ui-h/h-banner.png'), cache: 'force-cache' }}
-              style={{ width: bannerW, height: bannerH, justifyContent: 'center', alignItems: 'center' }}
-              resizeMode="stretch"
-            >
-              <View style={{ width: '50%', alignItems: 'center' }}>
-                <Text style={[styles.bannerTitle, { fontSize: Math.max(9.5, W * 0.034 * k) }]} numberOfLines={1}>
+            <ImageBackground source={{
+            uri: uiAsset('/ui-h/h-banner.png'),
+            cache: 'force-cache'
+          }} style={{
+            width: bannerW,
+            height: bannerH,
+            justifyContent: 'center',
+            alignItems: 'center'
+          }} resizeMode="stretch">
+              <View style={{
+              width: '50%',
+              alignItems: 'center'
+            }}>
+                <Text style={[styles.bannerTitle, {
+                fontSize: Math.max(9.5, W * 0.034 * k)
+              }]} numberOfLines={1}>
                   {slide.title}
                 </Text>
-                <Text style={[styles.bannerSub, { fontSize: Math.max(8, W * 0.026 * k) }]} numberOfLines={1}>
-                  {user.isGuest ? 'ویژه اعضای باشگاه' : slide.prize}
+                <Text style={[styles.bannerSub, {
+                fontSize: Math.max(8, W * 0.026 * k)
+              }]} numberOfLines={1}>
+                  {user.isGuest ? t("kply2ld") : slide.prize}
                 </Text>
               </View>
             </ImageBackground>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setSlideIdx((p) => (p + 1) % SLIDES.length)}
-            style={styles.arrowBtn}
-          >
+          <TouchableOpacity onPress={() => setSlideIdx(p => (p + 1) % getSLides().length)} style={styles.arrowBtn}>
             <Text style={styles.arrowText}>›</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.dotsRow}>
-          {SLIDES.map((s, idx) => (
-            <TouchableOpacity key={s.id} onPress={() => setSlideIdx(idx)}>
+          {getSLides().map((s, idx) => <TouchableOpacity key={s.id} onPress={() => setSlideIdx(idx)}>
               <View style={[styles.dot, idx === slideIdx && styles.dotActive]} />
-            </TouchableOpacity>
-          ))}
+            </TouchableOpacity>)}
         </View>
       </View>
 
       {/* Main 3 Lobby Plates (h-p1, h-p2, h-p3) */}
-      <View style={[styles.platesStack, { gap: platesGap }]}>
+      <View style={[styles.platesStack, {
+      gap: platesGap
+    }]}>
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenTables}>
-          <ImageBackground
-            source={{ uri: uiAsset('/ui-h/h-p1.png'), cache: 'force-cache' }}
-            style={{ width: plateW, height: plateH }}
-            resizeMode="stretch"
-          >
-            <View style={[styles.plateTextBox, { left: '36%', right: '11%' }]}>
-              <Text style={[styles.plateTitle, { fontSize: Math.max(11.5, W * 0.044 * k) }]}>
-                بازی ۴ نفره آنلاین
-              </Text>
-              <Text style={[styles.plateSub, { fontSize: Math.max(8.5, W * 0.026 * k) }]}>
-                میزهای رسمی سکه و تتر
-              </Text>
+          <ImageBackground source={{
+          uri: uiAsset('/ui-h/h-p1.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: plateW,
+          height: plateH
+        }} resizeMode="stretch">
+            <View style={[styles.plateTextBox, {
+            left: '36%',
+            right: '11%'
+          }]}>
+              <Text style={[styles.plateTitle, {
+              fontSize: Math.max(11.5, W * 0.044 * k)
+            }]}>{t("k1wnefd6")}</Text>
+              <Text style={[styles.plateSub, {
+              fontSize: Math.max(8.5, W * 0.026 * k)
+            }]}>{t("k10mwymf")}</Text>
             </View>
           </ImageBackground>
         </TouchableOpacity>
 
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
-          <ImageBackground
-            source={{ uri: uiAsset('/ui-h/h-p2.png'), cache: 'force-cache' }}
-            style={{ width: plateW, height: plateH }}
-            resizeMode="stretch"
-          >
-            <View style={[styles.plateTextBox, { left: '38%', right: '9%' }]}>
-              <Text style={[styles.plateTitle, { fontSize: Math.max(11.5, W * 0.044 * k) }]}>
-                لیگ قهرمانان
-              </Text>
-              <Text style={[styles.plateSub, { fontSize: Math.max(8.5, W * 0.026 * k) }]}>
-                رقابت برای صدرنشینی و جایزه
-              </Text>
+          <ImageBackground source={{
+          uri: uiAsset('/ui-h/h-p2.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: plateW,
+          height: plateH
+        }} resizeMode="stretch">
+            <View style={[styles.plateTextBox, {
+            left: '38%',
+            right: '9%'
+          }]}>
+              <Text style={[styles.plateTitle, {
+              fontSize: Math.max(11.5, W * 0.044 * k)
+            }]}>{t("k195m7jx")}</Text>
+              <Text style={[styles.plateSub, {
+              fontSize: Math.max(8.5, W * 0.026 * k)
+            }]}>{t("k1e5vs6i")}</Text>
             </View>
           </ImageBackground>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          activeOpacity={0.88}
-          onPress={() => {
-            if (user.isGuest) onRequestAuth();
-            else {
-              setPrivateErr(null);
-              setPrivateOpen(true);
-            }
-          }}
-        >
-          <ImageBackground
-            source={{ uri: uiAsset('/ui-h/h-p3.png'), cache: 'force-cache' }}
-            style={{ width: plateW, height: plateH }}
-            resizeMode="stretch"
-          >
-            <View style={[styles.plateTextBox, { left: '38%', right: '8%' }]}>
-              <Text style={[styles.plateTitle, { fontSize: Math.max(11.5, W * 0.044 * k) }]}>
-                میز خصوصی دوستان
-              </Text>
-              <Text style={[styles.plateSub, { fontSize: Math.max(8.5, W * 0.026 * k) }]}>
-                ورود با کد دعوت اختصاصی
-              </Text>
+        <TouchableOpacity activeOpacity={0.88} onPress={() => {
+        if (user.isGuest) onRequestAuth();else {
+          setPrivateErr(null);
+          setPrivateOpen(true);
+        }
+      }}>
+          <ImageBackground source={{
+          uri: uiAsset('/ui-h/h-p3.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: plateW,
+          height: plateH
+        }} resizeMode="stretch">
+            <View style={[styles.plateTextBox, {
+            left: '38%',
+            right: '8%'
+          }]}>
+              <Text style={[styles.plateTitle, {
+              fontSize: Math.max(11.5, W * 0.044 * k)
+            }]}>{t("k5it2ph")}</Text>
+              <Text style={[styles.plateSub, {
+              fontSize: Math.max(8.5, W * 0.026 * k)
+            }]}>{t("k1kza81e")}</Text>
             </View>
           </ImageBackground>
         </TouchableOpacity>
       </View>
 
       {/* Wheel + Free Practice Plate (h-wheel + h-p4) */}
-      <View style={[styles.midRow, { width: Math.max(plateW, W * 0.82 * Math.max(0.75, k)) }]}>
-        <TouchableOpacity
-          activeOpacity={0.88}
-          onPress={onOpenWheel}
-          style={styles.wheelBtn}
-        >
-          <Image
-            source={{ uri: uiAsset('/ui-h/h-wheel.png'), cache: 'force-cache' }}
-            style={{ width: W * 0.175 * k, height: baseWheelH * k }}
-            resizeMode="contain"
-          />
-          <Text style={[styles.wheelCap, { fontSize: Math.max(9.5, 11 * k) }]}>گردونه شانس</Text>
+      <View style={[styles.midRow, {
+      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k))
+    }]}>
+        <TouchableOpacity activeOpacity={0.88} onPress={onOpenWheel} style={styles.wheelBtn}>
+          <Image source={{
+          uri: uiAsset('/ui-h/h-wheel.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: W * 0.175 * k,
+          height: baseWheelH * k
+        }} resizeMode="contain" />
+          <Text style={[styles.wheelCap, {
+          fontSize: Math.max(9.5, 11 * k)
+        }]}>{t("kaq1c3h")}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenPractice}>
-          <ImageBackground
-            source={{ uri: uiAsset('/ui-h/h-p4.png'), cache: 'force-cache' }}
-            style={{ width: W * 0.51 * k, height: W * 0.20 * k }}
-            resizeMode="stretch"
-          >
+          <ImageBackground source={{
+          uri: uiAsset('/ui-h/h-p4.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: W * 0.51 * k,
+          height: W * 0.20 * k
+        }} resizeMode="stretch">
             <View style={styles.lp4Text}>
-              <Text style={[styles.lp4Title, { fontSize: Math.max(9.5, W * 0.034 * k) }]}>
-                تمرین رایگان
-              </Text>
-              <Text style={[styles.lp4Sub, { fontSize: Math.max(8, W * 0.025 * k) }]}>
-                آفلاین و بدون ریسک
-              </Text>
+              <Text style={[styles.lp4Title, {
+              fontSize: Math.max(9.5, W * 0.034 * k)
+            }]}>{t("k183e4on")}</Text>
+              <Text style={[styles.lp4Sub, {
+              fontSize: Math.max(8, W * 0.025 * k)
+            }]}>{t("k7a9rqj")}</Text>
             </View>
           </ImageBackground>
         </TouchableOpacity>
       </View>
 
       {/* Bottom 3 Quick Actions (h-q1, h-q2, h-q3) */}
-      <View style={[styles.quickRow, { width: Math.max(plateW, W * 0.82 * Math.max(0.75, k)) }]}>
+      <View style={[styles.quickRow, {
+      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k))
+    }]}>
         <TouchableOpacity activeOpacity={0.85} onPress={onOpenMarket} style={styles.qItem}>
-          <Image
-            source={{ uri: uiAsset('/ui-h/h-q1.png'), cache: 'force-cache' }}
-            style={{ width: W * 0.20 * k, height: baseQImgH * k }}
-            resizeMode="contain"
-          />
-          <Text style={[styles.qTitle, { fontSize: Math.max(9.5, 11.5 * k) }]}>مارکت</Text>
-          <Text style={[styles.qSub, { fontSize: Math.max(8.5, 10.5 * k) }]}>VIP و آیتم‌ها</Text>
+          <Image source={{
+          uri: uiAsset('/ui-h/h-q1.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: W * 0.20 * k,
+          height: baseQImgH * k
+        }} resizeMode="contain" />
+          <Text style={[styles.qTitle, {
+          fontSize: Math.max(9.5, 11.5 * k)
+        }]}>{t("kynv9qt")}</Text>
+          <Text style={[styles.qSub, {
+          fontSize: Math.max(8.5, 10.5 * k)
+        }]}>{t("k1n87tzn")}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={onOpenReferral}
-          style={styles.qItem}
-        >
-          <Image
-            source={{ uri: uiAsset('/ui-h/h-q2.png'), cache: 'force-cache' }}
-            style={{ width: W * 0.215 * k, height: baseQImgH * k }}
-            resizeMode="contain"
-          />
-          <Text style={[styles.qTitle, { fontSize: Math.max(9.5, 11.5 * k) }]}>دعوت دوستان</Text>
-          <Text style={[styles.qSub, { fontSize: Math.max(8.5, 10.5 * k) }]}>پاداش معرفی</Text>
+        <TouchableOpacity activeOpacity={0.85} onPress={onOpenReferral} style={styles.qItem}>
+          <Image source={{
+          uri: uiAsset('/ui-h/h-q2.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: W * 0.215 * k,
+          height: baseQImgH * k
+        }} resizeMode="contain" />
+          <Text style={[styles.qTitle, {
+          fontSize: Math.max(9.5, 11.5 * k)
+        }]}>{t("keyhc4g")}</Text>
+          <Text style={[styles.qSub, {
+          fontSize: Math.max(8.5, 10.5 * k)
+        }]}>{t("k1cgvd80")}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity activeOpacity={0.85} onPress={onOpenFriends} style={styles.qItem}>
-          <Image
-            source={{ uri: uiAsset('/ui-h/h-q3.png'), cache: 'force-cache' }}
-            style={{ width: W * 0.19 * k, height: baseQImgH * k }}
-            resizeMode="contain"
-          />
-          <Text style={[styles.qTitle, { fontSize: Math.max(9.5, 11.5 * k) }]}>دوستان و چت</Text>
-          <Text style={[styles.qSub, { fontSize: Math.max(8.5, 10.5 * k) }]}>پیام واقعی</Text>
+          <Image source={{
+          uri: uiAsset('/ui-h/h-q3.png'),
+          cache: 'force-cache'
+        }} style={{
+          width: W * 0.19 * k,
+          height: baseQImgH * k
+        }} resizeMode="contain" />
+          <Text style={[styles.qTitle, {
+          fontSize: Math.max(9.5, 11.5 * k)
+        }]}>{t("k195yun2")}</Text>
+          <Text style={[styles.qSub, {
+          fontSize: Math.max(8.5, 10.5 * k)
+        }]}>{t("k61he41")}</Text>
         </TouchableOpacity>
       </View>
 
@@ -292,53 +321,108 @@ export function LobbyScreen({
       <Modal visible={privateOpen} transparent animationType="fade" onRequestClose={() => setPrivateOpen(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>ورود به میز خصوصی</Text>
-            <TextInput
-              value={privateCode}
-              onChangeText={setPrivateCode}
-              placeholder="کد دعوت میز..."
-              placeholderTextColor="#8ba49b"
-              autoCapitalize="characters"
-              style={styles.modalInput}
-            />
+            <Text style={styles.modalTitle}>{t("k9z9a6r")}</Text>
+            <TextInput value={privateCode} onChangeText={setPrivateCode} placeholder={t("k84gmec")} placeholderTextColor="#8ba49b" autoCapitalize="characters" style={styles.modalInput} />
             {privateErr ? <Text style={styles.errText}>{privateErr}</Text> : null}
             <TouchableOpacity style={styles.goldBtn} onPress={() => void submitPrivate()}>
-              <Text style={styles.goldBtnText}>ورود به میز</Text>
+              <Text style={styles.goldBtnText}>{t("k19u1c93")}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.cancelBtn} onPress={() => setPrivateOpen(false)}>
-              <Text style={styles.cancelText}>بستن</Text>
+              <Text style={styles.cancelText}>{t("kzh0hg0")}</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
-    </View>
-  );
+    </View>;
 }
-
 const styles = StyleSheet.create({
-  root: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'space-evenly' },
-  topGroup: { alignItems: 'center' },
-  centerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  arrowBtn: { width: 28, height: 40, alignItems: 'center', justifyContent: 'center' },
-  arrowText: { color: '#e6c47c', fontSize: 30, fontWeight: '800', lineHeight: 32 },
-  bannerTitle: { color: '#fdfaf3', fontWeight: '800', textAlign: 'center' },
-  bannerSub: { color: '#f1d79b', fontWeight: '800', textAlign: 'center', marginTop: 2 },
-  dotsRow: { flexDirection: 'row', gap: 7, marginTop: 6 },
-  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#5f7488' },
-  dotActive: { backgroundColor: '#e8bd63' },
-  platesStack: { alignItems: 'center' },
+  root: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'space-evenly'
+  },
+  topGroup: {
+    alignItems: 'center'
+  },
+  centerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4
+  },
+  arrowBtn: {
+    width: 28,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  arrowText: {
+    color: '#e6c47c',
+    fontSize: 30,
+    fontWeight: '800',
+    lineHeight: 32
+  },
+  bannerTitle: {
+    color: '#fdfaf3',
+    fontWeight: '800',
+    textAlign: 'center'
+  },
+  bannerSub: {
+    color: '#f1d79b',
+    fontWeight: '800',
+    textAlign: 'center',
+    marginTop: 2
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    gap: 7,
+    marginTop: 6
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#5f7488'
+  },
+  dotActive: {
+    backgroundColor: '#e8bd63'
+  },
+  platesStack: {
+    alignItems: 'center'
+  },
   plateTextBox: {
     position: 'absolute',
     top: '14%',
     bottom: '12%',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'center'
   },
-  plateTitle: { color: '#f4dda2', fontWeight: '900', textAlign: 'center' },
-  plateSub: { color: '#f7efe0', fontWeight: '700', textAlign: 'center', marginTop: 2 },
-  midRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  wheelBtn: { alignItems: 'center' },
-  wheelCap: { color: '#fdf8ef', fontSize: 11, fontWeight: '800', marginTop: 2 },
+  plateTitle: {
+    color: '#f4dda2',
+    fontWeight: '900',
+    textAlign: 'center'
+  },
+  plateSub: {
+    color: '#f7efe0',
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 2
+  },
+  midRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  wheelBtn: {
+    alignItems: 'center'
+  },
+  wheelCap: {
+    color: '#fdf8ef',
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 2
+  },
   lp4Text: {
     position: 'absolute',
     left: '47%',
@@ -346,19 +430,46 @@ const styles = StyleSheet.create({
     top: '18%',
     bottom: '16%',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'center'
   },
-  lp4Title: { color: '#fdf8ef', fontWeight: '900', textAlign: 'center' },
-  lp4Sub: { color: '#f6ddb0', fontWeight: '700', textAlign: 'center', marginTop: 2 },
-  quickRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-start' },
-  qItem: { alignItems: 'center', width: '31%' },
-  qTitle: { color: '#fdf8ef', fontSize: 11.5, fontWeight: '800', marginTop: 2, textAlign: 'center' },
-  qSub: { color: '#e8bd63', fontSize: 10.5, fontWeight: '800', textAlign: 'center' },
+  lp4Title: {
+    color: '#fdf8ef',
+    fontWeight: '900',
+    textAlign: 'center'
+  },
+  lp4Sub: {
+    color: '#f6ddb0',
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 2
+  },
+  quickRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'flex-start'
+  },
+  qItem: {
+    alignItems: 'center',
+    width: '31%'
+  },
+  qTitle: {
+    color: '#fdf8ef',
+    fontSize: 11.5,
+    fontWeight: '800',
+    marginTop: 2,
+    textAlign: 'center'
+  },
+  qSub: {
+    color: '#e8bd63',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textAlign: 'center'
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.75)',
     justifyContent: 'center',
-    padding: 22,
+    padding: 22
   },
   modalCard: {
     backgroundColor: '#07241d',
@@ -366,9 +477,14 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#d2b47c',
     padding: 20,
-    gap: 10,
+    gap: 10
   },
-  modalTitle: { color: '#f5d87d', fontSize: 17, fontWeight: '900', textAlign: 'center' },
+  modalTitle: {
+    color: '#f5d87d',
+    fontSize: 17,
+    fontWeight: '900',
+    textAlign: 'center'
+  },
   modalInput: {
     backgroundColor: '#031712',
     borderRadius: 12,
@@ -378,27 +494,47 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     color: '#fff6e5',
     textAlign: 'center',
-    fontSize: 15,
+    fontSize: 15
   },
-  errText: { color: '#ff7b70', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  errText: {
+    color: '#ff7b70',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center'
+  },
   goldBtn: {
     backgroundColor: '#e2b85c',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#fff0d2',
+    borderColor: '#fff0d2'
   },
-  goldBtnText: { color: '#2b1803', fontSize: 13, fontWeight: '900' },
+  goldBtnText: {
+    color: '#2b1803',
+    fontSize: 13,
+    fontWeight: '900'
+  },
   emeraldBtn: {
     backgroundColor: '#167963',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#2dd4bf',
+    borderColor: '#2dd4bf'
   },
-  emeraldBtnText: { color: '#fff', fontSize: 13, fontWeight: '900' },
-  cancelBtn: { paddingVertical: 8, alignItems: 'center' },
-  cancelText: { color: '#d6cbb3', fontSize: 12, fontWeight: '700' },
+  emeraldBtnText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '900'
+  },
+  cancelBtn: {
+    paddingVertical: 8,
+    alignItems: 'center'
+  },
+  cancelText: {
+    color: '#d6cbb3',
+    fontSize: 12,
+    fontWeight: '700'
+  }
 });

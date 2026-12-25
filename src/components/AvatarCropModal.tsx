@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ImagePlus, RotateCcw, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ImagePlus, RotateCcw, RotateCw, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 export const PRESET_AVATARS = [
   { id: 'av-me', src: '/assets/av-me.jpg', label: 'آواتار ۱' },
@@ -32,6 +32,7 @@ export function AvatarCropModal({
   const [rawImageSrc, setRawImageSrc] = useState<string | null>(null);
   const [imgDims, setImgDims] = useState<{ w: number; h: number }>({ w: 1, h: 1 });
   const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
     active: false,
@@ -47,6 +48,7 @@ export function AvatarCropModal({
       setSelectedPreset(currentAvatar || '/assets/av-me.jpg');
       setRawImageSrc(null);
       setZoom(1);
+      setRotation(0);
       setOffset({ x: 0, y: 0 });
     }
   }, [open, currentAvatar]);
@@ -85,6 +87,7 @@ export function AvatarCropModal({
           setImgDims({ w: img.naturalWidth || 400, h: img.naturalHeight || 400 });
           setRawImageSrc(src);
           setZoom(1);
+          setRotation(0);
           setOffset({ x: 0, y: 0 });
           setStep('crop');
         };
@@ -134,16 +137,19 @@ export function AvatarCropModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      // Map the crop circle region from rendered coordinates back to source image pixels
-      const circleLeftInRendered = renderedW / 2 - offset.x - CIRCLE_DIAMETER / 2;
-      const circleTopInRendered = renderedH / 2 - offset.y - CIRCLE_DIAMETER / 2;
-      const sx = circleLeftInRendered / effectiveScale;
-      const sy = circleTopInRendered / effectiveScale;
-      const sSize = CIRCLE_DIAMETER / effectiveScale;
-
+      // Map the crop circle region from rendered coordinates back to source image pixels,
+      // applying the same pan/zoom/rotation the preview shows.
       ctx.fillStyle = '#071b22';
       ctx.fillRect(0, 0, OUT_SIZE, OUT_SIZE);
-      ctx.drawImage(img, sx, sy, sSize, sSize, 0, 0, OUT_SIZE, OUT_SIZE);
+      ctx.save();
+      ctx.translate(OUT_SIZE / 2, OUT_SIZE / 2);
+      ctx.scale(OUT_SIZE / CIRCLE_DIAMETER, OUT_SIZE / CIRCLE_DIAMETER);
+      ctx.translate(offset.x, offset.y);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.scale(effectiveScale, effectiveScale);
+      ctx.translate(-imgDims.w / 2, -imgDims.h / 2);
+      ctx.drawImage(img, 0, 0, imgDims.w, imgDims.h);
+      ctx.restore();
 
       onSaveAvatar(canvas.toDataURL('image/jpeg', 0.9));
       onClose();
@@ -277,7 +283,7 @@ export function AvatarCropModal({
                     width: renderedW,
                     height: renderedH,
                     maxWidth: 'none',
-                    transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
+                    transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px)) rotate(${rotation}deg)`,
                     pointerEvents: 'none',
                     userSelect: 'none',
                   }}
@@ -332,8 +338,27 @@ export function AvatarCropModal({
               </button>
               <button
                 type="button"
+                onClick={() => setRotation((r) => r - 15)}
+                className="w-7 h-7 rounded-lg bg-[#0c2d31] text-[#f4dda6] flex items-center justify-center cursor-pointer"
+                aria-label="چرخش به چپ"
+                title="چرخش به چپ"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRotation((r) => r + 15)}
+                className="w-7 h-7 rounded-lg bg-[#0c2d31] text-[#f4dda6] flex items-center justify-center cursor-pointer"
+                aria-label="چرخش به راست"
+                title="چرخش به راست"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setZoom(1);
+                  setRotation(0);
                   setOffset({ x: 0, y: 0 });
                 }}
                 className="w-7 h-7 rounded-lg bg-[#0c2d31] text-[#c7d9ea] flex items-center justify-center cursor-pointer"

@@ -1,9 +1,9 @@
 {
-  "name": "ShahShelemLive",
-  "displayName": "شاه شلم لایو",
+  "name": "LiveShelem",
+  "displayName": "لایو شلم",
   "android": {
     "package": "com.shelem.live",
-    "versionCode": 1,
+    "versionCode": 5,
     "minSdkVersion": 24,
     "targetSdkVersion": 35,
     "permissions": [

@@ -664,7 +664,7 @@ export function WalletModal({
                 </div>
                 <div>
                   <div className="text-xs font-black text-white">درگاه پرداخت امن شاپرک</div>
-                  <div className="text-[10px] text-[#a9c2dc]">پذیرنده: شاه شلم رویال</div>
+                  <div className="text-[10px] text-[#a9c2dc]">پذیرنده: لایو شلم رویال</div>
                 </div>
               </div>
               <button

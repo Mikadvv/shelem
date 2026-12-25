@@ -52,6 +52,9 @@ export interface UserAccount {
   losses: number;
   shelemCount: number;
   allowFriendSpectate?: boolean;
+  privacyHidePhone?: boolean;
+  privacyHideEmail?: boolean;
+  privacyHideFullName?: boolean;
   invitePolicy?: 'EVERYONE' | 'CONTACTS' | 'FRIENDS' | 'NOBODY';
   inviteNotifyPolicy?: 'EVERYONE' | 'CONTACTS' | 'FRIENDS' | 'NEVER';
   ownedSkins?: string[];
@@ -158,6 +161,7 @@ export interface RoomSeat {
   avatarUrl?: string;
   level?: number;
   isVip?: boolean;
+  pingMs?: number;
   ready: boolean;
   invitedUserId?: string | null;
   invitedBy?: string | null;

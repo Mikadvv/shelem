@@ -1,35 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { BackHandler, Platform, SafeAreaView, StatusBar, StyleSheet, View } from 'react-native';
-import {
-  checkSession,
-  declineRoomInvite,
-  enterRoom,
-  fetchFriends,
-  fetchNotifications,
-  fetchWalletSummary,
-  loginOrResumeSession,
-  logoutSession,
-  markAllNotificationsRead,
-  markNotificationRead,
-} from './src/api/client';
-import {
-  CheatReportModal,
-  CoinFlyOverlay,
-  MatchReplayModal,
-  type PublicPlayerInspectPayload,
-  type ReplayModalPayload,
-  UserProfileModal,
-} from './src/components/ExtraModals';
+import { t, loadI18n, useI18n } from "./src/i18n";
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Linking, Modal, Platform, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { checkSession, declineRoomInvite, enterMatchEscrow, enterRoom, fetchAppConfig, fetchFriends, fetchNotifications, fetchWalletSummary, loginOrResumeSession, logoutSession, markAllNotificationsRead, markNotificationRead, pingServerMs, restoreAuthToken, settleMatchOnServer, type AppConfigResponse } from './src/api/client';
+import { downloadMissingAssets, type AssetPrepProgress } from './src/data/assetCache';
+import { CheatReportModal, CoinFlyOverlay, MatchReplayModal, type PublicPlayerInspectPayload, type ReplayModalPayload, UserProfileModal } from './src/components/ExtraModals';
 import { MenuDrawerModal, NotificationsModal } from './src/components/MenuAndNotifications';
-import {
-  DailyRewardModal,
-  LuckyWheelModal,
-  PracticeModeModal,
-  ReferralModal,
-  RulesModal,
-  SettingsModal,
-  WalletModal,
-} from './src/components/RoyalModals';
+import { DailyRewardModal, LuckyWheelModal, PracticeModeModal, ReferralModal, RulesModal, SettingsModal, WalletModal } from './src/components/RoyalModals';
 import { RoyalShell } from './src/components/RoyalShell';
 import type { CardBackId, TableThemeId } from './src/data/tables';
 import { FriendsScreen } from './src/screens/FriendsScreen';
@@ -43,21 +19,13 @@ import { RewardsScreen } from './src/screens/RewardsScreen';
 import { TablesScreen } from './src/screens/TablesScreen';
 import { WaitingRoomScreen } from './src/screens/WaitingRoomScreen';
 import { COLORS } from './src/theme';
-import type {
-  AppRoute,
-  FriendItem,
-  NotificationItem,
-  RoomView,
-  TableTier,
-  TransactionItem,
-  UserAccount,
-} from './src/types';
-
+import { APP_CONFIG } from './src/config/env';
+import type { AppRoute, FriendItem, NotificationItem, RoomView, TableTier, TransactionItem, UserAccount } from './src/types';
 function makeGuestAccount(): UserAccount {
   return {
     userId: 'guest_local',
     handle: '@Guest',
-    displayName: 'مهمان شلم',
+    displayName: t("k1g6aohs"),
     walletAddress: '',
     coins: 0,
     usdt: 0,
@@ -69,18 +37,30 @@ function makeGuestAccount(): UserAccount {
     wins: 0,
     losses: 0,
     shelemCount: 0,
-    isGuest: true,
+    isGuest: true
   };
 }
 
 /**
- * Pure React Native Shah Shelem Live Application (ZERO WebView).
+ * Pure React Native Live Shelem Application (ZERO WebView).
  * Pixel-faithful port of EVERY web page, header, drawer, overlay, and modal
  * using the exact /assets/ui-* and /assets/gem artwork kits.
  */
 export default function App() {
+  useI18n(); // re-render the whole tree when the language changes
+  const [booting, setBooting] = useState(true);
+  const [assetPrep, setAssetPrep] = useState<(AssetPrepProgress & { error?: string | null }) | null>(null);
+  const assetsReadyRef = useRef(false);
+  const sessionReadyRef = useRef(false);
+  const skipAssetsRef = useRef(false);
+  const assetsMountedRef = useRef(true);
+  const [appConfig, setAppConfig] = useState<AppConfigResponse | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const [route, setRoute] = useState<AppRoute>('LOGIN');
   const [user, setUser] = useState<UserAccount>(makeGuestAccount());
+  // Guards so a room is charged into escrow and settled exactly once.
+  const escrowedRoomRef = useRef<string | null>(null);
+  const settledRoomRef = useRef<string | null>(null);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [friends, setFriends] = useState<FriendItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -105,7 +85,6 @@ export default function App() {
   const [replayPayload, setReplayPayload] = useState<ReplayModalPayload | null>(null);
   const [cheatReportTable, setCheatReportTable] = useState<string | null>(null);
   const [coinFlyKey, setCoinFlyKey] = useState(0);
-
   const [activeRoom, setActiveRoom] = useState<RoomView | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeTier, setActiveTier] = useState<TableTier | null>(null);
@@ -113,7 +92,6 @@ export default function App() {
   const [practiceMode, setPracticeMode] = useState<'online' | 'offline'>('online');
   const [practiceJoker, setPracticeJoker] = useState(true);
   const [practiceTarget, setPracticeTarget] = useState(500);
-
   const refreshFriends = useCallback(async () => {
     if (user.isGuest) return;
     try {
@@ -123,7 +101,6 @@ export default function App() {
       // transient
     }
   }, [user.isGuest]);
-
   const refreshNotifications = useCallback(async () => {
     if (user.isGuest) return;
     try {
@@ -133,43 +110,209 @@ export default function App() {
       // transient
     }
   }, [user.isGuest]);
-
   const refreshWallet = useCallback(async () => {
     if (user.isGuest) return;
     try {
-      const [res, sessionRes] = await Promise.all([
-        fetchWalletSummary(),
-        checkSession().catch(() => null),
-      ]);
+      const [res, sessionRes] = await Promise.all([fetchWalletSummary(), checkSession().catch(() => null)]);
       setTransactions(res.transactions || []);
-      setUser((prev) => ({
+      setUser(prev => ({
         ...prev,
         ...(sessionRes?.account || {}),
         coins: res.coins,
         usdt: res.usdt,
         walletAddress: res.walletAddress,
-        isGuest: false,
+        isGuest: false
       }));
     } catch {
       // transient
     }
   }, [user.isGuest]);
-
   const applyWalletUpdate = useCallback((coins: number, usdt: number, txs: TransactionItem[]) => {
-    setUser((prev) => {
+    setUser(prev => {
       if (coins > prev.coins || usdt > prev.usdt) {
-        setCoinFlyKey((k) => k + 1);
+        setCoinFlyKey(k => k + 1);
       }
-      return { ...prev, coins, usdt };
+      return {
+        ...prev,
+        coins,
+        usdt
+      };
     });
     if (txs.length > 0) setTransactions(txs);
   }, []);
-
   const openWallet = useCallback((tab: 'fiat' | 'deposit' | 'exchange' | 'transfer' = 'exchange') => {
     setWalletTab(tab);
     setWalletOpen(true);
   }, []);
 
+  const finishBootIfReady = useCallback(() => {
+    if (sessionReadyRef.current && assetsReadyRef.current) setBooting(false);
+  }, []);
+  // Boot downloader: fetches the artwork pack once into the local cache,
+  // then the rest of the app renders with instant local images.
+  const runAssetPrep = useCallback(async () => {
+    setAssetPrep({ done: 0, total: 0, bytes: 0, totalBytes: 0, error: null });
+    const res = await downloadMissingAssets({
+      onProgress: p => {
+        if (assetsMountedRef.current) setAssetPrep({ ...p, error: null });
+      },
+      shouldStop: () => skipAssetsRef.current
+    }).catch(() => null);
+    if (!assetsMountedRef.current) return;
+    if (!res || res.error) {
+      setAssetPrep({ done: 0, total: 0, bytes: 0, totalBytes: 0, error: res?.error || 'failed' });
+      return;
+    }
+    setAssetPrep(null);
+    assetsReadyRef.current = true;
+    finishBootIfReady();
+  }, [finishBootIfReady]);
+  const retryAssetPrep = useCallback(() => {
+    skipAssetsRef.current = false;
+    void runAssetPrep();
+  }, [runAssetPrep]);
+  const skipAssetPrep = useCallback(() => {
+    skipAssetsRef.current = true;
+    setAssetPrep(null);
+    assetsReadyRef.current = true;
+    finishBootIfReady();
+  }, [finishBootIfReady]);
+
+  // Restore the persisted session on launch (stay logged in across app restarts).
+  useEffect(() => {
+    let cancelled = false;
+    assetsMountedRef.current = true;
+    void runAssetPrep();
+    (async () => {
+      // Server-driven language packs + owner app config (update prompt, wheel prizes).
+      await loadI18n().catch(() => {});
+      const cfg = await fetchAppConfig().catch(() => null);
+      if (cfg && !cancelled) setAppConfig(cfg);
+      try {
+        const token = await restoreAuthToken();
+        if (!token) return;
+        const session = await checkSession();
+        if (cancelled) return;
+        setUser({
+          ...session.account,
+          isGuest: false
+        });
+        try {
+          const wallet = await fetchWalletSummary();
+          if (cancelled) return;
+          setTransactions(wallet.transactions || []);
+          setUser(prev => ({
+            ...prev,
+            coins: wallet.coins,
+            usdt: wallet.usdt,
+            walletAddress: wallet.walletAddress
+          }));
+        } catch {
+          // wallet refresh is retried when entering the lobby
+        }
+        setRoute('LOBBY');
+      } catch {
+        // expired or invalid token -> clean logout
+        await logoutSession().catch(() => {});
+      } finally {
+        sessionReadyRef.current = true;
+        finishBootIfReady();
+      }
+    })();
+    return () => {
+      cancelled = true;
+      assetsMountedRef.current = false;
+    };
+  }, [runAssetPrep, finishBootIfReady]);
+  const handleLiveMatchStarted = useCallback(async (roomId: string) => {
+    setActiveRoomId(roomId);
+    setGameMode('live');
+    setRoute('GAME');
+    if (user.isGuest || escrowedRoomRef.current === roomId) return;
+    escrowedRoomRef.current = roomId;
+    settledRoomRef.current = null;
+    const tier = activeTier;
+    const room = activeRoom;
+    const currency = tier?.currency || room?.currency || 'COINS';
+    const entryFee = tier ? tier.entryFee : currency === 'USDT' ? room?.entryUsdt || 0 : room?.entryCoins || 0;
+    if (!entryFee || entryFee <= 0) return;
+    try {
+      const res = await enterMatchEscrow({
+        tableTitle: tier?.title || room?.title || t("k1tehyyt"),
+        entryFee,
+        currency
+      });
+      applyWalletUpdate(res.coins, res.usdt, res.transactions || []);
+    } catch {
+      // Server rejected escrow (e.g. insufficient balance) -> reconcile from server
+      void refreshWallet();
+    }
+  }, [user.isGuest, activeTier, activeRoom, applyWalletUpdate, refreshWallet]);
+  const handleLiveMatchEnd = useCallback(async (info: {
+    won: boolean;
+    wasShelem: boolean;
+    myScore: number;
+    opponentScore: number;
+    currency: 'COINS' | 'USDT';
+    tierId: string;
+    title: string;
+  }) => {
+    const roomId = activeRoomId || '';
+    if (user.isGuest || settledRoomRef.current === roomId) return;
+    settledRoomRef.current = roomId;
+    const tier = activeTier;
+    const room = activeRoom;
+    const currency = info.currency || tier?.currency || room?.currency || 'COINS';
+    const entryFee = tier ? tier.entryFee : currency === 'USDT' ? room?.entryUsdt || 0 : room?.entryCoins || 0;
+    const feeMul = user.isVip ? 3.96 : 3.6;
+    const payoutAmount = info.won ? currency === 'USDT' ? Number((entryFee * feeMul).toFixed(3)) : Math.round(entryFee * feeMul) : 0;
+    const isDefaultTable = ['starter_joker', 'classic_no_joker', 'pro_joker', 'shah_heavy', 'vip_usdt'].includes(info.tierId);
+    try {
+      const res = await settleMatchOnServer({
+        tableId: info.tierId,
+        tableTitle: info.title || tier?.title || room?.title || t("k1tehyyt"),
+        won: info.won,
+        wasShelem: info.wasShelem,
+        payoutAmount,
+        currency,
+        myScore: info.myScore,
+        opponentScore: info.opponentScore,
+        isDefaultTable
+      });
+      applyWalletUpdate(res.coins, res.usdt, res.transactions || []);
+      if (res.progression) {
+        const prog = res.progression;
+        setUser(prev => ({
+          ...prev,
+          level: typeof prog.level === 'number' ? prog.level : prev.level,
+          xp: typeof prog.xp === 'number' ? prog.xp : prev.xp,
+          xpNext: typeof prog.xpNext === 'number' ? prog.xpNext : prev.xpNext,
+          wins: prev.wins + (info.won ? 1 : 0),
+          losses: prev.losses + (info.won ? 0 : 1),
+          gamesPlayed: prev.gamesPlayed + 1
+        }));
+      }
+      escrowedRoomRef.current = null;
+    } catch {
+      // Keep the UI responsive; wallet will be reconciled from the server on exit.
+      void refreshWallet();
+    }
+  }, [user.isGuest, user.isVip, activeRoomId, activeTier, activeRoom, applyWalletUpdate, refreshWallet]);
+  useEffect(() => {
+    // Measure round-trip latency to the server and keep it fresh: every API
+    // call then carries X-Client-Ping so opponents see this player's ping.
+    if (route === 'LOGIN') return;
+    let alive = true;
+    const tick = () => {
+      if (alive) void pingServerMs();
+    };
+    tick();
+    const pingTimer = setInterval(tick, 20000);
+    return () => {
+      alive = false;
+      clearInterval(pingTimer);
+    };
+  }, [route]);
   useEffect(() => {
     if (user.isGuest || route === 'LOGIN') return;
     void refreshFriends();
@@ -180,22 +323,57 @@ export default function App() {
     }, 8000);
     return () => clearInterval(timer);
   }, [user.isGuest, route, refreshFriends, refreshNotifications]);
-
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (cheatReportTable) { setCheatReportTable(null); return true; }
-      if (replayPayload) { setReplayPayload(null); return true; }
-      if (inspectPlayer) { setInspectPlayer(null); return true; }
-      if (practiceOpen) { setPracticeOpen(false); return true; }
-      if (referralOpen) { setReferralOpen(false); return true; }
-      if (dailyOpen) { setDailyOpen(false); return true; }
-      if (wheelOpen) { setWheelOpen(false); return true; }
-      if (rulesOpen) { setRulesOpen(false); return true; }
-      if (settingsOpen) { setSettingsOpen(false); return true; }
-      if (walletOpen) { setWalletOpen(false); return true; }
-      if (notifOpen) { setNotifOpen(false); return true; }
-      if (menuOpen) { setMenuOpen(false); return true; }
+      if (cheatReportTable) {
+        setCheatReportTable(null);
+        return true;
+      }
+      if (replayPayload) {
+        setReplayPayload(null);
+        return true;
+      }
+      if (inspectPlayer) {
+        setInspectPlayer(null);
+        return true;
+      }
+      if (practiceOpen) {
+        setPracticeOpen(false);
+        return true;
+      }
+      if (referralOpen) {
+        setReferralOpen(false);
+        return true;
+      }
+      if (dailyOpen) {
+        setDailyOpen(false);
+        return true;
+      }
+      if (wheelOpen) {
+        setWheelOpen(false);
+        return true;
+      }
+      if (rulesOpen) {
+        setRulesOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (walletOpen) {
+        setWalletOpen(false);
+        return true;
+      }
+      if (notifOpen) {
+        setNotifOpen(false);
+        return true;
+      }
+      if (menuOpen) {
+        setMenuOpen(false);
+        return true;
+      }
       if (route !== 'LOGIN' && route !== 'LOBBY') {
         setRoute('LOBBY');
         return true;
@@ -203,34 +381,23 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [
-    route,
-    menuOpen,
-    notifOpen,
-    walletOpen,
-    settingsOpen,
-    rulesOpen,
-    wheelOpen,
-    dailyOpen,
-    referralOpen,
-    practiceOpen,
-    inspectPlayer,
-    replayPayload,
-    cheatReportTable,
-  ]);
-
+  }, [route, menuOpen, notifOpen, walletOpen, settingsOpen, rulesOpen, wheelOpen, dailyOpen, referralOpen, practiceOpen, inspectPlayer, replayPayload, cheatReportTable]);
   const handleLogin = async (displayName: string, handle: string) => {
-    const res = await loginOrResumeSession({ displayName, handle });
-    setUser({ ...res.account, isGuest: false });
+    const res = await loginOrResumeSession({
+      displayName,
+      handle
+    });
+    setUser({
+      ...res.account,
+      isGuest: false
+    });
     setTransactions(res.transactions || []);
     setRoute('LOBBY');
   };
-
   const handleGuest = () => {
     setUser(makeGuestAccount());
     setRoute('LOBBY');
   };
-
   const handleLogout = async () => {
     await logoutSession();
     setUser(makeGuestAccount());
@@ -245,43 +412,48 @@ export default function App() {
     setSettingsOpen(false);
     setRoute('LOGIN');
   };
-
   const handleEnterTier = async (tier: TableTier) => {
     if (user.isGuest) {
       setRoute('LOGIN');
       return;
     }
     const res = await enterRoom({
-      ...(tier.inviteCode ? { inviteCode: tier.inviteCode } : { tierId: tier.id }),
+      ...(tier.inviteCode ? {
+        inviteCode: tier.inviteCode
+      } : {
+        tierId: tier.id
+      }),
       title: tier.title,
       entryCoins: tier.currency === 'COINS' ? tier.entryFee : tier.equivalentCoins || 0,
       entryUsdt: tier.currency === 'USDT' ? tier.entryFee : tier.equivalentUsdt || 0,
       currency: tier.currency,
-      isPrivate: tier.isPublic === false,
+      isPrivate: tier.isPublic === false
     });
     setActiveTier(tier);
     setActiveRoom(res.room);
     setActiveRoomId(res.room.id);
     setRoute('WAITING_ROOM');
   };
-
   const handleJoinCode = async (code: string) => {
     if (user.isGuest) {
       setRoute('LOGIN');
       return;
     }
-    const res = await enterRoom({ inviteCode: code });
+    const res = await enterRoom({
+      inviteCode: code
+    });
     setActiveTier(null);
     setActiveRoom(res.room);
     setActiveRoomId(res.room.id);
     setRoute('WAITING_ROOM');
   };
-
   const handleAcceptTableInvite = async (item: NotificationItem) => {
     if (!item.roomId) return;
     await markNotificationRead(item.id).catch(() => {});
     try {
-      const res = await enterRoom({ roomId: item.roomId });
+      const res = await enterRoom({
+        roomId: item.roomId
+      });
       setActiveTier(null);
       setActiveRoom(res.room);
       setActiveRoomId(res.room.id);
@@ -291,7 +463,6 @@ export default function App() {
     }
     void refreshNotifications();
   };
-
   const handleDeclineTableInvite = async (item: NotificationItem) => {
     await markNotificationRead(item.id).catch(() => {});
     if (item.roomId) {
@@ -299,311 +470,283 @@ export default function App() {
     }
     void refreshNotifications();
   };
-
-  const unreadNotifs = notifications.filter((n) => !n.read).length;
-  const unreadFriends = friends.filter((f) => (f.unread || 0) > 0);
+  const updateInfo =
+    appConfig?.app && Number(appConfig.app.latestVersionCode || 0) > APP_CONFIG.APP_VERSION_CODE
+      ? appConfig.app
+      : null;
+  const unreadFriends = friends.filter(f => (f.unread || 0) > 0);
+  // DM alerts are surfaced through the unread message rows (not as separate
+  // app notifications) so the bell never double-counts them.
+  const unreadNotifs = notifications.filter(n => !n.read && !n.id.startsWith('ntf_dm_')).length + unreadFriends.length;
   const unreadMsgs = unreadFriends.reduce((sum, f) => sum + (f.unread || 0), 0);
-  const inShell =
-    route === 'LOBBY' ||
-    route === 'LEAGUES' ||
-    route === 'MARKET' ||
-    route === 'FRIENDS' ||
-    route === 'REWARDS';
-
-  return (
-    <SafeAreaView style={styles.root}>
+  const inShell = route === 'LOBBY' || route === 'LEAGUES' || route === 'MARKET' || route === 'FRIENDS' || route === 'REWARDS';
+  return <SafeAreaView style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.bgSurface} />
 
-      {route === 'LOGIN' ? (
-        <LoginScreen onLogin={handleLogin} onGuest={handleGuest} />
-      ) : (
-        <View style={styles.stageShell}>
-          {inShell && (
-            <RoyalShell
-              route={route}
-              user={user}
-              unreadNotifications={unreadNotifs}
-              unreadMessages={unreadMsgs}
-              onNavigate={(next) => {
-                if (next === 'PROFILE') void refreshWallet();
-                setRoute(next);
-              }}
-              onOpenNotifications={() => setNotifOpen(true)}
-              onOpenMenu={() => setMenuOpen(true)}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onOpenWallet={() => openWallet('exchange')}
-              onRequestAuth={() => setRoute('LOGIN')}
-            >
-              {route === 'LOBBY' && (
-                <LobbyScreen
-                  user={user}
-                  onOpenTables={() => setRoute('TABLES')}
-                  onOpenLeagues={() => setRoute('LEAGUES')}
-                  onStartPractice={(joker) => {
-                    setPracticeJoker(joker);
-                    setGameMode('practice');
-                    setRoute('GAME');
-                  }}
-                  onOpenFriends={() => setRoute('FRIENDS')}
-                  onOpenMarket={() => setRoute('MARKET')}
-                  onOpenRewards={() => setRoute('REWARDS')}
-                  onOpenWheel={() => setWheelOpen(true)}
-                  onOpenReferral={() => setReferralOpen(true)}
-                  onOpenPractice={() => setPracticeOpen(true)}
-                  onJoinPrivateCode={handleJoinCode}
-                  onRequestAuth={() => setRoute('LOGIN')}
-                />
-              )}
+      {booting ? <View style={[styles.root, styles.bootWrap]}>
+          {assetPrep ? <View style={styles.prepBox}>
+              <Text style={styles.prepTitle}>{t('k2asprep0')}</Text>
+              {assetPrep.error ? <>
+                  <Text style={styles.prepErr}>{t('k2asprep5')}</Text>
+                  <TouchableOpacity style={styles.prepBtn} onPress={retryAssetPrep}>
+                    <Text style={styles.prepBtnTxt}>{t('k2asprep4')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.prepSkip} onPress={skipAssetPrep}>
+                    <Text style={styles.prepSkipTxt}>{t('k2asprep3')}</Text>
+                  </TouchableOpacity>
+                </> : <>
+                  <Text style={styles.prepDesc}>{t('k2asprep1')}</Text>
+                  {assetPrep.total > 0 ? <>
+                      <Text style={styles.prepStatus}>{t('k2asprep2', { a0: assetPrep.done, a1: assetPrep.total })}</Text>
+                      <View style={styles.prepBar}>
+                        <View style={[styles.prepBarFill, {
+                  width: `${Math.min(100, Math.round(assetPrep.done / assetPrep.total * 100))}%`
+                }]} />
+                      </View>
+                      <Text style={styles.prepMeta}>{`${Math.min(100, Math.round(assetPrep.done / assetPrep.total * 100))}%  ·  ${(assetPrep.bytes / 1048576).toFixed(1)} MB / ${(assetPrep.totalBytes / 1048576).toFixed(1)} MB`}</Text>
+                      <TouchableOpacity style={styles.prepSkip} onPress={skipAssetPrep}>
+                        <Text style={styles.prepSkipTxt}>{t('k2asprep3')}</Text>
+                      </TouchableOpacity>
+                    </> : <Text style={styles.prepStatus}>{t('k2asprep6')}</Text>}
+                </>}
+            </View> : <ActivityIndicator size="large" color={COLORS.gold} />}
+        </View> : route === 'LOGIN' ? <LoginScreen onLogin={handleLogin} onGuest={handleGuest} /> : <View style={styles.stageShell}>
+          {inShell && <RoyalShell route={route} user={user} unreadNotifications={unreadNotifs} unreadMessages={unreadMsgs} onNavigate={next => {
+        if (next === 'PROFILE') void refreshWallet();
+        setRoute(next);
+      }} onOpenNotifications={() => setNotifOpen(true)} onOpenMenu={() => setMenuOpen(true)} onOpenSettings={() => setSettingsOpen(true)} onOpenWallet={() => openWallet('exchange')} onRequestAuth={() => setRoute('LOGIN')}>
+              {route === 'LOBBY' && <LobbyScreen user={user} onOpenTables={() => setRoute('TABLES')} onOpenLeagues={() => setRoute('LEAGUES')} onStartPractice={joker => {
+          setPracticeJoker(joker);
+          setGameMode('practice');
+          setRoute('GAME');
+        }} onOpenFriends={() => setRoute('FRIENDS')} onOpenMarket={() => setRoute('MARKET')} onOpenRewards={() => setRoute('REWARDS')} onOpenWheel={() => setWheelOpen(true)} onOpenReferral={() => setReferralOpen(true)} onOpenPractice={() => setPracticeOpen(true)} onJoinPrivateCode={handleJoinCode} onRequestAuth={() => setRoute('LOGIN')} />}
 
-              {route === 'LEAGUES' && (
-                <LeaguesScreen user={user} onOpenTables={() => setRoute('TABLES')} />
-              )}
+              {route === 'LEAGUES' && <LeaguesScreen user={user} onOpenTables={() => setRoute('TABLES')} onWalletUpdated={applyWalletUpdate} />}
 
-              {route === 'MARKET' && (
-                <MarketScreen
-                  user={user}
-                  cardBack={cardBack}
-                  onSelectCardBack={setCardBack}
-                  onOpenWallet={(tab) => openWallet(tab)}
-                  onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-                  onWalletUpdated={applyWalletUpdate}
-                />
-              )}
+              {route === 'MARKET' && <MarketScreen user={user} cardBack={cardBack} onSelectCardBack={setCardBack} onOpenWallet={tab => openWallet(tab)} onAccountUpdated={partial => setUser(prev => ({
+          ...prev,
+          ...partial
+        }))} onWalletUpdated={applyWalletUpdate} />}
 
-              {route === 'FRIENDS' && (
-                <FriendsScreen
-                  user={user}
-                  friends={friends}
-                  onRefreshFriends={refreshFriends}
-                  onRequestAuth={() => setRoute('LOGIN')}
-                  onInviteHandle={() => setRoute('TABLES')}
-                />
-              )}
+              {route === 'FRIENDS' && <FriendsScreen user={user} friends={friends} onRefreshFriends={refreshFriends} onRequestAuth={() => setRoute('LOGIN')} onInviteHandle={() => setRoute('TABLES')} />}
 
-              {route === 'REWARDS' && (
-                <RewardsScreen
-                  user={user}
-                  onOpenWheel={() => setWheelOpen(true)}
-                  onOpenDaily={() => setDailyOpen(true)}
-                  onOpenReferral={() => setReferralOpen(true)}
-                  onOpenTables={() => setRoute('TABLES')}
-                  onOpenMarket={() => setRoute('MARKET')}
-                  onRequestAuth={() => setRoute('LOGIN')}
-                  onWalletUpdated={applyWalletUpdate}
-                  onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-                />
-              )}
-            </RoyalShell>
-          )}
+              {route === 'REWARDS' && <RewardsScreen user={user} onOpenWheel={() => setWheelOpen(true)} onOpenDaily={() => setDailyOpen(true)} onOpenReferral={() => setReferralOpen(true)} onOpenTables={() => setRoute('TABLES')} onOpenMarket={() => setRoute('MARKET')} onRequestAuth={() => setRoute('LOGIN')} onWalletUpdated={applyWalletUpdate} onAccountUpdated={partial => setUser(prev => ({
+          ...prev,
+          ...partial
+        }))} />}
+            </RoyalShell>}
 
-          {route === 'TABLES' && (
-            <TablesScreen
-              user={user}
-              onEnterTier={handleEnterTier}
-              onJoinCode={handleJoinCode}
-              onStartPractice={() => setPracticeOpen(true)}
-              onOpenWallet={() => openWallet('exchange')}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onWalletUpdated={applyWalletUpdate}
-              onRequestAuth={() => setRoute('LOGIN')}
-              onBack={() => setRoute('LOBBY')}
-            />
-          )}
+          {route === 'TABLES' && <TablesScreen user={user} onEnterTier={handleEnterTier} onJoinCode={handleJoinCode} onStartPractice={() => setPracticeOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onWalletUpdated={applyWalletUpdate} onRequestAuth={() => setRoute('LOGIN')} onBack={() => setRoute('LOBBY')} />}
 
-          {route === 'WAITING_ROOM' && activeRoom && (
-            <WaitingRoomScreen
-              room={activeRoom}
-              user={user}
-              tier={activeTier}
-              friends={friends}
-              onRoomUpdated={setActiveRoom}
-              onMatchStarted={(rid) => {
-                setActiveRoomId(rid);
-                setGameMode('live');
-                setRoute('GAME');
-              }}
-              onInspectPlayer={(p) => setInspectPlayer(p)}
-              onLeave={() => {
-                setActiveRoom(null);
-                setActiveTier(null);
-                setRoute('TABLES');
-              }}
-            />
-          )}
+          {route === 'WAITING_ROOM' && activeRoom && <WaitingRoomScreen room={activeRoom} user={user} tier={activeTier} friends={friends} onRoomUpdated={setActiveRoom} onMatchStarted={rid => {
+        void handleLiveMatchStarted(rid);
+      }} onInspectPlayer={p => setInspectPlayer(p)} onLeave={() => {
+        setActiveRoom(null);
+        setActiveTier(null);
+        setRoute('TABLES');
+      }} />}
 
-          {route === 'GAME' && (
-            <GameTableScreen
-              user={user}
-              mode={gameMode}
-              practiceMode={practiceMode}
-              roomId={activeRoomId}
-              jokerMode={practiceJoker}
-              targetScore={practiceTarget}
-              cardBack={cardBack}
-              tableTheme={tableTheme}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onOpenWallet={() => openWallet('exchange')}
-              onOpenRules={() => setRulesOpen(true)}
-              onInspectPlayer={(p) => setInspectPlayer(p)}
-              onOpenReplay={(payload) => setReplayPayload(payload)}
-              onOpenCheatReport={(tableLabel) => setCheatReportTable(tableLabel)}
-              onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-              onExit={() => {
-                void refreshWallet();
-                setRoute('LOBBY');
-              }}
-            />
-          )}
+          {route === 'GAME' && <GameTableScreen user={user} mode={gameMode} practiceMode={practiceMode} roomId={activeRoomId} jokerMode={practiceJoker} targetScore={practiceTarget} cardBack={cardBack} tableTheme={tableTheme} onOpenSettings={() => setSettingsOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenRules={() => setRulesOpen(true)} onInspectPlayer={p => setInspectPlayer(p)} onOpenReplay={payload => setReplayPayload(payload)} onOpenCheatReport={tableLabel => setCheatReportTable(tableLabel)} onAccountUpdated={partial => setUser(prev => ({
+        ...prev,
+        ...partial
+      }))} onLiveMatchEnd={info => void handleLiveMatchEnd(info)} onExit={() => {
+        void refreshWallet();
+        setRoute('LOBBY');
+      }} />}
 
-          {route === 'PROFILE' && (
-            <ProfileScreen
-              user={user}
-              transactions={transactions}
-              onAccountUpdated={(acc) => setUser({ ...acc, isGuest: false })}
-              onOpenWallet={(tab) => openWallet(tab)}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onOpenFriends={() => setRoute('FRIENDS')}
-              onRequestAuth={() => setRoute('LOGIN')}
-              onBack={() => setRoute('LOBBY')}
-              onLogout={handleLogout}
-            />
-          )}
-        </View>
-      )}
+          {route === 'PROFILE' && <ProfileScreen user={user} transactions={transactions} onAccountUpdated={acc => setUser({
+        ...acc,
+        isGuest: false
+      })} onOpenWallet={tab => openWallet(tab)} onOpenSettings={() => setSettingsOpen(true)} onOpenFriends={() => setRoute('FRIENDS')} onRequestAuth={() => setRoute('LOGIN')} onBack={() => setRoute('LOBBY')} onLogout={handleLogout} />}
+        </View>}
 
       {/* ---------------- ALL ROYAL OVERLAYS & MODALS ---------------- */}
-      <MenuDrawerModal
-        visible={menuOpen}
-        user={user}
-        onClose={() => setMenuOpen(false)}
-        onNavigate={(next) => {
-          if (next === 'PROFILE') void refreshWallet();
-          setRoute(next);
-        }}
-        onOpenWallet={() => openWallet('exchange')}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenRules={() => setRulesOpen(true)}
-        onSignOut={() => void handleLogout()}
-        onRequestAuth={() => setRoute('LOGIN')}
-      />
+      <MenuDrawerModal visible={menuOpen} user={user} onClose={() => setMenuOpen(false)} onNavigate={next => {
+      if (next === 'PROFILE') void refreshWallet();
+      setRoute(next);
+    }} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onOpenRules={() => setRulesOpen(true)} onSignOut={() => void handleLogout()} onRequestAuth={() => setRoute('LOGIN')} />
 
-      <NotificationsModal
-        visible={notifOpen}
-        notifications={notifications}
-        unreadFriends={unreadFriends}
-        onClose={() => setNotifOpen(false)}
-        onMarkAllRead={async () => {
-          await markAllNotificationsRead().catch(() => {});
-          void refreshNotifications();
-        }}
-        onAcceptTableInvite={handleAcceptTableInvite}
-        onDeclineTableInvite={handleDeclineTableInvite}
-        onOpenFriendChat={() => setRoute('FRIENDS')}
-      />
+      <NotificationsModal visible={notifOpen} notifications={notifications} unreadFriends={unreadFriends} onClose={() => setNotifOpen(false)} onMarkAllRead={async () => {
+      await markAllNotificationsRead().catch(() => {});
+      void refreshNotifications();
+    }} onAcceptTableInvite={handleAcceptTableInvite} onDeclineTableInvite={handleDeclineTableInvite} onOpenFriendChat={() => setRoute('FRIENDS')} />
 
-      <WalletModal
-        visible={walletOpen}
-        initialTab={walletTab}
-        user={user}
-        onClose={() => setWalletOpen(false)}
-        onWalletUpdated={applyWalletUpdate}
-      />
+      <WalletModal visible={walletOpen} initialTab={walletTab} user={user} onClose={() => setWalletOpen(false)} onWalletUpdated={applyWalletUpdate} />
 
-      <SettingsModal
-        visible={settingsOpen}
-        user={user}
-        soundEnabled={soundEnabled}
-        cardBack={cardBack}
-        tableTheme={tableTheme}
-        onClose={() => setSettingsOpen(false)}
-        onToggleSound={() => setSoundEnabled((v) => !v)}
-        onSelectCardBack={setCardBack}
-        onSelectTableTheme={setTableTheme}
-        onOpenRules={() => setRulesOpen(true)}
-        onAccountUpdated={(acc) => setUser({ ...acc, isGuest: false })}
-        onLogout={handleLogout}
-      />
+      <SettingsModal visible={settingsOpen} user={user} soundEnabled={soundEnabled} cardBack={cardBack} tableTheme={tableTheme} onClose={() => setSettingsOpen(false)} onToggleSound={() => setSoundEnabled(v => !v)} onSelectCardBack={setCardBack} onSelectTableTheme={setTableTheme} onOpenRules={() => setRulesOpen(true)} onAccountUpdated={partial => setUser(prev => ({
+      ...prev,
+      ...partial,
+      isGuest: false
+    }))} onLogout={handleLogout} />
 
       <RulesModal visible={rulesOpen} onClose={() => setRulesOpen(false)} />
 
-      <LuckyWheelModal
-        visible={wheelOpen}
-        user={user}
-        onClose={() => setWheelOpen(false)}
-        onWalletUpdated={applyWalletUpdate}
-        onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-        onGoToMarket={() => {
-          setWheelOpen(false);
-          setRoute('MARKET');
-        }}
-      />
+      <LuckyWheelModal visible={wheelOpen} user={user} prizes={appConfig?.wheelPrizes} onClose={() => setWheelOpen(false)} onWalletUpdated={applyWalletUpdate} onAccountUpdated={partial => setUser(prev => ({
+      ...prev,
+      ...partial
+    }))} onGoToMarket={() => {
+      setWheelOpen(false);
+      setRoute('MARKET');
+    }} />
 
-      <DailyRewardModal
-        visible={dailyOpen}
-        user={user}
-        onClose={() => setDailyOpen(false)}
-        onWalletUpdated={applyWalletUpdate}
-        onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-      />
+      <DailyRewardModal visible={dailyOpen} user={user} streakCoins={appConfig?.dailyStreakCoins} onClose={() => setDailyOpen(false)} onWalletUpdated={applyWalletUpdate} onAccountUpdated={partial => setUser(prev => ({
+      ...prev,
+      ...partial
+    }))} />
 
-      <ReferralModal
-        visible={referralOpen}
-        user={user}
-        onClose={() => setReferralOpen(false)}
-        onWalletUpdated={applyWalletUpdate}
-        onAccountUpdated={(partial) => setUser((prev) => ({ ...prev, ...partial }))}
-      />
+      <ReferralModal visible={referralOpen} user={user} onClose={() => setReferralOpen(false)} onWalletUpdated={applyWalletUpdate} onAccountUpdated={partial => setUser(prev => ({
+      ...prev,
+      ...partial
+    }))} />
 
-      <PracticeModeModal
-        visible={practiceOpen}
-        onClose={() => setPracticeOpen(false)}
-        onStart={({ jokerMode, targetScore, practiceMode: nextPm }) => {
-          setPracticeJoker(jokerMode);
-          setPracticeTarget(targetScore);
-          setPracticeMode(nextPm);
-          setGameMode('practice');
-          setRoute('GAME');
-        }}
-      />
+      <PracticeModeModal visible={practiceOpen} onClose={() => setPracticeOpen(false)} onStart={({
+      jokerMode,
+      targetScore,
+      practiceMode: nextPm
+    }) => {
+      setPracticeJoker(jokerMode);
+      setPracticeTarget(targetScore);
+      setPracticeMode(nextPm);
+      setGameMode('practice');
+      setRoute('GAME');
+    }} />
 
-      <UserProfileModal
-        visible={Boolean(inspectPlayer)}
-        player={inspectPlayer}
-        currentUser={user}
-        onClose={() => setInspectPlayer(null)}
-      />
+      <UserProfileModal visible={Boolean(inspectPlayer)} player={inspectPlayer} currentUser={user} onClose={() => setInspectPlayer(null)} />
 
-      <MatchReplayModal
-        visible={Boolean(replayPayload)}
-        replay={replayPayload}
-        tableTheme={tableTheme}
-        onClose={() => setReplayPayload(null)}
-        onReportCheat={(tableLabel) => {
-          setReplayPayload(null);
-          setCheatReportTable(tableLabel);
-        }}
-      />
+      <MatchReplayModal visible={Boolean(replayPayload)} replay={replayPayload} tableTheme={tableTheme} onClose={() => setReplayPayload(null)} onReportCheat={tableLabel => {
+      setReplayPayload(null);
+      setCheatReportTable(tableLabel);
+    }} />
 
-      <CheatReportModal
-        visible={Boolean(cheatReportTable)}
-        tableLabel={cheatReportTable || 'میز شلم'}
-        user={user}
-        onClose={() => setCheatReportTable(null)}
-      />
+      <CheatReportModal visible={Boolean(cheatReportTable)} tableLabel={cheatReportTable || t("k1tehyyt")} user={user} onClose={() => setCheatReportTable(null)} />
 
       <CoinFlyOverlay triggerKey={coinFlyKey} />
-    </SafeAreaView>
-  );
-}
 
+      {updateInfo && !updateDismissed ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            if (!updateInfo.forceUpdate) setUpdateDismissed(true);
+          }}
+        >
+          <View style={styles.updateBackdrop}>
+            <View style={styles.updateCard}>
+              <Text style={styles.updateTitle}>{t('k1kbwsbh')}</Text>
+              <Text style={styles.updateDesc}>
+                {t('k1t7zbbs', { a0: updateInfo.latestVersionName || '' })}
+              </Text>
+              {updateInfo.notes ? <Text style={styles.updateNotes}>{updateInfo.notes}</Text> : null}
+              {updateInfo.apkUrl ? (
+                <TouchableOpacity
+                  style={styles.updateBtn}
+                  onPress={() => void Linking.openURL(updateInfo.apkUrl || '')}
+                >
+                  <Text style={styles.updateBtnTxt}>{t('k19l4h0x')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {updateInfo.playStoreUrl ? (
+                <TouchableOpacity
+                  style={[styles.updateBtn, styles.updateBtnAlt]}
+                  onPress={() => void Linking.openURL(updateInfo.playStoreUrl || '')}
+                >
+                  <Text style={styles.updateBtnTxt}>{t('k1ulhek4')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {!updateInfo.forceUpdate ? (
+                <TouchableOpacity style={styles.updateLater} onPress={() => setUpdateDismissed(true)}>
+                  <Text style={styles.updateLaterTxt}>{t('ky3rv3b')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+    </SafeAreaView>;
+}
 const styles = StyleSheet.create({
-  root: { flex: 1, width: '100%', height: '100%', backgroundColor: '#000a14' },
+  root: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000a14'
+  },
+  bootWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#041410',
+    paddingHorizontal: 24
+  },
+  prepBox: {
+    width: '100%',
+    maxWidth: 400,
+    alignItems: 'center',
+    gap: 10
+  },
+  prepTitle: { color: '#f5d87d', fontSize: 19, fontWeight: '900', textAlign: 'center' },
+  prepDesc: { color: '#cfe3da', fontSize: 12.5, lineHeight: 20, textAlign: 'center' },
+  prepStatus: { color: '#fdf6e6', fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  prepMeta: { color: '#9db4aa', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  prepBar: {
+    width: '100%',
+    height: 10,
+    borderRadius: 6,
+    backgroundColor: '#10352b',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#1e5142'
+  },
+  prepBarFill: { height: '100%', backgroundColor: '#e8c65a', borderRadius: 6 },
+  prepErr: { color: '#ffb4a2', fontSize: 12.5, lineHeight: 20, textAlign: 'center' },
+  prepBtn: {
+    backgroundColor: '#f5d87d',
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 28,
+    alignItems: 'center',
+    marginTop: 4
+  },
+  prepBtnTxt: { color: '#0b1f17', fontSize: 14, fontWeight: '900' },
+  prepSkip: { paddingVertical: 10, paddingHorizontal: 16, marginTop: 2 },
+  prepSkipTxt: { color: '#8ba49b', fontSize: 13, fontWeight: '700' },
   stageShell: {
     flex: 1,
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
     overflow: 'hidden',
-    backgroundColor: '#041410',
+    backgroundColor: '#041410'
   },
+  updateBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22
+  },
+  updateCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#08251d',
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: '#d4af37',
+    padding: 22,
+    gap: 10
+  },
+  updateTitle: { color: '#f5d87d', fontSize: 18, fontWeight: '900', textAlign: 'right' },
+  updateDesc: { color: '#fdf6e6', fontSize: 13, lineHeight: 21, textAlign: 'right' },
+  updateNotes: { color: '#d9c79b', fontSize: 12, lineHeight: 19, textAlign: 'right' },
+  updateBtn: {
+    backgroundColor: '#f5d87d',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 4
+  },
+  updateBtnAlt: { backgroundColor: '#167963' },
+  updateBtnTxt: { color: '#0b1f17', fontSize: 14, fontWeight: '900' },
+  updateLater: { alignItems: 'center', paddingVertical: 8 },
+  updateLaterTxt: { color: '#8ba49b', fontSize: 13, fontWeight: '700' }
 });

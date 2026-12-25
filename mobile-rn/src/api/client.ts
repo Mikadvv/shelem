@@ -1,103 +1,182 @@
+import { t } from "../i18n";
 import { APP_CONFIG } from '../config/env';
-import type {
-  BaseSuit,
-  Card,
-  DirectMessage,
-  FriendItem,
-  LiveMatchView,
-  NotificationItem,
-  PublicProfile,
-  RoomView,
-  TierSummary,
-  TransactionItem,
-  UserAccount,
-  VipSkinId,
-} from '../types';
-
+import { ShelemNative } from '../native/ShelemNative';
+import type { BaseSuit, Card, DirectMessage, FriendItem, LiveMatchView, NotificationItem, PublicProfile, RoomView, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
 let authToken: string | null = null;
+let latestServerPingMs: number | null = null;
+const TOKEN_PREF_KEY = 'shelem_auth_token';
 
-export function setAuthToken(token: string | null): void {
-  authToken = token;
+/** Last measured round-trip to the server (ms), used for the seat ping chips. */
+export function getLatestServerPingMs(): number | null {
+  return latestServerPingMs;
 }
 
+export interface AppConfigResponse {
+  schemaVersion?: string;
+  updatedAt?: number;
+  app?: {
+    latestVersionCode?: number;
+    latestVersionName?: string;
+    apkUrl?: string;
+    playStoreUrl?: string;
+    forceUpdate?: boolean;
+    notes?: string;
+  };
+  wheelPrizes?: Array<{
+    id: string;
+    label: string;
+    type: 'COINS' | 'USDT' | 'VIP_3D' | 'SKIN_7D';
+    value: number;
+    color?: string;
+  }>;
+  dailyStreakCoins?: number[];
+}
+
+export async function fetchAppConfig(): Promise<AppConfigResponse> {
+  return apiRequest('/api/app/config', { method: 'GET' }, 12000);
+}
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+  // Persist so the user stays logged in after an app restart (SharedPreferences on Android).
+  if (token) {
+    void ShelemNative.setPref(TOKEN_PREF_KEY, token);
+  } else {
+    void ShelemNative.removePref(TOKEN_PREF_KEY);
+  }
+}
 export function getAuthToken(): string | null {
   return authToken;
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+/** Restores the persisted session token (call once on app start). */
+export async function restoreAuthToken(): Promise<string | null> {
+  if (authToken) return authToken;
+  const saved = await ShelemNative.getPref(TOKEN_PREF_KEY);
+  if (saved) authToken = saved;
+  return authToken;
+}
+async function apiRequest<T>(path: string, options: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
+    ...(options.headers as Record<string, string> || {})
   };
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
-  const res = await fetch(`${APP_CONFIG.API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : 'خطا در ارتباط با سرور');
+  // Let the server publish this player's latency on their seat (ping chip).
+  if (latestServerPingMs !== null) {
+    headers['X-Client-Ping'] = String(latestServerPingMs);
   }
-  return data as T;
-}
-
-export async function pingServerMs(): Promise<number | null> {
-  const start = Date.now();
+  // Never let a flaky mobile connection hang a screen forever.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const callerSignal = options.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();else callerSignal.addEventListener('abort', onCallerAbort);
+  }
   try {
-    const res = await fetch(`${APP_CONFIG.API_BASE_URL}/healthz`, { method: 'GET' });
-    if (!res.ok) return null;
-    return Math.max(5, Date.now() - start);
-  } catch {
-    return null;
+    const res = await fetch(`${APP_CONFIG.API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(typeof data?.error === 'string' ? data.error : t("kegz9z9"));
+    }
+    return data as T;
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') {
+      throw new Error(t("kfrj0xc"));
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
   }
 }
-
+export async function pingServerMs(): Promise<number | null> {
+  // On Android the probe runs natively (background thread, pooled connection),
+  // so a busy JS thread (clock ticks, animations, big re-renders) can no longer
+  // inflate the reading into a bogus "999ms".
+  let ms: number | null = null;
+  if (typeof ShelemNative.pingMs === 'function') {
+    ms = await ShelemNative.pingMs(`${APP_CONFIG.API_BASE_URL}/healthz`);
+  }
+  if (ms === null) {
+    const start = Date.now();
+    try {
+      const res = await fetch(`${APP_CONFIG.API_BASE_URL}/healthz`, {
+        method: 'GET',
+        cache: 'no-store'
+      });
+      if (!res.ok) return null;
+      ms = Date.now() - start;
+    } catch {
+      return null;
+    }
+  }
+  // Readings above 1.5s mean the probe was queued/blocked, not the network:
+  // keep the last good value instead of publishing nonsense.
+  if (!isFinite(ms) || ms <= 0 || ms > 1500) return latestServerPingMs;
+  const clamped = Math.max(5, Math.min(999, Math.round(ms)));
+  latestServerPingMs = clamped;
+  return clamped;
+}
 export async function loginOrResumeSession(payload: {
   handle: string;
   displayName: string;
   phone?: string;
-}): Promise<{ token: string; account: UserAccount; transactions: TransactionItem[] }> {
+}): Promise<{
+  token: string;
+  account: UserAccount;
+  transactions: TransactionItem[];
+}> {
   const data = await apiRequest<{
     token: string;
     account: UserAccount;
     transactions: TransactionItem[];
   }>('/api/auth/session', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
-  authToken = data.token;
+  setAuthToken(data.token);
   return data;
 }
-
 export async function logoutSession(): Promise<void> {
   try {
     if (authToken) {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
+      await apiRequest('/api/auth/logout', {
+        method: 'POST'
+      });
     }
   } finally {
-    authToken = null;
+    setAuthToken(null);
   }
 }
-
-export async function checkSession(): Promise<{ account: UserAccount }> {
-  return apiRequest('/api/auth/session', { method: 'GET' });
+export async function checkSession(): Promise<{
+  account: UserAccount;
+}> {
+  return apiRequest('/api/auth/session', {
+    method: 'GET'
+  });
 }
-
 export async function updateProfile(payload: {
   handle?: string;
   displayName?: string;
   bio?: string;
   phone?: string;
   avatarUrl?: string;
-}): Promise<{ ok: boolean; account: UserAccount }> {
+}): Promise<{
+  ok: boolean;
+  account: UserAccount;
+}> {
   return apiRequest('/api/user/profile', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function updateActiveSkin(payload: {
   activeSkin: VipSkinId;
   setAsTrial?: boolean;
@@ -109,10 +188,9 @@ export async function updateActiveSkin(payload: {
 }> {
   return apiRequest('/api/user/skin', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function updatePrivacySettings(payload: {
   allowFriendSpectate?: boolean;
   privacyHidePhone?: boolean;
@@ -130,25 +208,26 @@ export async function updatePrivacySettings(payload: {
 }> {
   return apiRequest('/api/user/privacy', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function fetchWalletSummary(): Promise<{
   walletAddress: string;
   coins: number;
   usdt: number;
   transactions: TransactionItem[];
 }> {
-  return apiRequest('/api/wallet/summary', { method: 'GET' });
+  return apiRequest('/api/wallet/summary', {
+    method: 'GET'
+  });
 }
-
 export async function fetchRoomsSummary(): Promise<{
   byTier: Record<string, TierSummary>;
 }> {
-  return apiRequest('/api/rooms/summary', { method: 'GET' });
+  return apiRequest('/api/rooms/summary', {
+    method: 'GET'
+  });
 }
-
 export async function enterRoom(payload: {
   tierId?: string;
   title?: string;
@@ -160,48 +239,68 @@ export async function enterRoom(payload: {
   inviteCode?: string;
   roomId?: string;
   createNew?: boolean;
-}): Promise<{ room: RoomView; seat?: number }> {
+}): Promise<{
+  room: RoomView;
+  seat?: number;
+}> {
   return apiRequest('/api/rooms/enter', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function fetchRoom(roomId: string): Promise<{ room: RoomView }> {
-  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}`, { method: 'GET' });
+export async function fetchRoom(roomId: string): Promise<{
+  room: RoomView;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}`, {
+    method: 'GET'
+  });
 }
-
-export async function setRoomReady(roomId: string, ready: boolean): Promise<{ room: RoomView }> {
+export async function setRoomReady(roomId: string, ready: boolean): Promise<{
+  room: RoomView;
+}> {
   return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/ready`, {
     method: 'POST',
-    body: JSON.stringify({ ready }),
+    body: JSON.stringify({
+      ready
+    })
   });
 }
-
-export async function sendRoomChat(roomId: string, text: string): Promise<{ room: RoomView }> {
+export async function sendRoomChat(roomId: string, text: string): Promise<{
+  room: RoomView;
+}> {
   return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/chat`, {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text
+    })
   });
 }
-
-export async function inviteToRoom(
-  roomId: string,
-  payload: { seat: number; handle?: string; userId?: string; phone?: string }
-): Promise<{ ok: boolean; notified: boolean; seat: number; room?: RoomView }> {
+export async function inviteToRoom(roomId: string, payload: {
+  seat: number;
+  handle?: string;
+  userId?: string;
+  phone?: string;
+}): Promise<{
+  ok: boolean;
+  notified: boolean;
+  seat: number;
+  room?: RoomView;
+}> {
   return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/invite`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function kickFromRoom(roomId: string, seat: number): Promise<{ room: RoomView }> {
+export async function kickFromRoom(roomId: string, seat: number): Promise<{
+  room: RoomView;
+}> {
   return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/kick`, {
     method: 'POST',
-    body: JSON.stringify({ seat }),
+    body: JSON.stringify({
+      seat
+    })
   });
 }
-
 export async function fetchFriendsPresence(handles: string[]): Promise<{
   friends: Array<{
     userId: string;
@@ -216,10 +315,11 @@ export async function fetchFriendsPresence(handles: string[]): Promise<{
 }> {
   return apiRequest('/api/friends/presence', {
     method: 'POST',
-    body: JSON.stringify({ handles }),
+    body: JSON.stringify({
+      handles
+    })
   });
 }
-
 export async function lookupUsers(q: string): Promise<{
   users: Array<{
     userId: string;
@@ -232,145 +332,200 @@ export async function lookupUsers(q: string): Promise<{
     lastActiveAt?: number;
   }>;
 }> {
-  return apiRequest(`/api/users/lookup?q=${encodeURIComponent(q)}`, { method: 'GET' });
+  return apiRequest(`/api/users/lookup?q=${encodeURIComponent(q)}`, {
+    method: 'GET'
+  });
 }
-
-export async function leaveRoom(roomId: string): Promise<{ ok: boolean }> {
-  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/leave`, { method: 'POST' });
+export async function leaveRoom(roomId: string): Promise<{
+  ok: boolean;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
+    method: 'POST'
+  });
 }
-
-export async function startLiveMatch(roomId: string): Promise<{ match: LiveMatchView }> {
+export async function startLiveMatch(roomId: string): Promise<{
+  match: LiveMatchView;
+}> {
   return apiRequest('/api/matches/live/start', {
     method: 'POST',
-    body: JSON.stringify({ roomId }),
+    body: JSON.stringify({
+      roomId
+    })
   });
 }
-
-export async function fetchLiveMatch(roomId: string): Promise<{ match: LiveMatchView }> {
-  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}`, { method: 'GET' });
+export async function fetchLiveMatch(roomId: string): Promise<{
+  match: LiveMatchView;
+}> {
+  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}`, {
+    method: 'GET'
+  });
 }
-
-export async function bidLiveMatch(
-  roomId: string,
-  payload: { action: 'BID' | 'PASS' | 'SHELEM'; amount?: number }
-): Promise<{ match: LiveMatchView }> {
+export async function bidLiveMatch(roomId: string, payload: {
+  action: 'BID' | 'PASS' | 'SHELEM';
+  amount?: number;
+}): Promise<{
+  match: LiveMatchView;
+}> {
   return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/bid`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function discardLiveMatch(
-  roomId: string,
-  payload: { cardIds: string[]; trumpSuit?: BaseSuit }
-): Promise<{ match: LiveMatchView }> {
+export async function discardLiveMatch(roomId: string, payload: {
+  cardIds: string[];
+  trumpSuit?: BaseSuit;
+}): Promise<{
+  match: LiveMatchView;
+}> {
   return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/discard`, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function playLiveMatchCard(roomId: string, cardId: string): Promise<{ match: LiveMatchView }> {
+export async function playLiveMatchCard(roomId: string, cardId: string): Promise<{
+  match: LiveMatchView;
+}> {
   return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/play`, {
     method: 'POST',
-    body: JSON.stringify({ cardId }),
+    body: JSON.stringify({
+      cardId
+    })
   });
 }
-
-export async function nextHandLiveMatch(roomId: string): Promise<{ match: LiveMatchView }> {
-  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/next-hand`, { method: 'POST' });
+export async function nextHandLiveMatch(roomId: string): Promise<{
+  match: LiveMatchView;
+}> {
+  return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/next-hand`, {
+    method: 'POST'
+  });
 }
-
-export async function sendLiveMatchChat(roomId: string, text: string): Promise<{ match: LiveMatchView }> {
+export async function sendLiveMatchChat(roomId: string, text: string): Promise<{
+  match: LiveMatchView;
+}> {
   return apiRequest(`/api/matches/live/${encodeURIComponent(roomId)}/chat`, {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text
+    })
   });
 }
-
-export async function fetchFriends(): Promise<{ friends: FriendItem[] }> {
-  return apiRequest('/api/friends', { method: 'GET' });
+export async function fetchFriends(): Promise<{
+  friends: FriendItem[];
+}> {
+  return apiRequest('/api/friends', {
+    method: 'GET'
+  });
 }
-
-export async function addFriend(handle: string): Promise<{ ok: boolean; friends: number; friend?: FriendItem }> {
+export async function addFriend(handle: string): Promise<{
+  ok: boolean;
+  friends: number;
+  friend?: FriendItem;
+}> {
   return apiRequest('/api/friends/add', {
     method: 'POST',
-    body: JSON.stringify({ handle }),
+    body: JSON.stringify({
+      handle
+    })
   });
 }
-
-export async function fetchPublicProfile(handle: string): Promise<{ profile: PublicProfile }> {
-  return apiRequest(`/api/users/profile/${encodeURIComponent(handle)}`, { method: 'GET' });
+export async function fetchPublicProfile(handle: string): Promise<{
+  profile: PublicProfile;
+}> {
+  return apiRequest(`/api/users/profile/${encodeURIComponent(handle)}`, {
+    method: 'GET'
+  });
 }
-
-export async function fetchDirectMessages(handle: string): Promise<{ messages: DirectMessage[] }> {
-  return apiRequest(`/api/messages/${encodeURIComponent(handle)}`, { method: 'GET' });
+export async function fetchDirectMessages(handle: string): Promise<{
+  messages: DirectMessage[];
+}> {
+  return apiRequest(`/api/messages/${encodeURIComponent(handle)}`, {
+    method: 'GET'
+  });
 }
-
-export async function sendDirectMessage(
-  handle: string,
-  text: string
-): Promise<{ ok: boolean; message: DirectMessage }> {
+export async function sendDirectMessage(handle: string, text: string): Promise<{
+  ok: boolean;
+  message: DirectMessage;
+}> {
   return apiRequest(`/api/messages/${encodeURIComponent(handle)}`, {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text
+    })
   });
 }
-
-export async function waitForDirectMessages(
-  afterMs: number,
-  signal?: AbortSignal
-): Promise<{ messages: DirectMessage[] }> {
+export async function waitForDirectMessages(afterMs: number, signal?: AbortSignal): Promise<{
+  messages: DirectMessage[];
+}> {
   return apiRequest(`/api/messages/wait?after=${encodeURIComponent(String(afterMs))}`, {
     method: 'GET',
-    signal,
+    signal
+  }, 45000);
+}
+export async function fetchNotifications(): Promise<{
+  notifications: NotificationItem[];
+}> {
+  return apiRequest('/api/notifications', {
+    method: 'GET'
   });
 }
-
-export async function fetchNotifications(): Promise<{ notifications: NotificationItem[] }> {
-  return apiRequest('/api/notifications', { method: 'GET' });
+export async function markAllNotificationsRead(): Promise<{
+  ok: boolean;
+}> {
+  return apiRequest('/api/notifications/read-all', {
+    method: 'POST'
+  });
 }
-
-export async function markAllNotificationsRead(): Promise<{ ok: boolean }> {
-  return apiRequest('/api/notifications/read-all', { method: 'POST' });
+export async function markNotificationRead(notifId: string): Promise<{
+  ok: boolean;
+}> {
+  return apiRequest(`/api/notifications/${encodeURIComponent(notifId)}/read`, {
+    method: 'POST'
+  });
 }
-
-export async function markNotificationRead(notifId: string): Promise<{ ok: boolean }> {
-  return apiRequest(`/api/notifications/${encodeURIComponent(notifId)}/read`, { method: 'POST' });
+export async function declineRoomInvite(roomId: string): Promise<{
+  ok: boolean;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/decline`, {
+    method: 'POST'
+  });
 }
-
-export async function declineRoomInvite(roomId: string): Promise<{ ok: boolean }> {
-  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/decline`, { method: 'POST' });
-}
-
-export async function removeFriend(handle: string): Promise<{ ok: boolean }> {
+export async function removeFriend(handle: string): Promise<{
+  ok: boolean;
+}> {
   return apiRequest('/api/friends/remove', {
     method: 'POST',
-    body: JSON.stringify({ handle }),
+    body: JSON.stringify({
+      handle
+    })
   });
 }
-
 export async function transferWalletAsset(payload: {
   target: string;
   amount: number;
   asset: 'COINS' | 'USDT';
-}): Promise<{ coins: number; usdt: number; transactions: TransactionItem[] }> {
+}): Promise<{
+  coins: number;
+  usdt: number;
+  transactions: TransactionItem[];
+}> {
   return apiRequest('/api/wallet/transfer', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function exchangeWalletAsset(payload: {
   direction: 'USDT_TO_COINS' | 'COINS_TO_USDT';
   amount: number;
-}): Promise<{ coins: number; usdt: number; transactions: TransactionItem[] }> {
+}): Promise<{
+  coins: number;
+  usdt: number;
+  transactions: TransactionItem[];
+}> {
   return apiRequest('/api/wallet/exchange', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function fiatCheckout(packageId: string): Promise<{
   refId: string;
   coins: number;
@@ -379,20 +534,24 @@ export async function fiatCheckout(packageId: string): Promise<{
 }> {
   return apiRequest('/api/wallet/fiat-checkout', {
     method: 'POST',
-    body: JSON.stringify({ packageId }),
+    body: JSON.stringify({
+      packageId
+    })
   });
 }
-
 export async function submitCryptoDeposit(payload: {
   txHash: string;
   amountUsdt: number;
-}): Promise<{ coins: number; usdt: number; transactions: TransactionItem[] }> {
+}): Promise<{
+  coins: number;
+  usdt: number;
+  transactions: TransactionItem[];
+}> {
   return apiRequest('/api/wallet/crypto-deposit', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export interface MarketConfigResponse {
   title?: string;
   subtitle?: string;
@@ -422,11 +581,11 @@ export interface MarketConfigResponse {
     badge?: string;
   }>;
 }
-
 export async function fetchMarketConfig(): Promise<MarketConfigResponse> {
-  return apiRequest('/api/market/config', { method: 'GET' });
+  return apiRequest('/api/market/config', {
+    method: 'GET'
+  });
 }
-
 export async function buyVipPackage(payload: {
   packageId: string;
   currency: 'COINS' | 'USDT';
@@ -439,10 +598,9 @@ export async function buyVipPackage(payload: {
 }> {
   return apiRequest('/api/market/buy-vip', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function buyMarketSkin(payload: {
   skinId: string;
   skinName?: string;
@@ -455,10 +613,9 @@ export async function buyMarketSkin(payload: {
 }> {
   return apiRequest('/api/market/buy-skin', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function claimServerReward(payload: {
   rewardType: 'DAILY_GIFT' | 'WHEEL_SPIN' | 'REFERRAL_BONUS';
   amount?: number;
@@ -480,18 +637,20 @@ export async function claimServerReward(payload: {
   trialSkinExpiresAt?: number | null;
   canSpinToday?: boolean;
   adRespinCredits?: number;
-  prize?: { id: string; label: string; type: 'COINS' | 'USDT' | 'VIP_3D' | 'SKIN_7D'; value: number };
+  prize?: {
+    id: string;
+    label: string;
+    type: 'COINS' | 'USDT' | 'VIP_3D' | 'SKIN_7D';
+    value: number;
+  };
   transactions: TransactionItem[];
 }> {
   return apiRequest('/api/rewards/claim', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function watchAdReward(
-  purpose: 'COINS' | 'WHEEL_RESPIN' = 'COINS'
-): Promise<{
+export async function watchAdReward(purpose: 'COINS' | 'WHEEL_RESPIN' = 'COINS'): Promise<{
   available: boolean;
   remainingToday: number;
   awardedCoins?: number;
@@ -502,13 +661,12 @@ export async function watchAdReward(
 }> {
   return apiRequest('/api/ads/reward', {
     method: 'POST',
-    body: JSON.stringify({ purpose }),
+    body: JSON.stringify({
+      purpose
+    })
   });
 }
-
-export async function triggerReferralStage(
-  stage: 'INSTALL' | 'VERIFY_LEVEL_1'
-): Promise<{
+export async function triggerReferralStage(stage: 'INSTALL' | 'VERIFY_LEVEL_1'): Promise<{
   coins: number;
   usdt: number;
   awardedCoins: number;
@@ -525,10 +683,11 @@ export async function triggerReferralStage(
 }> {
   return apiRequest('/api/referrals/stage', {
     method: 'POST',
-    body: JSON.stringify({ stage }),
+    body: JSON.stringify({
+      stage
+    })
   });
 }
-
 export async function fetchPricingRate(): Promise<{
   coinsPerUsdt: number;
   tomanPerUsdt: number;
@@ -536,23 +695,29 @@ export async function fetchPricingRate(): Promise<{
   updatedAt: number;
   source: string;
 }> {
-  return apiRequest('/api/pricing/rate', { method: 'GET' });
+  return apiRequest('/api/pricing/rate', {
+    method: 'GET'
+  });
 }
-
 export async function claimLeagueReward(payload: {
   seasonId: string;
   prizeUsdt: number;
   bonusCoins: number;
-}): Promise<{ coins: number; usdt: number; transactions: TransactionItem[] }> {
+}): Promise<{
+  coins: number;
+  usdt: number;
+  transactions: TransactionItem[];
+}> {
   return apiRequest('/api/leagues/claim-reward', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
-export async function matchPhoneContacts(
-  contacts: Array<{ id?: string; name?: string; phone?: string }>
-): Promise<{
+export async function matchPhoneContacts(contacts: Array<{
+  id?: string;
+  name?: string;
+  phone?: string;
+}>): Promise<{
   contacts: Array<{
     id: string;
     name: string;
@@ -564,21 +729,26 @@ export async function matchPhoneContacts(
 }> {
   return apiRequest('/api/contacts/match', {
     method: 'POST',
-    body: JSON.stringify({ contacts }),
+    body: JSON.stringify({
+      contacts
+    })
   });
 }
-
 export async function enterMatchEscrow(payload: {
   tableTitle: string;
   entryFee: number;
   currency: 'COINS' | 'USDT';
-}): Promise<{ coins: number; usdt: number; escrowId?: string; transactions: TransactionItem[] }> {
+}): Promise<{
+  coins: number;
+  usdt: number;
+  escrowId?: string;
+  transactions: TransactionItem[];
+}> {
   return apiRequest('/api/matches/escrow-enter', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function settleMatchOnServer(payload: {
   tableId?: string;
   tableTitle: string;
@@ -604,10 +774,9 @@ export async function settleMatchOnServer(payload: {
 }> {
   return apiRequest('/api/matches/settle', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function requestServerBotBid(payload: {
   hand: Card[];
   jokerMode: boolean;
@@ -617,31 +786,45 @@ export async function requestServerBotBid(payload: {
     passedSeats?: number[];
     currentBid?: number;
   };
-}): Promise<{ bestSuit: BaseSuit; maxBid: number; shouldBidOverPartner: boolean }> {
+}): Promise<{
+  bestSuit: BaseSuit;
+  maxBid: number;
+  shouldBidOverPartner: boolean;
+}> {
   return apiRequest('/api/bot/bid', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function requestServerBotKittyDiscard(payload: {
   mergedHand: Card[];
   jokerMode: boolean;
-}): Promise<{ chosenTrump: BaseSuit; discards: Card[]; kept: Card[] }> {
+}): Promise<{
+  chosenTrump: BaseSuit;
+  discards: Card[];
+  kept: Card[];
+}> {
   return apiRequest('/api/bot/kitty-discard', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function requestServerBotPlayCard(payload: {
   hand: Card[];
-  trick: Array<{ seat: number; card: Card }>;
+  trick: Array<{
+    seat: number;
+    card: Card;
+  }>;
   trumpSuit: BaseSuit | null;
   seat: number;
   jokerMode: boolean;
   context?: {
-    playedHistory: Array<{ trickNumber: number; leadSeat: number; seat: number; card: Card }>;
+    playedHistory: Array<{
+      trickNumber: number;
+      leadSeat: number;
+      seat: number;
+      card: Card;
+    }>;
     bidderSeat: number | null;
     discardedCards: Card[];
     currentBid: number;
@@ -649,13 +832,14 @@ export async function requestServerBotPlayCard(payload: {
     scoreTeamB: number;
     trickIndex: number;
   };
-}): Promise<{ card: Card }> {
+}): Promise<{
+  card: Card;
+}> {
   return apiRequest('/api/bot/play-card', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export interface ServerLeagueConfigResponse {
   schemaVersion?: string;
   updatedAt?: number;
@@ -676,8 +860,18 @@ export interface ServerLeagueConfigResponse {
     currentInstalls: number;
     targetInstalls: number;
   };
-  tabs?: Array<{ id: 'weekly' | 'monthly' | 'seasonal'; label: string; prizeUsdt: number }>;
-  tiers?: Array<{ name?: string; titleFa?: string; img?: string; range?: string; prizeText?: string }>;
+  tabs?: Array<{
+    id: 'weekly' | 'monthly' | 'seasonal';
+    label: string;
+    prizeUsdt: number;
+  }>;
+  tiers?: Array<{
+    name?: string;
+    titleFa?: string;
+    img?: string;
+    range?: string;
+    prizeText?: string;
+  }>;
   myStats?: {
     rank: number;
     points: number;
@@ -698,13 +892,11 @@ export interface ServerLeagueConfigResponse {
     isMe?: boolean;
   }>;
 }
-
-export async function fetchLeaguesConfig(
-  period: 'weekly' | 'monthly' | 'seasonal' = 'weekly'
-): Promise<ServerLeagueConfigResponse> {
-  return apiRequest(`/api/leagues/config?period=${encodeURIComponent(period)}`, { method: 'GET' });
+export async function fetchLeaguesConfig(period: 'weekly' | 'monthly' | 'seasonal' = 'weekly'): Promise<ServerLeagueConfigResponse> {
+  return apiRequest(`/api/leagues/config?period=${encodeURIComponent(period)}`, {
+    method: 'GET'
+  });
 }
-
 export interface P2POrderItem {
   id: string;
   sellerUserId: string;
@@ -721,7 +913,6 @@ export interface P2POrderItem {
   status: 'OPEN' | 'COMPLETED' | 'CANCELLED';
   createdAt: number;
 }
-
 export interface P2POrdersResponse {
   orders: P2POrderItem[];
   referenceRate?: {
@@ -730,11 +921,11 @@ export interface P2POrdersResponse {
     tomanPerCoin: number;
   };
 }
-
 export async function fetchP2POrders(): Promise<P2POrdersResponse> {
-  return apiRequest('/api/p2p/orders', { method: 'GET' });
+  return apiRequest('/api/p2p/orders', {
+    method: 'GET'
+  });
 }
-
 export async function createP2POrder(payload: {
   side: 'SELL' | 'BUY';
   asset: 'COINS' | 'USDT';
@@ -750,10 +941,9 @@ export async function createP2POrder(payload: {
 }> {
   return apiRequest('/api/p2p/orders', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function acceptP2POrder(orderId: string): Promise<{
   orders: P2POrderItem[];
   coins: number;
@@ -761,10 +951,9 @@ export async function acceptP2POrder(orderId: string): Promise<{
   transactions: TransactionItem[];
 }> {
   return apiRequest(`/api/p2p/orders/${encodeURIComponent(orderId)}/accept`, {
-    method: 'POST',
+    method: 'POST'
   });
 }
-
 export async function cancelP2POrder(orderId: string): Promise<{
   orders: P2POrderItem[];
   coins: number;
@@ -772,10 +961,9 @@ export async function cancelP2POrder(orderId: string): Promise<{
   transactions: TransactionItem[];
 }> {
   return apiRequest(`/api/p2p/orders/${encodeURIComponent(orderId)}/cancel`, {
-    method: 'POST',
+    method: 'POST'
   });
 }
-
 export interface ServerTablePayload {
   id: string;
   inviteCode: string;
@@ -795,11 +983,13 @@ export interface ServerTablePayload {
   maxPlayers?: number;
   createdAt: number;
 }
-
-export async function fetchPublicTables(): Promise<{ tables: ServerTablePayload[] }> {
-  return apiRequest('/api/tables/public', { method: 'GET' });
+export async function fetchPublicTables(): Promise<{
+  tables: ServerTablePayload[];
+}> {
+  return apiRequest('/api/tables/public', {
+    method: 'GET'
+  });
 }
-
 export async function createCustomTable(payload: {
   title: string;
   mediaMode: 'REQUIRED' | 'OPTIONAL' | 'OFF';
@@ -819,20 +1009,20 @@ export async function createCustomTable(payload: {
 }> {
   return apiRequest('/api/tables/create', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function joinCustomTable(payload: {
   code: string;
   password?: string;
-}): Promise<{ table: ServerTablePayload }> {
+}): Promise<{
+  table: ServerTablePayload;
+}> {
   return apiRequest('/api/tables/join', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload)
   });
 }
-
 export async function submitCheatReport(payload: {
   matchId: string;
   videoAuditId: string;
@@ -850,6 +1040,29 @@ export async function submitCheatReport(payload: {
 }> {
   return apiRequest('/api/cheat-reports', {
     method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export interface SupportTicketItem {
+  id: string;
+  subject: string;
+  message: string;
+  status: 'OPEN' | 'ANSWERED' | 'CLOSED';
+  createdAt: number;
+  replies: Array<{ from: 'SUPPORT' | 'USER'; text: string; createdAt: number }>;
+}
+
+export async function submitSupportTicket(payload: {
+  subject: string;
+  message: string;
+}): Promise<{ ticket: { id: string; status: string; createdAt: number }; message: string }> {
+  return apiRequest('/api/support/tickets', {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchSupportTickets(): Promise<{ tickets: SupportTicketItem[] }> {
+  return apiRequest('/api/support/tickets', { method: 'GET' });
 }
