@@ -57,7 +57,8 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
     private const val OUT_SIZE = 160
     private const val MIN_OUTPUT_INTERVAL_NS = 95_000_000L // ~10 fps max
     private const val DETECT_INTERVAL_MS = 0L // Run detection on every outgoing frame for zero panning lag
-    private const val HOLD_VALID_MS = 2000L
+    // Brief grace period only: as soon as the face leaves the frame the AR skin must disappear.
+    private const val HOLD_VALID_MS = 400L
   }
 
   private var cachedOutBuf: JavaI420Buffer? = null
@@ -258,10 +259,14 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
 
     val bmp = srcBitmap
     if (bmp != null) {
-      val scaleDet = min(1f, 180f / minDim)
+      // Android's platform FaceDetector requires an RGB_565 bitmap whose width AND height are
+      // even; an odd height makes findFaces() throw, which silently degraded the previous
+      // build to the skin-colour heuristic (glasses stuck on walls, no real face lock).
+      val scaleDet = min(1f, 320f / minDim)
       var targetDetW = (srcW * scaleDet).toInt().coerceAtLeast(32)
       if (targetDetW % 2 != 0) targetDetW += 1
-      val targetDetH = ((srcH * targetDetW.toFloat()) / srcW).toInt().coerceAtLeast(32)
+      var targetDetH = ((srcH * targetDetW.toFloat()) / srcW).toInt().coerceAtLeast(32)
+      if (targetDetH % 2 != 0) targetDetH += 1
 
       if (targetDetW != detW || targetDetH != detH || detBitmap == null) {
         detW = targetDetW
@@ -284,13 +289,22 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
         }
         val face = if (found > 0) detectedFaces[0] else null
         if (face != null) {
+          val confidence = try {
+            face.confidence()
+          } catch (_: Throwable) {
+            1f
+          }
+          val yaw = try {
+            face.pose(FaceDetector.Face.EULER_Y)
+          } catch (_: Throwable) {
+            0f
+          }
           face.getMidPoint(midPoint)
-          val minDet = min(detW, detH).toFloat()
-          val rawDist = (face.eyesDistance() / minDet).coerceIn(0.09f, 0.52f)
-          if (midPoint.x > 0f && midPoint.y > 0f) {
+          if (confidence >= 0.35f && abs(yaw) <= 40f && midPoint.x > 0f && midPoint.y > 0f) {
+            val minDet = min(detW, detH).toFloat()
             detEyeCx = (midPoint.x / detW).coerceIn(0.08f, 0.92f)
             detEyeCy = (midPoint.y / detH).coerceIn(0.08f, 0.90f)
-            detEyeDistNorm = rawDist
+            detEyeDistNorm = (face.eyesDistance() / minDet).coerceIn(0.09f, 0.52f)
             detRollDeg = try {
               (-face.pose(FaceDetector.Face.EULER_Z)).coerceIn(-25f, 25f)
             } catch (_: Throwable) {
@@ -301,15 +315,9 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
       }
     }
 
-    if (detEyeCx == null) {
-      val fallback = detectSkinHeadCentroid()
-      if (fallback != null) {
-        detEyeCx = fallback.eyeCx
-        detEyeCy = fallback.eyeCy
-        detEyeDistNorm = fallback.eyeDistNorm
-        detRollDeg = 0f
-      }
-    }
+    // NOTE: the old skin-colour centroid fallback was removed. Skin-toned walls, hands and wood
+    // were treated as a face, which kept hasValidFace=true with nobody in frame (AR glasses stayed
+    // on screen) and dragged the crop off the real face.
 
     var targetSize = minDim * 0.86f
     var targetX = (srcW - targetSize) * 0.5f
@@ -322,7 +330,9 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
       lastValidMs = nowMs
 
       val faceCenterX = detEyeCx * srcW
-      val faceCenterY = detEyeCy * srcH + detEyeDistNorm * minDim * 0.24f
+      // Eyes sit ~40% down the face: shift the crop centre a bit below the eye line so the whole
+      // head (forehead + chin) stays inside the square portrait.
+      val faceCenterY = detEyeCy * srcH + detEyeDistNorm * minDim * 0.30f
       val estFaceSizePx = max(minDim * 0.20f, detEyeDistNorm * minDim * 2.45f)
       targetSize = (estFaceSizePx * 2.05f).coerceIn(minDim * 0.48f, minDim * 0.95f)
       targetX = (faceCenterX - targetSize * 0.5f).coerceIn(0f, max(0f, srcW - targetSize))
@@ -367,104 +377,6 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
         smoothCropY += (targetY - smoothCropY) * cropAlpha
       }
     }
-  }
-
-  private data class SkinHeadResult(val eyeCx: Float, val eyeCy: Float, val eyeDistNorm: Float)
-
-  private fun detectSkinHeadCentroid(): SkinHeadResult? {
-    val rowCount = IntArray(srcH)
-    val rowSumX = FloatArray(srcH)
-    val rowMinX = IntArray(srcH) { srcW }
-    val rowMaxX = IntArray(srcH) { -1 }
-    var totalSkin = 0
-    var totalSamples = 0
-
-    for (y in 0 until srcH step 2) {
-      val rowOffset = y * srcW
-      var rCnt = 0
-      var rSumX = 0f
-      var rMinX = srcW
-      var rMaxX = -1
-      for (x in 0 until srcW step 2) {
-        totalSamples++
-        val px = srcPixels[rowOffset + x]
-        val r = (px ushr 16) and 0xFF
-        val g = (px ushr 8) and 0xFF
-        val b = px and 0xFF
-        val yVal = 0.299f * r + 0.587f * g + 0.114f * b
-        val cb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
-        val cr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
-        if (yVal > 35f && cb in 74f..132f && cr in 130f..178f && r > b + 6 && r >= g - 4) {
-          totalSkin++
-          rCnt++
-          rSumX += x
-          if (x < rMinX) rMinX = x
-          if (x > rMaxX) rMaxX = x
-        }
-      }
-      rowCount[y] = rCnt
-      rowSumX[y] = rSumX
-      rowMinX[y] = rMinX
-      rowMaxX[y] = rMaxX
-    }
-
-    if (totalSkin == 0 || totalSamples == 0) return null
-    val frac = totalSkin.toFloat() / totalSamples
-    if (frac < 0.012f || frac > 0.62f) return null
-
-    // Find strongest compact head-sized vertical band so neck/hands don't drag vertical pan off the face
-    val minDim = min(srcW, srcH)
-    val winH = (minDim * 0.46f).toInt().coerceIn(16, srcH)
-    var bestScore = -1f
-    var bestStartY = 0
-    var curSum = 0
-    for (y in 0 until srcH) {
-      curSum += rowCount[y]
-      if (y >= winH) curSum -= rowCount[y - winH]
-      if (y >= winH - 1) {
-        val y0 = y - winH + 1
-        val topBias = 1.0f - (y0.toFloat() / max(1, srcH)) * 0.14f
-        val score = curSum * topBias
-        if (score > bestScore) {
-          bestScore = score
-          bestStartY = y0
-        }
-      }
-    }
-    if (bestScore <= 0f) return null
-
-    val bestEndY = min(srcH - 1, bestStartY + winH - 1)
-    var sumX = 0f
-    var sumY = 0f
-    var count = 0
-    var minX = srcW
-    var maxX = 0
-    var minY = bestEndY
-    var maxY = bestStartY
-
-    for (y in bestStartY..bestEndY) {
-      val cnt = rowCount[y]
-      if (cnt <= 0) continue
-      sumX += rowSumX[y]
-      sumY += y * cnt
-      count += cnt
-      if (rowMinX[y] < minX) minX = rowMinX[y]
-      if (rowMaxX[y] > maxX) maxX = rowMaxX[y]
-      if (y < minY) minY = y
-      if (y > maxY) maxY = y
-    }
-    if (count <= 0) return null
-
-    val spanX = max(0, maxX - minX).toFloat() / srcW
-    val spanY = max(0, maxY - minY).toFloat() / srcH
-    val faceCx = (sumX / count) / srcW
-    val faceCy = ((sumY / count) / srcH - spanY * 0.06f).coerceIn(0.06f, 0.94f)
-    val faceSizeRel = max(spanX * (srcW.toFloat() / minDim), spanY * 0.85f * (srcH.toFloat() / minDim)).coerceIn(0.24f, 0.65f)
-    return SkinHeadResult(
-      eyeCx = faceCx.coerceIn(0.08f, 0.92f),
-      eyeCy = (faceCy - faceSizeRel * 0.11f).coerceIn(0.06f, 0.88f),
-      eyeDistNorm = (faceSizeRel * 0.39f).coerceIn(0.10f, 0.38f)
-    )
   }
 
   private fun renderCroppedAndArFrame(skin: String) {

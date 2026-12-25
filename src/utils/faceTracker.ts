@@ -450,12 +450,8 @@ export function useFaceFramedVideo(
         }
 
         if (rawCenterX === null) {
-          const skinHead = detectSkinHeadCentroid(rgba, prevGray, gray, w, h);
-          if (skinHead) {
-            rawCenterX = skinHead.cx;
-            rawCenterY = skinHead.cy;
-            rawSizeRel = skinHead.sizeRel;
-          }
+          // No skin-colour fallback here: beige walls / hands / wood were being reported as a
+          // face, which kept the AR glasses on screen with nobody in frame.
         }
 
         prevGray = gray;
@@ -465,7 +461,7 @@ export function useFaceFramedVideo(
       const now = Date.now();
       let target: FramePose = { ...DEFAULT_LOWER_FRAME };
       let shouldUpdatePose = true;
-      const wasValid = now - lastValidAt < 2000 && lastValidAt > 0;
+      const wasValid = now - lastValidAt < 450 && lastValidAt > 0;
 
       if (rawCenterX !== null && rawCenterY !== null) {
         lastValidAt = now;
@@ -506,7 +502,7 @@ export function useFaceFramedVideo(
         const tyPct = clamp((0.5 - uy) * 100, -maxShiftPct, maxShiftPct);
 
         target = { zoom: targetZoom, tx: txPct, ty: tyPct, objX, objY };
-      } else if (now - lastValidAt < 2000) {
+      } else if (now - lastValidAt < 450) {
         shouldUpdatePose = false;
       } else {
         setFaceDetected(false);
@@ -787,12 +783,7 @@ export function useCompositedFaceStream(
           }
 
           if (rawCenterX === null) {
-            const skinHead = detectSkinHeadCentroid(rgba, prevGray, gray, w, h);
-            if (skinHead) {
-              rawCenterX = skinHead.cx;
-              rawCenterY = skinHead.cy;
-              rawSizeRel = skinHead.sizeRel;
-            }
+            // No skin-colour fallback here (false positives kept AR glasses visible with no face).
           }
           prevGray = gray;
         }
@@ -837,7 +828,7 @@ export function useCompositedFaceStream(
             smoothEyeCy += (estEyeCy - smoothEyeCy) * eyeAlpha;
             smoothEyeDistNorm += (estEyeDist - smoothEyeDistNorm) * eyeAlpha;
           }
-        } else if (now - lastValidAt < 2000) {
+        } else if (now - lastValidAt < 450) {
           shouldEase = false;
         } else {
           hasFaceLock = false;
