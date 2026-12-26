@@ -944,5 +944,8 @@
   "kwr_share_messengers": "Send via messengers",
   "kwr_share_friends": "Friends",
   "kwr_share_send": "Share room link",
-  "kwr_share_friend_btn": "Send"
+  "kwr_share_friend_btn": "Send",
+  "kweb_fs_title": "Fullscreen mode",
+  "kweb_fs_body": "Continue the game in fullscreen mode for the best experience on the full, bigger screen.",
+  "kweb_fs_btn": "Enter fullscreen"
 }

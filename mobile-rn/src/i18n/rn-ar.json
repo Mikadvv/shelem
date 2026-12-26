@@ -944,5 +944,8 @@
   "kwr_share_messengers": "الإرسال عبر التطبيقات",
   "kwr_share_friends": "الأصدقاء",
   "kwr_share_send": "إرسال رابط الغرفة",
-  "kwr_share_friend_btn": "إرسال"
+  "kwr_share_friend_btn": "إرسال",
+  "kweb_fs_title": "وضع ملء الشاشة",
+  "kweb_fs_body": "تابع اللعبة في وضع ملء الشاشة للحصول على أفضل تجربة على شاشة أكبر.",
+  "kweb_fs_btn": "الدخول إلى ملء الشاشة"
 }

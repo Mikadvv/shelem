@@ -52,6 +52,27 @@ export interface DeviceContact {
   phone: string;
 }
 
+/** Web fallback for persistent prefs (auth token, language, mini-game best score). */
+function webStore(): {
+  getItem: (k: string) => string | null;
+  setItem: (k: string, v: string) => void;
+  removeItem: (k: string) => void;
+} | null {
+  if (Platform.OS !== 'web') return null;
+  try {
+    const w = globalThis as unknown as {
+      localStorage?: {
+        getItem: (k: string) => string | null;
+        setItem: (k: string, v: string) => void;
+        removeItem: (k: string) => void;
+      };
+    };
+    return w.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * JS facade over the native `ShelemNative` module (contacts + SharedPreferences).
  * Safe no-ops on iOS/web or when the native module is missing.
@@ -77,25 +98,45 @@ export const ShelemNative = {
     }
   },
   async getPref(key: string): Promise<string | null> {
-    if (!native) return null;
+    if (native && Platform.OS !== 'web') {
+      try {
+        return await native.getPref(key);
+      } catch {
+        return null;
+      }
+    }
     try {
-      return await native.getPref(key);
+      return webStore()?.getItem(key) ?? null;
     } catch {
       return null;
     }
   },
   async setPref(key: string, value: string): Promise<void> {
-    if (!native) return;
+    if (native && Platform.OS !== 'web') {
+      try {
+        await native.setPref(key, value);
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
-      await native.setPref(key, value);
+      webStore()?.setItem(key, value);
     } catch {
-      // ignore
+      // ignore (private mode / quota)
     }
   },
   async removePref(key: string): Promise<void> {
-    if (!native) return;
+    if (native && Platform.OS !== 'web') {
+      try {
+        await native.removePref(key);
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
-      await native.removePref(key);
+      webStore()?.removeItem(key);
     } catch {
       // ignore
     }

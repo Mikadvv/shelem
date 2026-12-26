@@ -104,6 +104,115 @@ async function fetchAssetManifest(): Promise<ManifestFile[]> {
 }
 
 /**
+ * Web variant: downloads the artwork pack into the browser Cache Storage
+ * (`shelem-assets-v1`, the same cache the service worker reads) so the boot
+ * screen can show real progress and later games open instantly.
+ */
+async function downloadMissingAssetsWeb(opts: {
+  onProgress?: (p: AssetPrepProgress) => void;
+  shouldStop?: () => boolean;
+  concurrency?: number;
+} = {}): Promise<AssetPrepResult> {
+  const onProgress = opts.onProgress || (() => {});
+  const shouldStop = opts.shouldStop || (() => false);
+  const empty: AssetPrepResult = { ok: true, downloaded: 0, failed: 0, total: 0, totalBytes: 0 };
+
+  let files: ManifestFile[];
+  try {
+    files = await fetchAssetManifest();
+  } catch (e) {
+    return { ...empty, ok: false, error: e instanceof Error ? e.message : 'manifest' };
+  }
+
+  const cacheStore = (globalThis as unknown as {
+    caches?: {
+      open: (name: string) => Promise<{
+        match: (req: string) => Promise<unknown>;
+        put: (req: string, res: Response) => Promise<void>;
+      }>;
+    };
+  }).caches;
+  if (!cacheStore) return empty;
+
+  let cache: Awaited<ReturnType<typeof cacheStore.open>>;
+  try {
+    cache = await cacheStore.open('shelem-assets-v1');
+  } catch {
+    return empty;
+  }
+
+  const unique: ManifestFile[] = [];
+  const seen = new Set<string>();
+  for (const f of files) {
+    const key = normalizeAssetKey(f.p);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ p: key, s: f.s });
+  }
+
+  const missing: ManifestFile[] = [];
+  for (const f of unique) {
+    try {
+      const hit = await cache.match(getRemoteAssetUri(f.p));
+      if (!hit) missing.push(f);
+    } catch {
+      missing.push(f);
+    }
+  }
+
+  const total = missing.length;
+  const totalBytes = missing.reduce((sum, f) => sum + (f.s || 0), 0);
+  let done = 0;
+  let failed = 0;
+  let bytes = 0;
+  let next = 0;
+  let stopped = false;
+  const concurrency = Math.max(1, Math.min(8, Math.round(opts.concurrency || 6)));
+  onProgress({ done, total, bytes, totalBytes });
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      if (stopped || shouldStop()) {
+        stopped = true;
+        return;
+      }
+      const idx = next++;
+      if (idx >= missing.length) return;
+      const f = missing[idx];
+      const url = getRemoteAssetUri(f.p);
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await fetch(url);
+        if (res.ok) {
+          // eslint-disable-next-line no-await-in-loop
+          await cache.put(url, res.clone());
+          bytes += f.s || 0;
+        } else {
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+      done += 1;
+      onProgress({ done, total, bytes, totalBytes });
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.max(1, Math.min(concurrency, Math.max(1, total))) }, () => worker())
+  );
+
+  return {
+    ok: failed === 0,
+    downloaded: done - failed,
+    failed,
+    total,
+    totalBytes,
+    skipped: stopped || shouldStop(),
+  };
+}
+
+/**
  * Downloads every artwork file that is not yet stored on the device.
  * Used by the boot downloader screen before the game UI is shown.
  */
@@ -116,6 +225,7 @@ export async function downloadMissingAssets(opts: {
   const shouldStop = opts.shouldStop || (() => false);
   const empty: AssetPrepResult = { ok: true, downloaded: 0, failed: 0, total: 0, totalBytes: 0 };
 
+  if (Platform.OS === 'web') return downloadMissingAssetsWeb(opts);
   if (Platform.OS !== 'android') return empty;
 
   let files: ManifestFile[];

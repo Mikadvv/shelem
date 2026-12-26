@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App.tsx';
 import RnApp from '../mobile-rn/App';
+import { BootSyncScreen } from '../mobile-rn/src/components/BootSyncScreen';
+import { useBootSnapshot } from '../mobile-rn/src/bootStatus';
 
 type PreviewMode = 'rn' | 'web';
 
@@ -11,103 +13,30 @@ function getInitialMode(): PreviewMode {
   return 'rn';
 }
 
-function LoadingScreen() {
-  return (
-    <div
-      dir="rtl"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 10000,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 18,
-        background: 'radial-gradient(circle at 50% 35%, #0b2b2b 0%, #041418 60%, #020b0d 100%)',
-        color: '#f5d87d',
-        fontFamily: 'Vazirmatn, system-ui, -apple-system, sans-serif',
-      }}
-    >
-      <style>{`@keyframes shelem-spin { to { transform: rotate(360deg); } }`}</style>
-      <div
-        style={{
-          width: 56,
-          height: 56,
-          borderRadius: '50%',
-          border: '4px solid rgba(245, 216, 125, 0.18)',
-          borderTopColor: '#f5d87d',
-          animation: 'shelem-spin 0.9s linear infinite',
-        }}
-      />
-      <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: 0.5 }}>لایو شلم</div>
-      <div style={{ fontSize: 13, color: 'rgba(236, 244, 255, 0.7)' }}>در حال بارگذاری…</div>
-    </div>
-  );
-}
-
 /**
  * Production web shell:
- *  - renders the React-Native app through react-native-web
- *  - shows a loading screen while booting and right after leaving fullscreen
- *  - always shows a tiny translucent, draggable fullscreen button
- *  - locks the screen orientation to portrait while fullscreen
- *  - warms the browser asset cache (Cache Storage) for the next game
+ *  - renders the React-Native app through react-native-web (always kept mounted, so
+ *    sessions, rooms, WebRTC connections and the current screen survive every
+ *    fullscreen / permission prompt without being torn down);
+ *  - when the browser is NOT in fullscreen it covers the app with the royal
+ *    BootSyncScreen (the same joker mini-game loading screen as Android): while
+ *    booting it shows real loading progress, once everything is loaded and
+ *    connected it shows the "use fullscreen mode" hint + language picker;
+ *  - always shows a tiny translucent, draggable fullscreen button;
+ *  - locks the screen orientation to portrait while fullscreen.
  */
 export function RnPreviewShell() {
   const [mode] = useState<PreviewMode>(getInitialMode);
-  const [loading, setLoading] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const boot = useBootSnapshot();
   const [btnPos, setBtnPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 12, y: 96 };
     return { x: Math.max(8, window.innerWidth - 54), y: Math.max(8, Math.round(window.innerHeight * 0.35)) };
   });
   const dragRef = useRef<{ id: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
   const movedRef = useRef(false);
-  const loadingTimer = useRef<number | null>(null);
 
-  // First-load loading screen (short, purely visual — the app boots behind it).
-  useEffect(() => {
-    const t = window.setTimeout(() => setLoading(false), 1300);
-    return () => window.clearTimeout(t);
-  }, []);
-
-  // Warm the browser Cache Storage with the game artwork so the next game opens instantly.
-  useEffect(() => {
-    const warm = async () => {
-      try {
-        if (typeof caches === 'undefined') return;
-        const res = await fetch('/assets/asset-manifest.json', { cache: 'no-cache' });
-        if (!res.ok) return;
-        const json = (await res.json()) as { files?: Array<{ p?: string }> };
-        const files = Array.isArray(json?.files) ? json.files : [];
-        const cache = await caches.open('shelem-assets-v1');
-        let added = 0;
-        for (const f of files) {
-          if (!f?.p) continue;
-          const url = `/assets/${f.p}`;
-          if (await cache.match(url)) continue;
-          try {
-            const r = await fetch(url);
-            if (r.ok) {
-              await cache.put(url, r);
-              added += 1;
-            }
-          } catch {
-            // skip individual failures
-          }
-          if (added >= 350) break;
-        }
-      } catch {
-        // Cache Storage unavailable (private mode etc.) — ignore
-      }
-    };
-    const t = window.setTimeout(() => void warm(), 2600);
-    return () => window.clearTimeout(t);
-  }, []);
-
-  // Track fullscreen: lock orientation to portrait inside fullscreen, and show the
-  // loading screen again for a moment right after leaving fullscreen.
+  // Track fullscreen: lock orientation to portrait inside fullscreen, release on exit.
   useEffect(() => {
     const onChange = () => {
       const fs = Boolean(document.fullscreenElement);
@@ -126,13 +55,21 @@ export function RnPreviewShell() {
         } catch {
           // ignore
         }
-        setLoading(true);
-        if (loadingTimer.current) window.clearTimeout(loadingTimer.current);
-        loadingTimer.current = window.setTimeout(() => setLoading(false), 700);
       }
     };
     document.addEventListener('fullscreenchange', onChange);
+    onChange();
     return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const enterFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Browser refused fullscreen (not a user gesture / unsupported)
+    }
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -143,7 +80,7 @@ export function RnPreviewShell() {
         await document.exitFullscreen();
       }
     } catch {
-      // Browser refused fullscreen (not a user gesture / unsupported)
+      // Browser refused fullscreen
     }
   }, []);
 
@@ -186,6 +123,8 @@ export function RnPreviewShell() {
     if (!wasDrag && !movedRef.current) void toggleFullscreen();
   };
 
+  const showGate = mode === 'rn' && !isFullscreen;
+
   return (
     <div
       className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#020b09]"
@@ -198,6 +137,32 @@ export function RnPreviewShell() {
       ) : (
         <div dir="ltr" className="flex h-full w-full flex-col overflow-hidden bg-[#000a14]">
           <RnApp />
+        </div>
+      )}
+
+      {/* Web gate: while not fullscreen the loading / fullscreen-hint screen covers the app.
+          The app underneath stays mounted and keeps its session, room and media alive. */}
+      {showGate && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9990,
+            display: 'flex',
+            background: '#031510',
+          }}
+        >
+          <BootSyncScreen
+            authStatus={boot.authStatus}
+            configStatus={boot.configStatus}
+            assetStatus={boot.assetStatus}
+            assetPrep={boot.assetPrep}
+            onRetryAssets={boot.retryAssets}
+            onSkipAssets={boot.skipAssets}
+            fullscreenHint={boot.ready}
+            onEnterFullscreen={() => void enterFullscreen()}
+            showLanguageSelector
+          />
         </div>
       )}
 
@@ -236,8 +201,6 @@ export function RnPreviewShell() {
       >
         {isFullscreen ? '⤡' : '⛶'}
       </div>
-
-      {loading && <LoadingScreen />}
     </div>
   );
 }

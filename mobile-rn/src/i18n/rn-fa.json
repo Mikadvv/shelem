@@ -944,5 +944,8 @@
   "kwr_share_messengers": "ارسال در پیام‌رسان‌ها",
   "kwr_share_friends": "دوستان",
   "kwr_share_send": "ارسال لینک اتاق",
-  "kwr_share_friend_btn": "ارسال"
+  "kwr_share_friend_btn": "ارسال",
+  "kweb_fs_title": "حالت تمام‌صفحه",
+  "kweb_fs_body": "برای تجربهٔ بهتر، بازی را در حالت تمام‌صفحه ادامه دهید تا صفحهٔ کامل و بزرگ‌تر نمایش داده شود.",
+  "kweb_fs_btn": "ورود به حالت تمام‌صفحه"
 }

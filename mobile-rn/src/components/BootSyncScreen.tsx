@@ -23,6 +23,13 @@ export interface BootSyncScreenProps {
   statusLabel?: string;
   onRetryAssets: () => void;
   onSkipAssets: () => void;
+  /** Web fullscreen gate: replaces the loading panel with a "use fullscreen" hint. */
+  fullscreenHint?: boolean;
+  hintTitle?: string;
+  hintBody?: string;
+  onEnterFullscreen?: () => void;
+  /** Shows a compact language picker (web loading / fullscreen screen). */
+  showLanguageSelector?: boolean;
 }
 
 const BEST_SCORE_KEY = 'shelem_joker_jump_best';
@@ -395,8 +402,13 @@ export function BootSyncScreen({
   statusLabel,
   onRetryAssets,
   onSkipAssets,
+  fullscreenHint = false,
+  hintTitle,
+  hintBody,
+  onEnterFullscreen,
+  showLanguageSelector = false,
 }: BootSyncScreenProps) {
-  const { t, formatDigits } = useI18n();
+  const { t, formatDigits, languages, lang, setLanguage } = useI18n();
   const pulse = useRef(new Animated.Value(0)).current;
   const shimmer = useRef(new Animated.Value(0)).current;
 
@@ -531,10 +543,38 @@ export function BootSyncScreen({
         <Text style={styles.brandTitle}>{t('kboot_brand')}</Text>
         <Text style={styles.brandSub}>{statusLabel || t('kboot_sub')}</Text>
 
+        {showLanguageSelector ? (
+          <View style={styles.langRow}>
+            {languages.map((code) => {
+              const label = code === 'fa' ? 'فارسی' : code === 'ar' ? 'العربية' : code === 'en' ? 'English' : code;
+              return (
+                <TouchableOpacity
+                  key={code}
+                  onPress={() => setLanguage(code)}
+                  style={[styles.langChip, lang === code && styles.langChipActive]}
+                >
+                  <Text style={[styles.langChipTxt, lang === code && styles.langChipTxtActive]}>{label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+
         {/* Lightweight interactive mini-game */}
         <JokerJumpMiniGame />
 
-        {/* Unified progress section */}
+        {fullscreenHint ? (
+          <View style={styles.hintPanel}>
+            <Text style={styles.hintTitle}>{hintTitle || t('kweb_fs_title')}</Text>
+            <Text style={styles.hintBody}>{hintBody || t('kweb_fs_body')}</Text>
+            {onEnterFullscreen ? (
+              <TouchableOpacity style={styles.fsBtn} onPress={onEnterFullscreen}>
+                <Text style={styles.fsBtnTxt}>{t('kweb_fs_btn')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
+        /* Unified progress section */
         <View style={styles.progressPanel}>
           <View style={styles.progressTopRow}>
             <Text style={styles.progressPct}>{formatDigits(overallPct)}%</Text>
@@ -587,6 +627,7 @@ export function BootSyncScreen({
             </TouchableOpacity>
           ) : null}
         </View>
+        )}
       </View>
     </View>
   );
@@ -975,6 +1016,71 @@ const styles = StyleSheet.create({
     color: '#a7f3d0',
     fontSize: 11,
     fontWeight: '800',
+  },
+  langRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: -2,
+  },
+  langChip: {
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.35)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  langChipActive: {
+    borderColor: '#f5d87d',
+    backgroundColor: 'rgba(245, 216, 125, 0.18)',
+  },
+  langChipTxt: {
+    color: '#cfe3da',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  langChipTxtActive: {
+    color: '#f5d87d',
+    fontWeight: '900',
+  },
+  hintPanel: {
+    width: '100%',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: 'rgba(232, 198, 90, 0.45)',
+    backgroundColor: '#06221b',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 8,
+  },
+  hintTitle: {
+    color: '#f5d87d',
+    fontSize: 15,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  hintBody: {
+    color: '#cfe3da',
+    fontSize: 12,
+    lineHeight: 19,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  fsBtn: {
+    marginTop: 4,
+    backgroundColor: '#f5d87d',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 26,
+    alignItems: 'center',
+  },
+  fsBtnTxt: {
+    color: '#211404',
+    fontSize: 13,
+    fontWeight: '900',
   },
 });
 

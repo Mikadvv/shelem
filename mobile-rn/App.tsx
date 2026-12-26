@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Modal, Platform, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { checkSession, declineRoomInvite, enterMatchEscrow, enterRoom, fetchActiveMatch, fetchAppConfig, fetchFriends, fetchNotifications, fetchWalletSummary, loginOrResumeSession, logoutSession, markAllNotificationsRead, markNotificationRead, pingServerMs, restoreAuthToken, settleMatchOnServer, type AppConfigResponse } from './src/api/client';
 import { downloadMissingAssets, type AssetPrepProgress } from './src/data/assetCache';
+import { setBootSnapshot } from './src/bootStatus';
 import { BootSyncScreen, type SyncStageStatus } from './src/components/BootSyncScreen';
 import { CheatReportModal, CoinFlyOverlay, MatchReplayModal, type PublicPlayerInspectPayload, type ReplayModalPayload, UserProfileModal } from './src/components/ExtraModals';
 import { MenuDrawerModal, NotificationsModal } from './src/components/MenuAndNotifications';
@@ -192,6 +193,22 @@ export default function App() {
     assetsReadyRef.current = true;
     finishBootIfReady();
   }, [finishBootIfReady]);
+
+  // Publish the boot state so the web shell (fullscreen gate / loading screen) can mirror it.
+  useEffect(() => {
+    setBootSnapshot({
+      booting,
+      authStatus,
+      configStatus,
+      assetStatus,
+      assetPrep,
+      assetsDone,
+      ready: !booting && assetsDone,
+    });
+  }, [booting, authStatus, configStatus, assetStatus, assetPrep, assetsDone]);
+  useEffect(() => {
+    setBootSnapshot({ retryAssets: retryAssetPrep, skipAssets: skipAssetPrep });
+  }, [retryAssetPrep, skipAssetPrep]);
 
   // Restore persisted session + sync server config/language packs on launch.
   useEffect(() => {
