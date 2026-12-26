@@ -34,23 +34,23 @@ const PERIOD_TABS: Array<{
 }];
 const DEFAULT_TIERS = [{
   name: 'تازه‌کار',
-  img: '/league-rookie-cut.png',
+  img: '/league-rookie-cut.webp',
   range: '۰ - ۱۰۰ امتیاز'
 }, {
   name: 'نقره‌ای',
-  img: '/league-silver-cut.png',
+  img: '/league-silver-cut.webp',
   range: '۱۰۰ - ۳۰۰ امتیاز'
 }, {
   name: 'طلایی',
-  img: '/league-gold-cut.png',
+  img: '/league-gold-cut.webp',
   range: '۳۰۰ - ۷۰۰ امتیاز'
 }, {
   name: 'پلاتینیوم',
-  img: '/league-platinum-cut.png',
+  img: '/league-platinum-cut.webp',
   range: '+۷۰۰ امتیاز'
 }, {
   name: 'افسانه‌ای',
-  img: '/league-legend-cut.png',
+  img: '/league-legend-cut.webp',
   range: '+۱,۵۰۰ امتیاز'
 }];
 function formatCountdown(totalSec: number): string {

@@ -322,7 +322,7 @@ function SeatMediaSlotInner({
   // fails to load we fall back to a bundled portrait instead of staying black.
   const avatarSource = useMemo(
     () => ({
-      uri: !fallbackAvatarUri || avatarFailed ? getAbsoluteAssetUri('/assets/av-me.jpg') : fallbackAvatarUri,
+      uri: !fallbackAvatarUri || avatarFailed ? getAbsoluteAssetUri('/assets/av-me.webp') : fallbackAvatarUri,
       cache: 'force-cache' as const,
     }),
     [fallbackAvatarUri, avatarFailed]

@@ -63,12 +63,12 @@ function getTableTargetScore(tierId: string, jokerOnly: boolean): number {
 
 /** Exact match to web getRowSpriteClass in src/components/TablesScreen.tsx */
 function getRowSpritePath(tier: TableTier, idx: number): string {
-  if (tier.currency === 'USDT') return '/ui-s/s-row3.png';
-  if (tier.entryFee <= 5) return '/ui-s/s-row1.png';
-  if (tier.entryFee <= 15) return '/ui-s/s-row4.png';
-  if (tier.entryFee <= 50) return '/ui-s/s-row1.png';
-  if (tier.entryFee >= 100) return '/ui-s/s-row2.png';
-  return idx % 2 === 0 ? '/ui-s/s-row1.png' : '/ui-s/s-row4.png';
+  if (tier.currency === 'USDT') return '/ui-s/s-row3.webp';
+  if (tier.entryFee <= 5) return '/ui-s/s-row1.webp';
+  if (tier.entryFee <= 15) return '/ui-s/s-row4.webp';
+  if (tier.entryFee <= 50) return '/ui-s/s-row1.webp';
+  if (tier.entryFee >= 100) return '/ui-s/s-row2.webp';
+  return idx % 2 === 0 ? '/ui-s/s-row1.webp' : '/ui-s/s-row4.webp';
 }
 function serverTableToTier(srv: ServerTablePayload, isHost: boolean, isVip = false): TableTier {
   const defaultCurrency: 'COINS' | 'USDT' = srv.currencyMode === 'USDT' ? 'USDT' : 'COINS';
@@ -373,7 +373,7 @@ export function TablesScreen({
             height: hdrBtnSize
           }} accessibilityLabel={t("k1tcjp8k")}>
               <Image source={{
-              uri: uiAsset('/ui-miz/mz-ic-back.png'),
+              uri: uiAsset('/ui-miz/mz-ic-back.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="contain" />
             </TouchableOpacity>
@@ -382,7 +382,7 @@ export function TablesScreen({
             height: hdrBtnSize
           }} accessibilityLabel={t("k16elgzz")}>
               <Image source={{
-              uri: uiAsset('/ui-miz/mz-ic-gear.png'),
+              uri: uiAsset('/ui-miz/mz-ic-gear.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="contain" />
             </TouchableOpacity>
@@ -413,7 +413,7 @@ export function TablesScreen({
             height: chipH
           }} accessibilityLabel={t("k1kg3rvo")}>
                 <Image source={{
-              uri: uiAsset('/ui-s/s-chip-gold.png'),
+              uri: uiAsset('/ui-s/s-chip-gold.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
                 <View style={styles.chipTextWrap}>
@@ -430,7 +430,7 @@ export function TablesScreen({
             height: chipH
           }} accessibilityLabel={t("k1kg3h2e")}>
                 <Image source={{
-              uri: uiAsset('/ui-s/s-chip-teal.png'),
+              uri: uiAsset('/ui-s/s-chip-teal.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
                 <View style={styles.chipTextWrap}>
@@ -449,7 +449,7 @@ export function TablesScreen({
       <View style={styles.rail}>
         <View style={styles.railBgClip} pointerEvents="none">
           <Image source={{
-          uri: uiAsset('/ui-s/s-ground.jpg'),
+          uri: uiAsset('/ui-s/s-ground.webp'),
           cache: 'force-cache'
         }} style={{
           position: 'absolute',
@@ -484,7 +484,7 @@ export function TablesScreen({
             height: togH
           }}>
               <Image source={{
-              uri: uiAsset('/ui-s/s-tog.png'),
+              uri: uiAsset('/ui-s/s-tog.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
 
@@ -521,7 +521,7 @@ export function TablesScreen({
             height: pillH
           }}>
               <Image source={{
-              uri: uiAsset('/ui-s/s-pill-key.png'),
+              uri: uiAsset('/ui-s/s-pill-key.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
               <View style={styles.pillLabelBox} pointerEvents="none">
@@ -543,7 +543,7 @@ export function TablesScreen({
             height: pillH
           }}>
               <Image source={{
-              uri: uiAsset('/ui-s/s-pill-lock.png'),
+              uri: uiAsset('/ui-s/s-pill-lock.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
               <View style={styles.pillLabelBox} pointerEvents="none">

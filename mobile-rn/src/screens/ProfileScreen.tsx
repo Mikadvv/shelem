@@ -22,7 +22,7 @@ interface ProfileScreenProps {
 function getMedals() {
   return [{
     id: 'm1',
-    img: '/ui-p/pf-medal-1.png',
+    img: '/ui-p/pf-medal-1.webp',
     title: t('k1bypm7u'),
     desc: t('k9xqen3'),
     unit: t('k1sf8t7u'),
@@ -31,7 +31,7 @@ function getMedals() {
     rewardCoins: 2500
   }, {
     id: 'm2',
-    img: '/ui-p/pf-medal-2.png',
+    img: '/ui-p/pf-medal-2.webp',
     title: t('kpqr5xa'),
     desc: t('k1abc4fn'),
     unit: t('ky3lq1n'),
@@ -40,7 +40,7 @@ function getMedals() {
     rewardCoins: 5000
   }, {
     id: 'm3',
-    img: '/ui-p/pf-medal-3.png',
+    img: '/ui-p/pf-medal-3.webp',
     title: t('k1ue8fq0'),
     desc: t('klbdq2t'),
     unit: t('ky3lq1n'),
@@ -49,7 +49,7 @@ function getMedals() {
     rewardCoins: 12000
   }, {
     id: 'm4',
-    img: '/ui-p/pf-medal-4.png',
+    img: '/ui-p/pf-medal-4.webp',
     title: t('k1ru9vg0'),
     desc: t('k4rji1x'),
     unit: t('k1enmrcc'),
@@ -58,7 +58,7 @@ function getMedals() {
     rewardCoins: 25000
   }, {
     id: 'm5',
-    img: '/ui-p/pf-medal-5.png',
+    img: '/ui-p/pf-medal-5.webp',
     title: t('k1xzsblw'),
     desc: t('ki75bq8'),
     unit: t('k1qtkn7m'),
@@ -67,7 +67,7 @@ function getMedals() {
     rewardCoins: 4000
   }, {
     id: 'm6',
-    img: '/ui-p/pf-medal-1.png',
+    img: '/ui-p/pf-medal-1.webp',
     title: t('kn0640o'),
     desc: t('kzsq8j'),
     unit: t('k1sf8t7u'),
@@ -76,7 +76,7 @@ function getMedals() {
     rewardCoins: 6000
   }, {
     id: 'm7',
-    img: '/ui-p/pf-medal-2.png',
+    img: '/ui-p/pf-medal-2.webp',
     title: t('k146qio3'),
     desc: t('k47qbv4'),
     unit: t('ky3lq1n'),
@@ -85,7 +85,7 @@ function getMedals() {
     rewardCoins: 30000
   }, {
     id: 'm8',
-    img: '/ui-p/pf-medal-3.png',
+    img: '/ui-p/pf-medal-3.webp',
     title: t('kp3whan'),
     desc: t('k1dqq6nb'),
     unit: t('k1enmrcc'),
@@ -94,7 +94,7 @@ function getMedals() {
     rewardCoins: 50000
   }, {
     id: 'm9',
-    img: '/ui-p/pf-medal-4.png',
+    img: '/ui-p/pf-medal-4.webp',
     title: t('kzliza2'),
     desc: t('k147yqsh'),
     unit: t('k1qtkn7m'),
@@ -103,7 +103,7 @@ function getMedals() {
     rewardCoins: 15000
   }, {
     id: 'm10',
-    img: '/ui-p/pf-medal-5.png',
+    img: '/ui-p/pf-medal-5.webp',
     title: t('k1akgor4'),
     desc: t('k1q8s5uq'),
     unit: t('k1qtkn7m'),
@@ -130,7 +130,7 @@ export function ProfileScreen({
   const hdrH = Math.max(52, Math.round(W * 0.142));
   const [editOpen, setEditOpen] = useState(false);
   const [cropOpen, setCropOpen] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || '/assets/av-me.jpg');
+  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || '/assets/av-me.webp');
   const [displayName, setDisplayName] = useState(user.displayName);
   const [handle, setHandle] = useState(user.handle);
   const [bio, setBio] = useState(user.bio || '');
@@ -144,7 +144,7 @@ export function ProfileScreen({
     setDisplayName(user.displayName);
     setHandle(user.handle);
     setBio(user.bio || '');
-    setAvatarUrl(user.avatarUrl || '/assets/av-me.jpg');
+    setAvatarUrl(user.avatarUrl || '/assets/av-me.webp');
     setError(null);
     setEditOpen(true);
   };
@@ -179,14 +179,14 @@ export function ProfileScreen({
       }]}>
           <TouchableOpacity onPress={openEdit} style={styles.hdrIcBtn} accessibilityLabel={t('kav_edit_title')}>
             <Image source={{
-            uri: uiAsset('/ui-p/pf-gear.png'),
+            uri: uiAsset('/ui-p/pf-gear.webp'),
             cache: 'force-cache'
           }} style={styles.full} resizeMode="contain" />
           </TouchableOpacity>
           <Text style={styles.heading}>{t("karbz7e")}</Text>
           <TouchableOpacity onPress={onBack} style={styles.hdrIcBtn}>
             <Image source={{
-            uri: uiAsset('/ui-p/pf-back.png'),
+            uri: uiAsset('/ui-p/pf-back.webp'),
             cache: 'force-cache'
           }} style={styles.full} resizeMode="contain" />
           </TouchableOpacity>
@@ -195,7 +195,7 @@ export function ProfileScreen({
     </View>;
   if (user.isGuest) {
     return <ImageBackground source={{
-      uri: uiAsset('/ui-p/pf-bg.jpg'),
+      uri: uiAsset('/ui-p/pf-bg.webp'),
       cache: 'force-cache'
     }} style={styles.root} resizeMode="cover">
         {renderHeader()}
@@ -211,7 +211,7 @@ export function ProfileScreen({
       </ImageBackground>;
   }
   return <ImageBackground source={{
-    uri: uiAsset('/ui-p/pf-bg.jpg'),
+    uri: uiAsset('/ui-p/pf-bg.webp'),
     cache: 'force-cache'
   }} style={styles.root} resizeMode="cover">
       {/* Two-Piece Header matching Waiting Room's left/right gold split */}
@@ -237,7 +237,7 @@ export function ProfileScreen({
               </View>
               <TouchableOpacity onPress={openEdit} style={styles.camBtn}>
                 <Image source={{
-                uri: uiAsset('/ui-p/pf-cam.png'),
+                uri: uiAsset('/ui-p/pf-cam.webp'),
                 cache: 'force-cache'
               }} style={{
                 width: 16,
@@ -251,7 +251,7 @@ export function ProfileScreen({
               <View style={styles.nameRow}>
                 <Text style={styles.displayName}>{user.displayName}</Text>
                 <Image source={{
-                uri: uiAsset('/ui-p/pf-verified.png'),
+                uri: uiAsset('/ui-p/pf-verified.webp'),
                 cache: 'force-cache'
               }} style={{
                 width: 16,
@@ -277,7 +277,7 @@ export function ProfileScreen({
                   <Text style={styles.dialChipTxt}>+98</Text>
                 </View>
                 <Image source={{
-                uri: uiAsset('/ui-p/pf-flag.png'),
+                uri: uiAsset('/ui-p/pf-flag.webp'),
                 cache: 'force-cache'
               }} style={{
                 width: 18,
@@ -299,7 +299,7 @@ export function ProfileScreen({
           {/* Bottom Level XP Strip */}
           <View style={styles.levelStrip}>
             <Image source={{
-            uri: uiAsset('/ui-p/pf-crown.png'),
+            uri: uiAsset('/ui-p/pf-crown.webp'),
             cache: 'force-cache'
           }} style={{
             width: 20,
@@ -324,7 +324,7 @@ export function ProfileScreen({
           <View style={styles.barsRow}>
             <TouchableOpacity style={styles.barWrap} onPress={() => onOpenWallet('deposit')}>
               <ImageBackground source={{
-              uri: uiAsset('/ui-p/pf-bar-usdt.png'),
+              uri: uiAsset('/ui-p/pf-bar-usdt.webp'),
               cache: 'force-cache'
             }} style={styles.barBg} resizeMode="stretch">
                 <Text style={styles.barVal}>{formatUsdt(user.usdt)} توکر</Text>
@@ -332,7 +332,7 @@ export function ProfileScreen({
             </TouchableOpacity>
             <TouchableOpacity style={styles.barWrap} onPress={() => onOpenWallet('exchange')}>
               <ImageBackground source={{
-              uri: uiAsset('/ui-p/pf-bar-coin.png'),
+              uri: uiAsset('/ui-p/pf-bar-coin.webp'),
               cache: 'force-cache'
             }} style={styles.barBg} resizeMode="stretch">
                 <Text style={styles.barVal}>{formatCoins(user.coins)}{t("k3870tk")}</Text>
@@ -429,20 +429,20 @@ export function ProfileScreen({
             <View style={styles.fMid}>
               <View style={styles.stackedAvs}>
                 <Image source={{
-                uri: uiAsset('/av-1.jpg'),
+                uri: uiAsset('/av-1.webp'),
                 cache: 'force-cache'
               }} style={[styles.miniAv, {
                 zIndex: 3
               }]} />
                 <Image source={{
-                uri: uiAsset('/av-2.jpg'),
+                uri: uiAsset('/av-2.webp'),
                 cache: 'force-cache'
               }} style={[styles.miniAv, {
                 marginLeft: -8,
                 zIndex: 2
               }]} />
                 <Image source={{
-                uri: uiAsset('/av-3.jpg'),
+                uri: uiAsset('/av-3.webp'),
                 cache: 'force-cache'
               }} style={[styles.miniAv, {
                 marginLeft: -8,
@@ -467,7 +467,7 @@ export function ProfileScreen({
               }]}>{t("kzlfuw0")}</Text>
               </View>
               <Image source={{
-              uri: uiAsset('/ui-p/pf-star.png'),
+              uri: uiAsset('/ui-p/pf-star.webp'),
               cache: 'force-cache'
             }} style={{
               width: 22,

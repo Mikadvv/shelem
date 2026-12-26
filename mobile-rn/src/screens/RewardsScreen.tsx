@@ -131,7 +131,7 @@ export function RewardsScreen({
         <View style={styles.heroTop}>
           <View style={styles.heroCoinBox}>
             <Image source={{
-            uri: uiAsset('/ui-s/s-chip-gold.png'),
+            uri: uiAsset('/ui-s/s-chip-gold.webp'),
             cache: 'force-cache'
           }} style={{
             width: 32,
@@ -198,7 +198,7 @@ export function RewardsScreen({
             borderColor: 'rgba(45,212,191,0.45)'
           }]}>
               <Image source={{
-              uri: uiAsset('/ui-h/h-wheel.png'),
+              uri: uiAsset('/ui-h/h-wheel.webp'),
               cache: 'force-cache'
             }} style={{
               width: 28,

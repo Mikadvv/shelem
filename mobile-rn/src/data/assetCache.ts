@@ -16,7 +16,7 @@ let cacheDir: string | null = null;
 let cachedFiles = new Set<string>();
 let cacheLoaded = false;
 
-/** `/ui-h/h-banner.png` or `ui-h/h-banner.png` -> `ui-h/h-banner.png` */
+/** `/ui-h/h-banner.webp` or `ui-h/h-banner.png` -> `ui-h/h-banner.png` */
 export function normalizeAssetKey(rel: string): string {
   let clean = (rel || '').trim().replace(/\\/g, '/');
   const q = clean.indexOf('?');
@@ -89,7 +89,10 @@ async function fetchAssetManifest(): Promise<ManifestFile[]> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 25000);
   try {
-    const res = await fetch(`${APP_CONFIG.API_BASE_URL}/assets/asset-manifest.json`, { signal: ctrl.signal });
+    const res = await fetch(`${APP_CONFIG.API_BASE_URL}/assets/asset-manifest.json`, {
+      signal: ctrl.signal,
+      cache: 'no-store',
+    });
     if (!res.ok) throw new Error('manifest HTTP ' + res.status);
     const json: unknown = await res.json();
     const files = (json as { files?: unknown })?.files;
@@ -105,7 +108,7 @@ async function fetchAssetManifest(): Promise<ManifestFile[]> {
 
 /**
  * Web variant: downloads the artwork pack into the browser Cache Storage
- * (`shelem-assets-v2`, the same cache the service worker reads) so the boot
+ * (`shelem-assets-v3`, the same cache the service worker reads) so the boot
  * screen can show real progress and later games open instantly.
  */
 async function downloadMissingAssetsWeb(opts: {
@@ -129,6 +132,8 @@ async function downloadMissingAssetsWeb(opts: {
       open: (name: string) => Promise<{
         match: (req: string) => Promise<unknown>;
         put: (req: string, res: Response) => Promise<void>;
+        keys?: () => Promise<unknown[]>;
+        delete?: (req: unknown) => Promise<boolean>;
       }>;
     };
   }).caches;
@@ -136,7 +141,7 @@ async function downloadMissingAssetsWeb(opts: {
 
   let cache: Awaited<ReturnType<typeof cacheStore.open>>;
   try {
-    cache = await cacheStore.open('shelem-assets-v2');
+    cache = await cacheStore.open('shelem-assets-v3');
   } catch {
     return empty;
   }
@@ -148,6 +153,30 @@ async function downloadMissingAssetsWeb(opts: {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     unique.push({ p: key, s: f.s });
+  }
+
+  // Drop anything the current manifest no longer lists (an older release's
+  // artwork, e.g. the PNG files replaced by the WebP pack) so the cache keeps
+  // holding exactly one release's worth of files.
+  try {
+    if (typeof cache.keys === 'function' && typeof cache.delete === 'function') {
+      const allowed = new Set(unique.map((f) => getRemoteAssetUri(f.p)));
+      const stale: unknown[] = [];
+      for (const req of await cache.keys()) {
+        const url =
+          typeof req === 'string' ? req : (req as { url?: string } | undefined)?.url || '';
+        if (url && !allowed.has(url)) stale.push(req);
+      }
+      for (const req of stale) {
+        try {
+          await cache.delete(req);
+        } catch {
+          // ignore a single failed delete
+        }
+      }
+    }
+  } catch {
+    // cache.keys/delete unavailable — pruning is best effort only
   }
 
   const missing: ManifestFile[] = [];

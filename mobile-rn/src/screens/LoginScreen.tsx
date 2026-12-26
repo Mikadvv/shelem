@@ -67,7 +67,7 @@ export function LoginScreen({
   const logoW = uiScaleW * 0.771605;
   const logoH = logoW * (600 / 747);
   // Tjoker lockup per language (fa/ar share the Persian lockup, en has its own ribbon)
-  const logoAsset = lang === 'en' ? '/ui-g/g-logo-en.png' : lang === 'ar' ? '/ui-g/g-logo-ar.png' : '/ui-g/g-logo.png';
+  const logoAsset = lang === 'en' ? '/ui-g/g-logo-en.webp' : lang === 'ar' ? '/ui-g/g-logo-ar.webp' : '/ui-g/g-logo.webp';
   const castW = uiScaleW * 0.851852;
   const castH = castW * (237 / 552);
   const panelW = uiScaleW * 0.785;
@@ -151,7 +151,7 @@ export function LoginScreen({
   }}>
       {/* Deep royal navy backdrop for ultra-wide viewports */}
       <Image source={{
-      uri: uiAsset('/ui-g/psd-bg.png'),
+      uri: uiAsset('/ui-g/psd-bg.webp'),
       cache: 'force-cache'
     }} style={{
       position: 'absolute',
@@ -163,7 +163,7 @@ export function LoginScreen({
 
       {/* Full-fit ornate palace arch background (g-frame.png 648x1152, true 9:16 aspect ratio) */}
       <Image source={{
-      uri: uiAsset('/ui-g/g-frame.png'),
+      uri: uiAsset('/ui-g/g-frame.webp'),
       cache: 'force-cache'
     }} style={[styles.abs, {
       left: bgFrameLeft,
@@ -186,7 +186,7 @@ export function LoginScreen({
 
       {/* Characters / Cast artwork (.gate-cast, true 552x237 aspect ratio) */}
       <Image source={{
-      uri: uiAsset('/ui-g/g-cast.png'),
+      uri: uiAsset('/ui-g/g-cast.webp'),
       cache: 'force-cache'
     }} style={[styles.abs, {
       left: (W - castW) / 2,
@@ -227,7 +227,7 @@ export function LoginScreen({
         {/* Main ornate blank panel frame */}
         <View style={{ width: panelW, height: panelH, position: 'relative', alignItems: 'center' }}>
           <Image
-            source={{ uri: uiAsset('/ui-g/g-panel-clean.png'), cache: 'force-cache' }}
+            source={{ uri: uiAsset('/ui-g/g-panel-clean.webp'), cache: 'force-cache' }}
             style={styles.full}
             resizeMode="contain"
           />
@@ -246,7 +246,7 @@ export function LoginScreen({
             ]}
           >
             <Image
-              source={{ uri: uiAsset('/ui-g/g-crest-clean.png'), cache: 'force-cache' }}
+              source={{ uri: uiAsset('/ui-g/g-crest-clean.webp'), cache: 'force-cache' }}
               style={styles.full}
               resizeMode="contain"
             />
@@ -277,7 +277,7 @@ export function LoginScreen({
               }}
             >
               <Image
-                source={{ uri: uiAsset('/ui-g/g-btn-google-clean.png'), cache: 'force-cache' }}
+                source={{ uri: uiAsset('/ui-g/g-btn-google-clean.webp'), cache: 'force-cache' }}
                 style={styles.full}
                 resizeMode="contain"
               />
@@ -308,7 +308,7 @@ export function LoginScreen({
               }}
             >
               <Image
-                source={{ uri: uiAsset('/ui-g/g-btn-guest-clean.png'), cache: 'force-cache' }}
+                source={{ uri: uiAsset('/ui-g/g-btn-guest-clean.webp'), cache: 'force-cache' }}
                 style={styles.full}
                 resizeMode="contain"
               />
@@ -347,7 +347,7 @@ export function LoginScreen({
                 accessibilityLabel={t('klogin_rules_link')}
               >
                 <Image
-                  source={{ uri: uiAsset('/ui-g/g-checkbox-clean.png'), cache: 'force-cache' }}
+                  source={{ uri: uiAsset('/ui-g/g-checkbox-clean.webp'), cache: 'force-cache' }}
                   style={styles.full}
                   resizeMode="contain"
                 />
@@ -419,7 +419,7 @@ export function LoginScreen({
             pointerEvents="none"
           >
             <Image
-              source={{ uri: uiAsset('/ui-g/g-version-clean.png'), cache: 'force-cache' }}
+              source={{ uri: uiAsset('/ui-g/g-version-clean.webp'), cache: 'force-cache' }}
               style={styles.full}
               resizeMode="contain"
             />

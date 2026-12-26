@@ -16,17 +16,17 @@ const READY_TIMEOUT_SECONDS = 60;
 const OPPONENT_SLOTS = [{
   relIdx: 1,
   defaultName: 'حریف ۱',
-  avatar: '/assets/av-1.jpg',
+  avatar: '/assets/av-1.webp',
   angleDeg: 0
 }, {
   relIdx: 2,
   defaultName: 'یار شما',
-  avatar: '/assets/av-2.jpg',
+  avatar: '/assets/av-2.webp',
   angleDeg: -90
 }, {
   relIdx: 3,
   defaultName: 'حریف ۲',
-  avatar: '/assets/av-3.jpg',
+  avatar: '/assets/av-3.webp',
   angleDeg: 180
 }];
 const WR_TABLE_RATIO = 712 / 720; // exact aspect ratio of trimmed wr-table.png
@@ -880,7 +880,7 @@ export function WaitingRoomScreen({
   }}>
       {/* Waiting Room Background (wr-bg.jpg) — fit the whole image width to the screen, no side crop */}
       <Image source={{
-        uri: uiAsset('/ui-m/wr-bg.jpg'),
+        uri: uiAsset('/ui-m/wr-bg.webp'),
         cache: 'force-cache'
       }} style={{
         position: 'absolute',
@@ -897,7 +897,7 @@ export function WaitingRoomScreen({
         height: hdrH
       }]}>
         <Image source={{
-        uri: uiAsset('/ui-m/m2-header.png'),
+        uri: uiAsset('/ui-m/m2-header.webp'),
         cache: 'force-cache'
       }} style={styles.full} resizeMode="stretch" />
 
@@ -906,7 +906,7 @@ export function WaitingRoomScreen({
         gap: W * 0.012
       }]} pointerEvents="none">
           <Image source={{
-          uri: uiAsset('/ui-m/m-badge.png'),
+          uri: uiAsset('/ui-m/m-badge.webp'),
           cache: 'force-cache'
         }} style={{
           width: W * 0.088,
@@ -987,7 +987,7 @@ export function WaitingRoomScreen({
         height: W * 0.098 * (80 / 84)
       }]} accessibilityLabel={t("kzh52vs")}>
           <Image source={{
-          uri: uiAsset('/ui-m/m-back.png'),
+          uri: uiAsset('/ui-m/m-back.webp'),
           cache: 'force-cache'
         }} style={styles.full} resizeMode="contain" />
         </TouchableOpacity>
@@ -1006,7 +1006,7 @@ export function WaitingRoomScreen({
         }}
       >
         <Image source={{
-          uri: uiAsset('/ui-m/wr-table.png'),
+          uri: uiAsset('/ui-m/wr-table.webp'),
           cache: 'force-cache'
         }} style={styles.full} resizeMode="contain" />
       </View>
@@ -1142,7 +1142,7 @@ export function WaitingRoomScreen({
                             !jokerSelected && !jokerDisabled && styles.togArtBtnIdle,
                           ]}>
                           <Image
-                            source={{ uri: uiAsset('/ui-s/s-btn-joker.png'), cache: 'force-cache' }}
+                            source={{ uri: uiAsset('/ui-s/s-btn-joker.webp'), cache: 'force-cache' }}
                             style={styles.full}
                             resizeMode="stretch"
                           />
@@ -1213,7 +1213,7 @@ export function WaitingRoomScreen({
                             !classicSelected && !classicDisabled && styles.togArtBtnIdle,
                           ]}>
                           <Image
-                            source={{ uri: uiAsset('/ui-s/s-btn-classic.png'), cache: 'force-cache' }}
+                            source={{ uri: uiAsset('/ui-s/s-btn-classic.webp'), cache: 'force-cache' }}
                             style={styles.full}
                             resizeMode="stretch"
                           />
@@ -1304,7 +1304,7 @@ export function WaitingRoomScreen({
           }}
         >
           <Image source={{
-            uri: uiAsset('/ui-m/m2-compass.png'),
+            uri: uiAsset('/ui-m/m2-compass.webp'),
             cache: 'force-cache'
           }} style={styles.full} resizeMode="contain" />
         </View>
@@ -1374,7 +1374,7 @@ export function WaitingRoomScreen({
           a0: totalPotLabel
         }) : t("k18o0e01")}>
             <Image source={{
-            uri: uiAsset('/ui-m/m2-center-btn.png'),
+            uri: uiAsset('/ui-m/m2-center-btn.webp'),
             cache: 'force-cache'
           }} style={[styles.full, !allFourReady && (mustSelectRuleFirst || !isFourJoined) ? {
             opacity: mustSelectRuleFirst ? 0.72 : 0.92
@@ -1538,7 +1538,7 @@ export function WaitingRoomScreen({
                 justifyContent: 'center'
               }}>
                       <Image source={{
-                  uri: uiAsset('/ui-m/m2-lv-plain.png'),
+                  uri: uiAsset('/ui-m/m2-lv-plain.webp'),
                   cache: 'force-cache'
                 }} style={styles.full} resizeMode="contain" />
                       <View style={[styles.lvCoinBackdrop, {
@@ -1565,7 +1565,7 @@ export function WaitingRoomScreen({
                 justifyContent: 'center'
               }}>
                       <Image source={{
-                  uri: uiAsset('/ui-m/m2-plate-blue.png'),
+                  uri: uiAsset('/ui-m/m2-plate-blue.webp'),
                   cache: 'force-cache'
                 }} style={styles.full} resizeMode="stretch" />
                       <View style={styles.plateTextOverlay}>
@@ -1581,7 +1581,7 @@ export function WaitingRoomScreen({
 
                   {/* Ready / Wait Pill below nameplate */}
                   {isReady ? <Image source={{
-              uri: uiAsset('/ui-m/m2-ready-pill.png'),
+              uri: uiAsset('/ui-m/m2-ready-pill.webp'),
               cache: 'force-cache'
             }} style={{
               width: W * 0.145,
@@ -1627,7 +1627,7 @@ export function WaitingRoomScreen({
               justifyContent: 'center'
             }}>
                     <Image source={{
-                uri: uiAsset('/ui-m/m2-plate-blue.png'),
+                uri: uiAsset('/ui-m/m2-plate-blue.webp'),
                 cache: 'force-cache'
               }} style={styles.full} resizeMode="stretch" />
                     <View style={styles.plateTextOverlay}>
@@ -1653,7 +1653,7 @@ export function WaitingRoomScreen({
         alignItems: 'center',
         zIndex: 8
       }}>
-          <TouchableOpacity activeOpacity={0.88} onPress={() => inspectSeatPlayer(user.userId, user.displayName, user.handle, getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg'), user.level, user.isVip)} style={{
+          <TouchableOpacity activeOpacity={0.88} onPress={() => inspectSeatPlayer(user.userId, user.displayName, user.handle, getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.webp'), user.level, user.isVip)} style={{
           width: meBoxW,
           height: meBoxH,
           position: 'relative'
@@ -1668,7 +1668,7 @@ export function WaitingRoomScreen({
             padding: W * 0.0115,
             overflow: 'hidden'
           }, myReady && styles.seatReadyGlow]}>
-              <SeatMediaSlot stream={localDisplayStream} camOn={camOn} fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')} fallbackAlt={user.displayName} shape="circle" borderRadius={meRingSize / 2} muted />
+              <SeatMediaSlot stream={localDisplayStream} camOn={camOn} fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.webp')} fallbackAlt={user.displayName} shape="circle" borderRadius={meRingSize / 2} muted />
               <VoiceLevelRing
                 level={localAudioLevel}
                 active={Boolean(mediaAllowed && micOn && !camOn)}
@@ -1698,7 +1698,7 @@ export function WaitingRoomScreen({
             justifyContent: 'center'
           }}>
               <Image source={{
-              uri: uiAsset('/ui-m/m2-lv-diamond.png'),
+              uri: uiAsset('/ui-m/m2-lv-diamond.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="contain" />
               <View style={[styles.lvCoinBackdrop, {
@@ -1715,7 +1715,7 @@ export function WaitingRoomScreen({
 
             {/* .m-me-vip */}
             {user.isVip && <Image source={{
-            uri: uiAsset('/ui-m/m2-lv-vip.png'),
+            uri: uiAsset('/ui-m/m2-lv-vip.webp'),
             cache: 'force-cache'
           }} style={{
             position: 'absolute',
@@ -1738,7 +1738,7 @@ export function WaitingRoomScreen({
             justifyContent: 'center'
           }}>
               <Image source={{
-              uri: uiAsset('/ui-m/m2-plate-blue.png'),
+              uri: uiAsset('/ui-m/m2-plate-blue.webp'),
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
               <View style={styles.plateTextOverlay}>
@@ -1752,7 +1752,7 @@ export function WaitingRoomScreen({
           </TouchableOpacity>
 
           {myReady ? <Image source={{
-          uri: uiAsset('/ui-m/m2-ready-pill.png'),
+          uri: uiAsset('/ui-m/m2-ready-pill.webp'),
           cache: 'force-cache'
         }} style={{
           width: W * 0.165,
@@ -1875,13 +1875,13 @@ export function WaitingRoomScreen({
       bottom: kbHeight
     }]}>
         <Image source={{
-        uri: uiAsset('/ui-miz/mz-bar.png'),
+        uri: uiAsset('/ui-miz/mz-bar.webp'),
         cache: 'force-cache'
       }} style={styles.full} resizeMode="stretch" />
 
         {/* Keyboard-open variant: the same bar without the action buttons (cross-fades in) */}
         <Animated.Image source={{
-        uri: uiAsset('/ui-miz/mz-bar-kb.png'),
+        uri: uiAsset('/ui-miz/mz-bar-kb.webp'),
         cache: 'force-cache'
       }} style={[styles.full, {
         position: 'absolute',
@@ -1954,7 +1954,7 @@ export function WaitingRoomScreen({
           left: '89.043%'
         }]} accessibilityLabel={t('kwr_share_title')}>
             <Image source={{
-            uri: uiAsset('/ui-miz/mz-ic-share-on.png'),
+            uri: uiAsset('/ui-miz/mz-ic-share-on.webp'),
             cache: 'force-cache'
           }} style={styles.shareIconOverlay} resizeMode="contain" />
           </TouchableOpacity>
@@ -1977,7 +1977,7 @@ export function WaitingRoomScreen({
       }}>
           <TouchableOpacity onPress={() => void submitChatMessage(chatText)} style={styles.full} accessibilityLabel="ارسال">
             <Image source={{
-            uri: uiAsset('/ui-miz/mz-ic-send-on.png'),
+            uri: uiAsset('/ui-miz/mz-ic-send-on.webp'),
             cache: 'force-cache'
           }} style={styles.full} resizeMode="contain" />
           </TouchableOpacity>

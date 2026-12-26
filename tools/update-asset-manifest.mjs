@@ -1,5 +1,8 @@
 // Regenerates public/assets/asset-manifest.json from the files on disk.
 // Dirs: brand, cards, gem, ui-g, ui-h, ui-m, ui-miz, ui-p, ui-s, ui-t + the top-level files.
+// Only the WebP build of each artwork is listed (the PNG/JPG originals stay on the
+// server for the legacy ?view=web app and for already-installed Android builds, but the
+// web boot downloader must not pull them).
 // Usage: node tools/update-asset-manifest.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,15 +12,15 @@ const root = 'D:/shelem-live/public/assets';
 const manifestPath = path.join(root, 'asset-manifest.json');
 const dirs = ['brand', 'cards', 'gem', 'ui-g', 'ui-h', 'ui-k', 'ui-m', 'ui-miz', 'ui-p', 'ui-s', 'ui-t'];
 const top = [
-  'av-1.jpg',
-  'av-2.jpg',
-  'av-3.jpg',
-  'av-me.jpg',
-  'league-gold-cut.png',
-  'league-legend-cut.png',
-  'league-platinum-cut.png',
-  'league-rookie-cut.png',
-  'league-silver-cut.png',
+  'av-1.webp',
+  'av-2.webp',
+  'av-3.webp',
+  'av-me.webp',
+  'league-gold-cut.webp',
+  'league-legend-cut.webp',
+  'league-platinum-cut.webp',
+  'league-rookie-cut.webp',
+  'league-silver-cut.webp',
   'shelem_core.wasm',
 ];
 
@@ -27,6 +30,7 @@ for (const d of dirs) {
   if (!fs.existsSync(dir)) continue;
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!e.isFile()) continue;
+    if (!e.name.toLowerCase().endsWith('.webp')) continue;
     const rel = `${d}/${e.name}`;
     files.push({ p: rel, s: fs.statSync(path.join(root, rel)).size });
   }

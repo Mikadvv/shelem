@@ -31,32 +31,32 @@ function getNAv_items(): Array<{
   return [{
   route: 'LEAGUES',
   label: t('ka5z30e'),
-  icon: '/ui-h/h-nav-1.png',
+  icon: '/ui-h/h-nav-1.webp',
   wRatio: 0.105,
   hRatio: 0.068
 }, {
   route: 'MARKET',
   label: t('kynv9qt'),
-  icon: '/ui-h/h-nav-2.png',
+  icon: '/ui-h/h-nav-2.webp',
   wRatio: 0.079,
   hRatio: 0.067
 }, {
   route: 'LOBBY',
   label: t('kzh4ug7'),
-  icon: '/ui-h/h-nav-3.png',
+  icon: '/ui-h/h-nav-3.webp',
   wRatio: 0.114,
   hRatio: 0.114,
   raise: true
 }, {
   route: 'FRIENDS',
   label: t('k1stmrja'),
-  icon: '/ui-h/h-nav-4.png',
+  icon: '/ui-h/h-nav-4.webp',
   wRatio: 0.079,
   hRatio: 0.066
 }, {
   route: 'REWARDS',
   label: t('ky6x0qm'),
-  icon: '/ui-h/h-nav-5.png',
+  icon: '/ui-h/h-nav-5.webp',
   wRatio: 0.079,
   hRatio: 0.067
 }];
@@ -93,7 +93,7 @@ export function RoyalShell({
   const walletGap = Math.max(4, Math.round(headerH * 0.055));
   const walletTotalH = walletPillH * 2 + walletGap;
   return <ImageBackground source={{
-    uri: uiAsset('/ui-h/home-ground.jpg'),
+    uri: uiAsset('/ui-h/home-ground.webp'),
     cache: 'force-cache'
   }} style={styles.root} resizeMode="stretch">
       {/* Top Header using exact Waiting Room upper frame (m2-header-top.png) */}
@@ -122,7 +122,7 @@ export function RoyalShell({
                 </Text>
               </View>}
             {!user.isGuest && user.isVip && <Image source={{
-            uri: uiAsset('/ui-h/h-vip.png'),
+            uri: uiAsset('/ui-h/h-vip.webp'),
             cache: 'force-cache'
           }} style={styles.vipBadge} resizeMode="contain" />}
           </TouchableOpacity>
@@ -170,7 +170,7 @@ export function RoyalShell({
             height: walletPillH
           }]}>
                 <ImageBackground source={{
-              uri: uiAsset('/ui-h/h-bar-coin.png'),
+              uri: uiAsset('/ui-h/h-bar-coin.webp'),
               cache: 'force-cache'
             }} style={styles.walletPillBg} resizeMode="stretch">
                   <Text style={[styles.walletVal, {
@@ -184,7 +184,7 @@ export function RoyalShell({
             height: walletPillH
           }]}>
                 <ImageBackground source={{
-              uri: uiAsset('/ui-h/h-bar-teth.png'),
+              uri: uiAsset('/ui-h/h-bar-teth.webp'),
               cache: 'force-cache'
             }} style={styles.walletPillBg} resizeMode="stretch">
                   <Text style={[styles.walletVal, {
@@ -204,7 +204,7 @@ export function RoyalShell({
           height: W * 0.064
         }]}>
             <Image source={{
-            uri: uiAsset('/ui-h/h-ic-gear.png'),
+            uri: uiAsset('/ui-h/h-ic-gear.webp'),
             cache: 'force-cache'
           }} style={styles.fullImg} resizeMode="contain" />
           </TouchableOpacity>
@@ -215,7 +215,7 @@ export function RoyalShell({
           height: W * 0.052
         }]}>
             <Image source={{
-            uri: uiAsset('/ui-h/h-ic-menu.png'),
+            uri: uiAsset('/ui-h/h-ic-menu.webp'),
             cache: 'force-cache'
           }} style={styles.fullImg} resizeMode="contain" />
           </TouchableOpacity>
@@ -226,7 +226,7 @@ export function RoyalShell({
           height: W * 0.064
         }]}>
             <Image source={{
-            uri: uiAsset('/ui-h/h-ic-bell.png'),
+            uri: uiAsset('/ui-h/h-ic-bell.webp'),
             cache: 'force-cache'
           }} style={styles.fullImg} resizeMode="contain" />
             {unreadNotifications > 0 && <View style={styles.bellBadge}>

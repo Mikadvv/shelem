@@ -121,7 +121,7 @@ export function UserProfileModal({
       <View style={styles.backdrop}>
         <View style={styles.profileCardWrap}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-p/pf-bg.jpg'),
+          uri: uiAsset('/ui-p/pf-bg.webp'),
           cache: 'force-cache'
         }} style={styles.profileBg} imageStyle={{
           borderRadius: 22
@@ -136,7 +136,7 @@ export function UserProfileModal({
             <View style={styles.profileHero}>
               <View style={styles.avatarRingWrap}>
                 <Image source={{
-                uri: getAbsoluteAssetUri(player.avatarUrl || '/assets/av-1.jpg'),
+                uri: getAbsoluteAssetUri(player.avatarUrl || '/assets/av-1.webp'),
                 cache: 'force-cache'
               }} style={styles.avatarImg} resizeMode="cover" />
                 <View style={styles.levelBadge}>
@@ -241,7 +241,7 @@ export function MatchReplayModal({
   const currentMove = useMemo(() => totalTricks > 0 ? moves[Math.min(trickIndex, totalTricks - 1)] : null, [moves, trickIndex, totalTricks]);
   if (!visible || !replay) return null;
   const themeObj = TABLE_THEME_OPTIONS.find(t => t.id === tableTheme) || TABLE_THEME_OPTIONS[0];
-  const feltUri = uiAsset('/ui-t/t-ground.jpg');
+  const feltUri = uiAsset('/ui-t/t-ground.webp');
   const seatCard = (seat: number): {
     card: Card;
     playerName: string;
@@ -665,7 +665,7 @@ export function CoinFlyOverlay({
         }]
       }]}>
             <Image source={{
-          uri: uiAsset('/ui-s/s-chip-gold.png'),
+          uri: uiAsset('/ui-s/s-chip-gold.webp'),
           cache: 'force-cache'
         }} style={{
           width: 22,

@@ -71,7 +71,7 @@ export function MenuDrawerModal({
                   <View style={styles.profileInfo}>
                     <View style={styles.nameLine}>
                       {user.isVip && <Image source={{
-                    uri: uiAsset('/ui-h/h-vip.png'),
+                    uri: uiAsset('/ui-h/h-vip.webp'),
                     cache: 'force-cache'
                   }} style={styles.vipTiny} resizeMode="contain" />}
                       <Text style={styles.profileName} numberOfLines={1}>

@@ -118,12 +118,12 @@ const SUIT_FILE: Record<BaseSuit, string> = {
 };
 export function getCardImageUri(card: Card): string {
   if (card.suit === 'joker' || card.rank === 'JOKER_RED' || card.rank === 'JOKER_BLACK') {
-    const file = card.rank === 'JOKER_RED' ? 'joker-red.png' : 'joker-black.png';
+    const file = card.rank === 'JOKER_RED' ? 'joker-red.webp' : 'joker-black.webp';
     return resolveAssetUri(`/cards/${file}`);
   }
   const s = SUIT_FILE[card.suit] || 'spade';
   const r = String(card.rank).toLowerCase();
-  return resolveAssetUri(`/cards/${s}-${r}.png`);
+  return resolveAssetUri(`/cards/${s}-${r}.webp`);
 }
 export type CardBackId = 'saltanat' | 'tazhib' | 'kashan' | 'islami';
 export type TableThemeId = 'emerald' | 'sapphire' | 'obsidian';
@@ -134,19 +134,19 @@ export const CARD_BACK_OPTIONS: Array<{
 }> = [{
   id: 'saltanat',
   label: t("k1kac8t4"),
-  relPath: '/gem/back-saltanat.png'
+  relPath: '/gem/back-saltanat.webp'
 }, {
   id: 'tazhib',
   label: t("kapgcwo"),
-  relPath: '/gem/back-tazhib.png'
+  relPath: '/gem/back-tazhib.webp'
 }, {
   id: 'kashan',
   label: t("k14e3ey3"),
-  relPath: '/gem/back-kashan.png'
+  relPath: '/gem/back-kashan.webp'
 }, {
   id: 'islami',
   label: t("kmdlmtv"),
-  relPath: '/gem/back-islami.png'
+  relPath: '/gem/back-islami.webp'
 }];
 export const TABLE_THEME_OPTIONS: Array<{
   id: TableThemeId;
@@ -364,7 +364,7 @@ export function uiAsset(relativePath: string): string {
   return resolveAssetUri(relativePath);
 }
 export function getAbsoluteAssetUri(path?: string): string {
-  if (!path) return resolveAssetUri('/av-me.jpg');
+  if (!path) return resolveAssetUri('/av-me.webp');
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
   const clean = path.startsWith('/') ? path : `/${path}`;
   // `/assets/...` artwork can come from the local cache; other server-relative

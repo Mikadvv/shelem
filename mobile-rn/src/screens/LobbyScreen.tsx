@@ -116,7 +116,7 @@ export function LobbyScreen({
 
           <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
             <ImageBackground source={{
-            uri: uiAsset('/ui-h/h-banner.png'),
+            uri: uiAsset('/ui-h/h-banner.webp'),
             cache: 'force-cache'
           }} style={{
             width: bannerW,
@@ -160,7 +160,7 @@ export function LobbyScreen({
     }]}>
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenTables}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p1.png'),
+          uri: uiAsset('/ui-h/h-p1.webp'),
           cache: 'force-cache'
         }} style={{
           width: plateW,
@@ -182,7 +182,7 @@ export function LobbyScreen({
 
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p2.png'),
+          uri: uiAsset('/ui-h/h-p2.webp'),
           cache: 'force-cache'
         }} style={{
           width: plateW,
@@ -209,7 +209,7 @@ export function LobbyScreen({
         }
       }}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p3.png'),
+          uri: uiAsset('/ui-h/h-p3.webp'),
           cache: 'force-cache'
         }} style={{
           width: plateW,
@@ -236,7 +236,7 @@ export function LobbyScreen({
     }]}>
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenWheel} style={styles.wheelBtn}>
           <Image source={{
-          uri: uiAsset('/ui-h/h-wheel.png'),
+          uri: uiAsset('/ui-h/h-wheel.webp'),
           cache: 'force-cache'
         }} style={{
           width: W * 0.175 * k,
@@ -249,7 +249,7 @@ export function LobbyScreen({
 
         <TouchableOpacity activeOpacity={0.88} onPress={onOpenPractice}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p4.png'),
+          uri: uiAsset('/ui-h/h-p4.webp'),
           cache: 'force-cache'
         }} style={{
           width: W * 0.51 * k,
@@ -274,7 +274,7 @@ export function LobbyScreen({
     }]}>
         <TouchableOpacity activeOpacity={0.85} onPress={onOpenReferral} style={styles.inviteLeftItem}>
           <Image source={{
-          uri: uiAsset('/ui-h/h-q2.png'),
+          uri: uiAsset('/ui-h/h-q2.webp'),
           cache: 'force-cache'
         }} style={{
           width: W * 0.195 * k,

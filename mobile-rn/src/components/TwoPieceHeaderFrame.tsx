@@ -40,7 +40,7 @@ export function TwoPieceHeaderFrame({
       ]}
     >
       <Image
-        source={{ uri: uiAsset('/ui-m/m2-header-top.png'), cache: 'force-cache' }}
+        source={{ uri: uiAsset('/ui-m/m2-header-top.webp'), cache: 'force-cache' }}
         style={[
           styles.bgImg,
           {

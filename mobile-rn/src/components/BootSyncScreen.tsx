@@ -38,6 +38,9 @@ const BEST_SCORE_KEY = 'shelem_joker_jump_best';
 const GROUND_HEIGHT = 28;
 const ARENA_HEIGHT = 200;
 const PLAYER_SIZE = 44;
+/** Player sprite aspect (128 x 151 px asset: 100 px coin + crown resting on its rim). */
+const PLAYER_SPRITE_RATIO = 151 / 128;
+const PLAYER_H = Math.round(PLAYER_SIZE * PLAYER_SPRITE_RATIO * 10) / 10;
 const PLAYER_LEFT = 36;
 const GRAVITY = 1520; // px/s^2
 const JUMP_VELOCITY = 535; // px/s
@@ -359,7 +362,7 @@ function JokerJumpMiniGame() {
           ]}
         >
           <Image
-            source={{ uri: uiAsset('/brand/tjoker-player.png'), cache: 'force-cache' }}
+            source={{ uri: uiAsset('/brand/tjoker-player.webp'), cache: 'force-cache' }}
             style={styles.playerSprite}
             resizeMode="contain"
           />
@@ -400,7 +403,7 @@ function JokerJumpMiniGame() {
         style={styles.tapPad}
       >
         <Image
-          source={{ uri: uiAsset('/ui-k/fp-tap.png'), cache: 'force-cache' }}
+          source={{ uri: uiAsset('/ui-k/fp-tap.webp'), cache: 'force-cache' }}
           style={styles.tapPadIcon}
           resizeMode="contain"
         />
@@ -556,7 +559,7 @@ export function BootSyncScreen({
             ]}
           />
           <Image
-            source={{ uri: uiAsset('/brand/tjoker-round.png'), cache: 'force-cache' }}
+            source={{ uri: uiAsset('/brand/tjoker-round.webp'), cache: 'force-cache' }}
             style={styles.emblemMark}
             resizeMode="contain"
           />
@@ -783,7 +786,7 @@ const styles = StyleSheet.create({
   playerSpriteWrap: {
     position: 'absolute',
     width: PLAYER_SIZE,
-    height: PLAYER_SIZE,
+    height: PLAYER_H,
   },
   playerSprite: {
     width: '100%',

@@ -1384,7 +1384,7 @@ function refreshOwnerConfig() {
   OWNER_CONFIG = loadOwnerAppConfig();
   SERVER_WHEEL_PRIZES = OWNER_CONFIG.wheelPrizes;
 }
-var DEFAULT_AVATAR_POOL = ["/assets/av-1.jpg", "/assets/av-2.jpg", "/assets/av-3.jpg"];
+var DEFAULT_AVATAR_POOL = ["/assets/av-1.webp", "/assets/av-2.webp", "/assets/av-3.webp"];
 var defaultAvatarFor = (userId) => {
   let h = 2166136261;
   for (let i = 0; i < userId.length; i++) {
@@ -3260,11 +3260,11 @@ async function startServer() {
         { id: "leaderboard", visible: true, order: 6 }
       ],
       tiers: [
-        { name: "\u062A\u0627\u0632\u0647\u200C\u06A9\u0627\u0631", img: "/assets/league-rookie-cut.png", range: "\u06F0 - \u06F1\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
-        { name: "\u0646\u0642\u0631\u0647\u200C\u0627\u06CC", img: "/assets/league-silver-cut.png", range: "\u06F1\u06F0\u06F0 - \u06F3\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
-        { name: "\u0637\u0644\u0627\u06CC\u06CC", img: "/assets/league-gold-cut.png", range: "\u06F3\u06F0\u06F0 - \u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
-        { name: "\u067E\u0644\u0627\u062A\u06CC\u0646\u06CC\u0648\u0645", img: "/assets/league-platinum-cut.png", range: "+\u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
-        { name: "\u0627\u0641\u0633\u0627\u0646\u0647\u200C\u0627\u06CC", img: "/assets/league-legend-cut.png", range: "+\u06F1,\u06F5\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" }
+        { name: "\u062A\u0627\u0632\u0647\u200C\u06A9\u0627\u0631", img: "/assets/league-rookie-cut.webp", range: "\u06F0 - \u06F1\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0646\u0642\u0631\u0647\u200C\u0627\u06CC", img: "/assets/league-silver-cut.webp", range: "\u06F1\u06F0\u06F0 - \u06F3\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0637\u0644\u0627\u06CC\u06CC", img: "/assets/league-gold-cut.webp", range: "\u06F3\u06F0\u06F0 - \u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u067E\u0644\u0627\u062A\u06CC\u0646\u06CC\u0648\u0645", img: "/assets/league-platinum-cut.webp", range: "+\u06F7\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" },
+        { name: "\u0627\u0641\u0633\u0627\u0646\u0647\u200C\u0627\u06CC", img: "/assets/league-legend-cut.webp", range: "+\u06F1,\u06F5\u06F0\u06F0 \u0627\u0645\u062A\u06CC\u0627\u0632" }
       ],
       myStats: {
         rank: myRank,
@@ -3897,7 +3897,7 @@ async function startServer() {
           return {
             seat: rel,
             name: s.name,
-            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${s.seat % 3 + 1}.jpg`,
+            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${s.seat % 3 + 1}.webp`,
             level: acc?.level ?? s.level ?? 0,
             pingMs
           };
@@ -5925,7 +5925,7 @@ async function startServer() {
         displayName: target.displayName,
         handle: target.handle,
         bio: target.bio || "",
-        avatarUrl: avatarOf(target) || "/assets/av-1.jpg",
+        avatarUrl: avatarOf(target) || "/assets/av-1.webp",
         level: target.level ?? 0,
         isVip: isAccountVipActive(target),
         phoneVerified: Boolean(target.phoneVerified),
@@ -6494,7 +6494,15 @@ async function startServer() {
     express.static(publicAssetsDir, {
       maxAge: "365d",
       immutable: true,
-      setHeaders: (res) => {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("asset-manifest.json")) {
+          res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          return;
+        }
+        if (filePath.includes(`${path2.sep}uploads${path2.sep}`)) {
+          res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          return;
+        }
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       }
     })

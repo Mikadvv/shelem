@@ -2,7 +2,7 @@
  * Speeds up repeated image/card/texture/font loads dramatically on mobile WebView & browsers
  * while strictly bypassing /api/*, /healthz, and navigation HTML so server state is always fresh.
  */
-const CACHE_NAME = 'shelem-assets-v2';
+const CACHE_NAME = 'shelem-assets-v3';
 
 const IMMUTABLE_PREFIXES = ['/assets/', '/mediapipe/', '/models/'];
 const IMMUTABLE_EXT_RE = /\.(png|jpe?g|webp|svg|gif|ico|woff2?|ttf|otf|wasm|task)$/i;

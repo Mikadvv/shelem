@@ -6,10 +6,10 @@ import { ShelemNative } from '../native/ShelemNative';
 import { toFa } from '../theme';
 
 export const AVATAR_PRESETS: Array<{ id: string; src: string; labelKey: string }> = [
-  { id: 'av-me', src: '/assets/av-me.jpg', labelKey: 'kav_preset_1' },
-  { id: 'av-1', src: '/assets/av-1.jpg', labelKey: 'kav_preset_2' },
-  { id: 'av-2', src: '/assets/av-2.jpg', labelKey: 'kav_preset_3' },
-  { id: 'av-3', src: '/assets/av-3.jpg', labelKey: 'kav_preset_4' }
+  { id: 'av-me', src: '/assets/av-me.webp', labelKey: 'kav_preset_1' },
+  { id: 'av-1', src: '/assets/av-1.webp', labelKey: 'kav_preset_2' },
+  { id: 'av-2', src: '/assets/av-2.webp', labelKey: 'kav_preset_3' },
+  { id: 'av-3', src: '/assets/av-3.webp', labelKey: 'kav_preset_4' }
 ];
 
 // Diameter of the circular crop window, in dp. The native crop uses the same
@@ -32,7 +32,7 @@ interface AvatarCropModalProps {
  */
 export function AvatarCropModal({ visible, currentAvatar, onClose, onSaveAvatar }: AvatarCropModalProps) {
   const [step, setStep] = useState<'select' | 'crop'>('select');
-  const [selectedPreset, setSelectedPreset] = useState(currentAvatar || '/assets/av-me.jpg');
+  const [selectedPreset, setSelectedPreset] = useState(currentAvatar || '/assets/av-me.webp');
   const [rawImage, setRawImage] = useState<{ dataUrl: string; width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -46,7 +46,7 @@ export function AvatarCropModal({ visible, currentAvatar, onClose, onSaveAvatar 
   useEffect(() => {
     if (!visible) return;
     setStep('select');
-    setSelectedPreset(currentAvatar || '/assets/av-me.jpg');
+    setSelectedPreset(currentAvatar || '/assets/av-me.webp');
     setRawImage(null);
     setZoom(1);
     setOffset({ x: 0, y: 0 });

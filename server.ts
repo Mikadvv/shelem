@@ -338,7 +338,7 @@ interface ServerAccount {
 // ── Deterministic default avatars ──────────────────────────────────────────
 // An account that never picked a picture gets a stable preset derived from
 // its userId, so the same player looks identical on every phone and on web.
-const DEFAULT_AVATAR_POOL = ['/assets/av-1.jpg', '/assets/av-2.jpg', '/assets/av-3.jpg'];
+const DEFAULT_AVATAR_POOL = ['/assets/av-1.webp', '/assets/av-2.webp', '/assets/av-3.webp'];
 const defaultAvatarFor = (userId: string): string => {
   let h = 2166136261;
   for (let i = 0; i < userId.length; i++) {
@@ -2749,11 +2749,11 @@ async function startServer() {
         { id: 'leaderboard', visible: true, order: 6 },
       ],
       tiers: [
-        { name: 'تازه‌کار', img: '/assets/league-rookie-cut.png', range: '۰ - ۱۰۰ امتیاز' },
-        { name: 'نقره‌ای', img: '/assets/league-silver-cut.png', range: '۱۰۰ - ۳۰۰ امتیاز' },
-        { name: 'طلایی', img: '/assets/league-gold-cut.png', range: '۳۰۰ - ۷۰۰ امتیاز' },
-        { name: 'پلاتینیوم', img: '/assets/league-platinum-cut.png', range: '+۷۰۰ امتیاز' },
-        { name: 'افسانه‌ای', img: '/assets/league-legend-cut.png', range: '+۱,۵۰۰ امتیاز' },
+        { name: 'تازه‌کار', img: '/assets/league-rookie-cut.webp', range: '۰ - ۱۰۰ امتیاز' },
+        { name: 'نقره‌ای', img: '/assets/league-silver-cut.webp', range: '۱۰۰ - ۳۰۰ امتیاز' },
+        { name: 'طلایی', img: '/assets/league-gold-cut.webp', range: '۳۰۰ - ۷۰۰ امتیاز' },
+        { name: 'پلاتینیوم', img: '/assets/league-platinum-cut.webp', range: '+۷۰۰ امتیاز' },
+        { name: 'افسانه‌ای', img: '/assets/league-legend-cut.webp', range: '+۱,۵۰۰ امتیاز' },
       ],
       myStats: {
         rank: myRank,
@@ -3532,7 +3532,7 @@ async function startServer() {
           return {
             seat: rel,
             name: s.name,
-            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${(s.seat % 3) + 1}.jpg`,
+            avatar: avatarOf(acc) || s.avatarUrl || `/assets/av-${(s.seat % 3) + 1}.webp`,
             level: acc?.level ?? s.level ?? 0,
             pingMs,
           };
@@ -5912,7 +5912,7 @@ async function startServer() {
         displayName: target.displayName,
         handle: target.handle,
         bio: target.bio || '',
-        avatarUrl: avatarOf(target) || '/assets/av-1.jpg',
+        avatarUrl: avatarOf(target) || '/assets/av-1.webp',
         level: target.level ?? 0,
         isVip: isAccountVipActive(target),
         phoneVerified: Boolean(target.phoneVerified),
@@ -6597,7 +6597,19 @@ async function startServer() {
     express.static(publicAssetsDir, {
       maxAge: '365d',
       immutable: true,
-      setHeaders: (res) => {
+      setHeaders: (res, filePath) => {
+        // The asset manifest is versioned by content, not by URL, so it must never
+        // be served from a stale HTTP cache (otherwise clients keep downloading the
+        // file list of an old release).
+        if (filePath.endsWith('asset-manifest.json')) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          return;
+        }
+        // Custom avatars are replaced in place under a stable URL.
+        if (filePath.includes(`${path.sep}uploads${path.sep}`)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          return;
+        }
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       },
     })

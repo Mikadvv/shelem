@@ -164,7 +164,7 @@ export function WalletModal({
             <View style={styles.balBox}>
               <Text style={styles.balLabel}>{t("k1tjse63")}</Text>
               <View style={styles.balNumRow}>
-                <Image source={{ uri: uiAsset('/brand/tjoker-coin.png'), cache: 'force-cache' }} style={styles.balCoinIcon} resizeMode="contain" />
+                <Image source={{ uri: uiAsset('/brand/tjoker-coin.webp'), cache: 'force-cache' }} style={styles.balCoinIcon} resizeMode="contain" />
                 <Text style={[styles.balNum, {
                 color: '#2dd4bf'
               }]}>{formatUsdt(user.usdt)}</Text>

@@ -330,7 +330,7 @@ export function MarketScreen({
                     <Text style={styles.badgeText}>{p.badge}</Text>
                   </View> : null}
                 <Image source={{
-            uri: uiAsset('/ui-s/s-chip-gold.png'),
+            uri: uiAsset('/ui-s/s-chip-gold.webp'),
             cache: 'force-cache'
           }} style={styles.packCoin} resizeMode="contain" />
                 <Text style={styles.packTitle}>{p.title}</Text>
@@ -348,7 +348,7 @@ export function MarketScreen({
               <SeatMediaSlot
                 stream={previewCamOn ? previewMedia.localDisplayStream : null}
                 camOn={previewCamOn}
-                fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.jpg')}
+                fallbackAvatarUri={getAbsoluteAssetUri(user.avatarUrl || '/assets/av-me.webp')}
                 fallbackAlt={user.displayName}
                 shape="circle"
                 borderRadius={64}
