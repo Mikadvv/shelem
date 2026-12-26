@@ -10,7 +10,7 @@ import { useLiveSeatMedia, SeatMediaSlot } from '../media/LiveMediaBridge';
 import { formatCoins, formatUsdt } from '../theme';
 import type { FriendItem, GameType, RoomView, RuleVoteChoice, TableTier, UserAccount } from '../types';
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
-const READY_TIMEOUT_SECONDS = 20;
+const READY_TIMEOUT_SECONDS = 60;
 const OPPONENT_SLOTS = [{
   relIdx: 1,
   defaultName: 'حریف ۱',
@@ -74,8 +74,10 @@ export function WaitingRoomScreen({
   const frameLeft = Math.max(0, (rawW - W) / 2);
   const onRoomUpdatedRef = useRef(onRoomUpdated);
   const onMatchStartedRef = useRef(onMatchStarted);
+  const onLeaveRef = useRef(onLeave);
   onRoomUpdatedRef.current = onRoomUpdated;
   onMatchStartedRef.current = onMatchStarted;
+  onLeaveRef.current = onLeave;
   const enteredGameRef = useRef(false);
   const spinAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -204,17 +206,34 @@ export function WaitingRoomScreen({
   // Poll live waiting room state from server every 1.5s matching web
   useEffect(() => {
     let cancelled = false;
+    const exitRoom = (message: string) => {
+      cancelled = true;
+      showToast(message);
+      onLeaveRef.current();
+    };
     const poll = async () => {
       try {
         const res = await fetchRoom(room.id);
         if (cancelled) return;
+        const stillSeated = res.room.seats.some(s => s.userId === user.userId);
+        if (!stillSeated && res.room.status !== 'playing') {
+          // Removed from the room (ready-timeout kick / host removal) — close the waiting screen.
+          exitRoom('از این اتاق خارج شدید.');
+          return;
+        }
         onRoomUpdatedRef.current(res.room);
         if (res.room.status === 'playing' && !enteredGameRef.current) {
           enteredGameRef.current = true;
           onMatchStartedRef.current(res.room.id);
         }
-      } catch {
-        // transient
+      } catch (err) {
+        if (cancelled) return;
+        const status = (err as { status?: number } | null)?.status;
+        if (status === 404 || status === 403) {
+          // The room was closed/deleted on the server — don't keep a ghost room open.
+          exitRoom(status === 404 ? 'این اتاق بسته شد.' : 'دسترسی به این اتاق برای شما مجاز نیست.');
+        }
+        // other errors are transient network hiccups
       }
     };
     const timer = setInterval(() => void poll(), 1500);
@@ -268,14 +287,18 @@ export function WaitingRoomScreen({
   const readyCount = room.seats.filter(s => Boolean(s.userId) && Boolean(s.ready)).length;
   const isFourJoined = joinedCount === 4;
 
-  // Countdown ring when all 4 seated
+  // Ready-check countdown: the server arms room.readyDeadline (60s) once all 4 seats are
+  // filled; whoever still hasn't pressed ready is removed from the room at zero.
   useEffect(() => {
     if (!isFourJoined || allFourReady) return;
-    const timer = setInterval(() => {
-      setReadyCountdown(prev => prev <= 1 ? 0 : prev - 1);
-    }, 1000);
+    const tick = () => {
+      const remain = room.readyDeadline ? Math.max(0, Math.ceil((room.readyDeadline - Date.now()) / 1000)) : READY_TIMEOUT_SECONDS;
+      setReadyCountdown(prev => prev === remain ? prev : remain);
+    };
+    tick();
+    const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, [isFourJoined, allFourReady]);
+  }, [isFourJoined, allFourReady, room.readyDeadline]);
 
   // Trigger pot collection animation + startLiveMatch when all 4 ready
   useEffect(() => {

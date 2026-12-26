@@ -1356,6 +1356,7 @@ function createInitialDb() {
     cheatReports: [],
     p2pOrders: [],
     rooms: {},
+    roomBans: {},
     notifications: [],
     directMessages: [],
     supportTickets: []
@@ -1387,6 +1388,7 @@ function loadDb() {
           cheatReports: parsed.cheatReports || [],
           p2pOrders: Array.isArray(parsed.p2pOrders) ? parsed.p2pOrders : [],
           rooms: parsed.rooms || {},
+          roomBans: parsed.roomBans || {},
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
           supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : []
@@ -1546,12 +1548,26 @@ function pruneExpiredSessions() {
 }
 var ROOM_SEAT_STALE_MS = 18e4;
 var ROOM_INVITE_STALE_MS = 9e4;
+var ROOM_READY_TIMEOUT_MS = 6e4;
+function roomLogTimeLabel(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function addRoomBan(roomId, userId) {
+  if (!db.roomBans) db.roomBans = {};
+  if (!db.roomBans[roomId]) db.roomBans[roomId] = {};
+  db.roomBans[roomId][userId] = Date.now();
+}
+function clearRoomBans(roomId) {
+  if (db.roomBans && db.roomBans[roomId]) delete db.roomBans[roomId];
+}
 function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
   const now = Date.now();
   let changed = false;
   for (const [roomId, room] of Object.entries(db.rooms)) {
     if (!room || room.status === "closed") {
       delete db.rooms[roomId];
+      clearRoomBans(roomId);
       changed = true;
       continue;
     }
@@ -1559,6 +1575,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
       const hasLiveMatch = activeMatchRoomIds ? activeMatchRoomIds.has(roomId) : false;
       if (!hasLiveMatch && now - (room.updatedAt || room.createdAt) > 45e3) {
         delete db.rooms[roomId];
+        clearRoomBans(roomId);
         changed = true;
       }
       continue;
@@ -1574,6 +1591,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
           seat.userId = null;
           seat.ready = false;
           seat.lastSeenAt = void 0;
+          seat.joinedAt = void 0;
           changed = true;
         }
       } else if (seat.invitedUserId) {
@@ -1586,9 +1604,49 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
         }
       }
     }
+    const filledSeats = room.seats.filter((s) => Boolean(s.userId));
+    if (filledSeats.length === 4) {
+      if (!room.readyDeadline) {
+        room.readyDeadline = now + ROOM_READY_TIMEOUT_MS;
+        changed = true;
+      } else if (now >= room.readyDeadline) {
+        for (const seat of room.seats) {
+          if (!seat.userId || seat.ready) continue;
+          const uid = seat.userId;
+          const acc = db.accounts[uid];
+          addRoomBan(roomId, uid);
+          if (room.seatInviters && uid) delete room.seatInviters[uid];
+          if (room.mediaVotes && room.mediaVotes[uid] !== void 0) delete room.mediaVotes[uid];
+          seat.userId = null;
+          seat.ready = false;
+          seat.lastSeenAt = void 0;
+          seat.joinedAt = void 0;
+          seat.mediaVote = void 0;
+          seat.invitedUserId = null;
+          seat.invitedBy = null;
+          seat.invitedAt = void 0;
+          if (!room.messages) room.messages = [];
+          room.messages.push({
+            id: `rm_${now}_${crypto.randomBytes(2).toString("hex")}`,
+            userId: "system",
+            sender: "\u0633\u06CC\u0633\u062A\u0645",
+            text: `\xAB${acc?.displayName || "\u0628\u0627\u0632\u06CC\u06A9\u0646"}\xBB \u062A\u06CC\u06A9 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0646\u0632\u062F \u0648 \u0627\u0632 \u0645\u06CC\u0632 \u062E\u0627\u0631\u062C \u0634\u062F.`,
+            kind: "kick",
+            time: roomLogTimeLabel(now)
+          });
+          if (room.messages.length > 60) room.messages.splice(0, room.messages.length - 60);
+        }
+        room.readyDeadline = void 0;
+        changed = true;
+      }
+    } else if (room.readyDeadline) {
+      room.readyDeadline = void 0;
+      changed = true;
+    }
     const occupiedSeats = room.seats.filter((s) => Boolean(s.userId));
     if (occupiedSeats.length === 0) {
       delete db.rooms[roomId];
+      clearRoomBans(roomId);
       changed = true;
       continue;
     }
@@ -3781,6 +3839,7 @@ async function startServer() {
       seats: room.seats.map((s) => roomSeatView(room, s)),
       messages: (room.messages || []).slice(-40),
       occupied: room.seats.filter((s) => s.userId).length,
+      readyDeadline: room.readyDeadline,
       createdAt: room.createdAt
     };
   };
@@ -3827,6 +3886,7 @@ async function startServer() {
   };
   const joinableSeatIndex = (room, userId) => {
     if (room.status !== "waiting") return -1;
+    if (db.roomBans?.[room.id]?.[userId]) return -1;
     const mine = room.seats.find((s) => s.userId === userId);
     if (mine) return mine.seat;
     const reserved = room.seats.find((s) => !s.userId && s.invitedUserId === userId);
@@ -3863,9 +3923,17 @@ async function startServer() {
         room = Object.values(db.rooms).filter((r) => {
           const rType = r.gameType || (r.tierId.startsWith("hokm_") ? "hokm" : "shelem");
           return !r.isPractice && !r.isPrivate && r.status === "waiting" && rType === derivedGameType && (r.tierId === tierId || code && r.inviteCode.toUpperCase() === code);
-        }).sort((a, b) => b.createdAt - a.createdAt).find((r) => joinableSeatIndex(r, account.userId) >= 0);
+        }).sort(
+          (a, b) => b.seats.filter((s) => s.userId).length - a.seats.filter((s) => s.userId).length || b.createdAt - a.createdAt
+        ).find((r) => joinableSeatIndex(r, account.userId) >= 0);
       }
       if (room) {
+        if (db.roomBans?.[room.id]?.[account.userId]) {
+          res.status(403).json({
+            error: "\u0634\u0645\u0627 \u0628\u0647\u200C\u062F\u0644\u06CC\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0646\u0634\u062F\u0646 \u0627\u0632 \u0627\u06CC\u0646 \u0627\u062A\u0627\u0642 \u0627\u062E\u0631\u0627\u062C \u0634\u062F\u0647\u200C\u0627\u06CC\u062F\u061B \u067E\u0633 \u0627\u0632 \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0627\u062A\u0627\u0642\u060C \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0634\u0645\u0627 \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."
+          });
+          return;
+        }
         const seatIdx = joinableSeatIndex(room, account.userId);
         if (seatIdx < 0) {
           res.status(409).json({ error: "\u0627\u06CC\u0646 \u0645\u06CC\u0632 \u067E\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0628\u0627\u0632\u06CC \u0622\u0646 \u0634\u0631\u0648\u0639 \u0634\u062F\u0647 \u0627\u0633\u062A." });
@@ -3880,6 +3948,7 @@ async function startServer() {
           }
           seat.userId = account.userId;
           seat.ready = false;
+          seat.joinedAt = now2;
           seat.invitedUserId = null;
           seat.invitedBy = null;
           seat.invitedAt = void 0;
@@ -3927,7 +3996,7 @@ async function startServer() {
         hostUserId: account.userId,
         seatInviters: {},
         seats: [
-          { seat: 0, userId: account.userId, ready: false, lastSeenAt: now },
+          { seat: 0, userId: account.userId, ready: false, lastSeenAt: now, joinedAt: now },
           { seat: 1, userId: null, ready: false },
           { seat: 2, userId: null, ready: false },
           { seat: 3, userId: null, ready: false }
@@ -3951,9 +4020,9 @@ async function startServer() {
       const t = byTier[r.tierId] || (byTier[r.tierId] = { waiting: 0, players: 0, playing: 0 });
       const occ = r.seats.filter((s) => s.userId).length;
       if (r.status === "waiting") {
-        t.waiting += 1;
-        if (occ < 4 && t.players === 0) {
-          t.players = occ;
+        if (occ < 4) {
+          t.waiting += 1;
+          if (occ > t.players) t.players = occ;
         }
       } else if (r.status === "playing") {
         t.playing += 1;
@@ -4008,6 +4077,8 @@ async function startServer() {
     const occupied = room.seats.filter((s) => s.userId).length;
     if (room.status === "waiting" && occupied === 4 && room.seats.every((s) => s.ready)) {
       room.status = "playing";
+      room.readyDeadline = void 0;
+      clearRoomBans(room.id);
       ensureLiveMatchForRoom(room);
     }
     room.updatedAt = now;
@@ -4209,6 +4280,7 @@ async function startServer() {
         seat.userId = null;
         seat.ready = false;
         seat.lastSeenAt = void 0;
+        seat.joinedAt = void 0;
       }
       if (!seat.userId && seat.invitedBy === account.userId) {
         seat.invitedUserId = null;
@@ -4232,12 +4304,14 @@ async function startServer() {
     const occupied = room.seats.filter((s) => s.userId).length;
     if (occupied === 0) {
       delete db.rooms[room.id];
+      clearRoomBans(room.id);
     } else {
       if (room.hostUserId === account.userId) {
         const nextHost = room.seats.find((s) => s.userId);
         if (nextHost?.userId) room.hostUserId = nextHost.userId;
       }
       if (room.status === "playing") room.status = "waiting";
+      if (occupied < 4) room.readyDeadline = void 0;
       room.updatedAt = Date.now();
     }
     saveDb(db);
@@ -4399,6 +4473,7 @@ async function startServer() {
     seat.ready = false;
     seat.mediaVote = void 0;
     seat.lastSeenAt = void 0;
+    seat.joinedAt = void 0;
     seat.invitedUserId = null;
     seat.invitedBy = null;
     seat.invitedAt = void 0;
@@ -4450,7 +4525,7 @@ async function startServer() {
       res.status(400).json({ error: "\u0627\u06CC\u0646 \u0635\u0646\u062F\u0644\u06CC \u062E\u0627\u0644\u06CC \u0627\u0633\u062A." });
       return;
     }
-    const swapFields = ["userId", "ready", "lastSeenAt", "mediaVote", "invitedUserId", "invitedBy", "invitedAt"];
+    const swapFields = ["userId", "ready", "lastSeenAt", "joinedAt", "mediaVote", "invitedUserId", "invitedBy", "invitedAt"];
     for (const f of swapFields) {
       const a = fromSeat[f];
       fromSeat[f] = toSeat[f];
@@ -4667,6 +4742,8 @@ async function startServer() {
     dealLiveHand(match);
     liveMatches.set(room.id, match);
     room.status = "playing";
+    room.readyDeadline = void 0;
+    clearRoomBans(room.id);
     room.updatedAt = Date.now();
     return match;
   };

@@ -373,6 +373,7 @@ interface RoomSeat {
   userId: string | null;
   ready: boolean;
   lastSeenAt?: number;
+  joinedAt?: number;
   invitedUserId?: string | null;
   invitedBy?: string | null;
   invitedAt?: number;
@@ -403,6 +404,8 @@ interface RoomRecord {
   seats: RoomSeat[];
   messages?: RoomChatMessage[];
   status: 'waiting' | 'playing' | 'closed';
+  /** While all 4 seats are taken and the room hasn't started, players get 60s to press ready. */
+  readyDeadline?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -513,6 +516,8 @@ interface LedgerDb {
   cheatReports: ServerCheatReport[];
   p2pOrders: ServerP2POrder[];
   rooms: Record<string, RoomRecord>;
+  /** roomId -> userId -> timestamp; players removed for not pressing ready can't re-enter that room until it starts playing. */
+  roomBans: Record<string, Record<string, number>>;
   notifications: ServerNotification[];
   directMessages: ServerDirectMessage[];
   supportTickets: ServerSupportTicket[];
@@ -624,6 +629,7 @@ function createInitialDb(): LedgerDb {
     cheatReports: [],
     p2pOrders: [],
     rooms: {},
+    roomBans: {},
     notifications: [],
     directMessages: [],
     supportTickets: [],
@@ -657,6 +663,7 @@ function loadDb(): LedgerDb {
           cheatReports: parsed.cheatReports || [],
           p2pOrders: Array.isArray(parsed.p2pOrders) ? parsed.p2pOrders : [],
           rooms: parsed.rooms || {},
+          roomBans: parsed.roomBans || {},
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
           supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
@@ -852,6 +859,23 @@ function pruneExpiredSessions(): void {
 
 const ROOM_SEAT_STALE_MS = 180_000;
 const ROOM_INVITE_STALE_MS = 90_000;
+/** Once all 4 seats are filled in a waiting room, players get this long to press ready. */
+const ROOM_READY_TIMEOUT_MS = 60_000;
+
+function roomLogTimeLabel(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function addRoomBan(roomId: string, userId: string): void {
+  if (!db.roomBans) db.roomBans = {};
+  if (!db.roomBans[roomId]) db.roomBans[roomId] = {};
+  db.roomBans[roomId][userId] = Date.now();
+}
+
+function clearRoomBans(roomId: string): void {
+  if (db.roomBans && db.roomBans[roomId]) delete db.roomBans[roomId];
+}
 
 function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
   const now = Date.now();
@@ -860,6 +884,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
   for (const [roomId, room] of Object.entries(db.rooms)) {
     if (!room || room.status === 'closed') {
       delete db.rooms[roomId];
+      clearRoomBans(roomId);
       changed = true;
       continue;
     }
@@ -868,6 +893,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
       const hasLiveMatch = activeMatchRoomIds ? activeMatchRoomIds.has(roomId) : false;
       if (!hasLiveMatch && now - (room.updatedAt || room.createdAt) > 45_000) {
         delete db.rooms[roomId];
+        clearRoomBans(roomId);
         changed = true;
       }
       continue;
@@ -885,6 +911,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
           seat.userId = null;
           seat.ready = false;
           seat.lastSeenAt = undefined;
+          seat.joinedAt = undefined;
           changed = true;
         }
       } else if (seat.invitedUserId) {
@@ -898,9 +925,53 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
       }
     }
 
+    // Ready-check: with all four seats filled, players get 60s to press ready. Anyone
+    // who still hasn't pressed it is removed from this room and banned from it until
+    // the room starts playing (ensureLiveMatchForRoom clears the ban on game start).
+    const filledSeats = room.seats.filter((s) => Boolean(s.userId));
+    if (filledSeats.length === 4) {
+      if (!room.readyDeadline) {
+        room.readyDeadline = now + ROOM_READY_TIMEOUT_MS;
+        changed = true;
+      } else if (now >= room.readyDeadline) {
+        for (const seat of room.seats) {
+          if (!seat.userId || seat.ready) continue;
+          const uid = seat.userId;
+          const acc = db.accounts[uid];
+          addRoomBan(roomId, uid);
+          if (room.seatInviters && uid) delete room.seatInviters[uid];
+          if (room.mediaVotes && room.mediaVotes[uid] !== undefined) delete room.mediaVotes[uid];
+          seat.userId = null;
+          seat.ready = false;
+          seat.lastSeenAt = undefined;
+          seat.joinedAt = undefined;
+          seat.mediaVote = undefined;
+          seat.invitedUserId = null;
+          seat.invitedBy = null;
+          seat.invitedAt = undefined;
+          if (!room.messages) room.messages = [];
+          room.messages.push({
+            id: `rm_${now}_${crypto.randomBytes(2).toString('hex')}`,
+            userId: 'system',
+            sender: 'سیستم',
+            text: `«${acc?.displayName || 'بازیکن'}» تیک آمادگی نزد و از میز خارج شد.`,
+            kind: 'kick',
+            time: roomLogTimeLabel(now),
+          });
+          if (room.messages.length > 60) room.messages.splice(0, room.messages.length - 60);
+        }
+        room.readyDeadline = undefined;
+        changed = true;
+      }
+    } else if (room.readyDeadline) {
+      room.readyDeadline = undefined;
+      changed = true;
+    }
+
     const occupiedSeats = room.seats.filter((s) => Boolean(s.userId));
     if (occupiedSeats.length === 0) {
       delete db.rooms[roomId];
+      clearRoomBans(roomId);
       changed = true;
       continue;
     }
@@ -3538,6 +3609,7 @@ async function startServer() {
       seats: room.seats.map((s) => roomSeatView(room, s)),
       messages: (room.messages || []).slice(-40),
       occupied: room.seats.filter((s) => s.userId).length,
+      readyDeadline: room.readyDeadline,
       createdAt: room.createdAt,
     };
   };
@@ -3595,6 +3667,7 @@ async function startServer() {
 
   const joinableSeatIndex = (room: RoomRecord, userId: string): number => {
     if (room.status !== 'waiting') return -1;
+    if (db.roomBans?.[room.id]?.[userId]) return -1;
     const mine = room.seats.find((s) => s.userId === userId);
     if (mine) return mine.seat;
     const reserved = room.seats.find((s) => !s.userId && s.invitedUserId === userId);
@@ -3666,11 +3739,21 @@ async function startServer() {
               (r.tierId === tierId || (code && r.inviteCode.toUpperCase() === code))
             );
           })
-          .sort((a, b) => b.createdAt - a.createdAt)
+          .sort(
+            (a, b) =>
+              b.seats.filter((s) => s.userId).length - a.seats.filter((s) => s.userId).length ||
+              b.createdAt - a.createdAt
+          )
           .find((r) => joinableSeatIndex(r, account.userId) >= 0);
       }
 
       if (room) {
+        if (db.roomBans?.[room.id]?.[account.userId]) {
+          res.status(403).json({
+            error: 'شما به‌دلیل آماده‌نشدن از این اتاق اخراج شده‌اید؛ پس از شروع بازی در این اتاق، محدودیت شما برداشته می‌شود.',
+          });
+          return;
+        }
         const seatIdx = joinableSeatIndex(room, account.userId);
         if (seatIdx < 0) {
           res.status(409).json({ error: 'این میز پر است یا بازی آن شروع شده است.' });
@@ -3685,6 +3768,7 @@ async function startServer() {
           }
           seat.userId = account.userId;
           seat.ready = false;
+          seat.joinedAt = now;
           seat.invitedUserId = null;
           seat.invitedBy = null;
           seat.invitedAt = undefined;
@@ -3748,7 +3832,7 @@ async function startServer() {
         hostUserId: account.userId,
         seatInviters: {},
         seats: [
-          { seat: 0, userId: account.userId, ready: false, lastSeenAt: now },
+          { seat: 0, userId: account.userId, ready: false, lastSeenAt: now, joinedAt: now },
           { seat: 1, userId: null, ready: false },
           { seat: 2, userId: null, ready: false },
           { seat: 3, userId: null, ready: false },
@@ -3775,10 +3859,11 @@ async function startServer() {
       const t = byTier[r.tierId] || (byTier[r.tierId] = { waiting: 0, players: 0, playing: 0 });
       const occ = r.seats.filter((s) => s.userId).length;
       if (r.status === 'waiting') {
-        t.waiting += 1;
-        // Show occupancy of an open waiting room (< 4) so overflowing filled tiers cleanly reset to the new waiting room's x/4
-        if (occ < 4 && t.players === 0) {
-          t.players = occ;
+        // A full waiting room (4/4) is no longer joinable: newcomers get a fresh room of
+        // the same tier, so only show occupancy of rooms that still have a free seat.
+        if (occ < 4) {
+          t.waiting += 1;
+          if (occ > t.players) t.players = occ;
         }
       } else if (r.status === 'playing') {
         t.playing += 1;
@@ -3839,6 +3924,8 @@ async function startServer() {
     const occupied = room.seats.filter((s) => s.userId).length;
     if (room.status === 'waiting' && occupied === 4 && room.seats.every((s) => s.ready)) {
       room.status = 'playing';
+      room.readyDeadline = undefined;
+      clearRoomBans(room.id);
       ensureLiveMatchForRoom(room);
     }
     room.updatedAt = now;
@@ -4051,6 +4138,7 @@ async function startServer() {
         seat.userId = null;
         seat.ready = false;
         seat.lastSeenAt = undefined;
+        seat.joinedAt = undefined;
       }
       if (!seat.userId && seat.invitedBy === account.userId) {
         seat.invitedUserId = null;
@@ -4074,12 +4162,14 @@ async function startServer() {
     const occupied = room.seats.filter((s) => s.userId).length;
     if (occupied === 0) {
       delete db.rooms[room.id];
+      clearRoomBans(room.id);
     } else {
       if (room.hostUserId === account.userId) {
         const nextHost = room.seats.find((s) => s.userId);
         if (nextHost?.userId) room.hostUserId = nextHost.userId;
       }
       if (room.status === 'playing') room.status = 'waiting';
+      if (occupied < 4) room.readyDeadline = undefined;
       room.updatedAt = Date.now();
     }
     saveDb(db);
@@ -4256,6 +4346,7 @@ async function startServer() {
     seat.ready = false;
     seat.mediaVote = undefined;
     seat.lastSeenAt = undefined;
+    seat.joinedAt = undefined;
     seat.invitedUserId = null;
     seat.invitedBy = null;
     seat.invitedAt = undefined;
@@ -4309,7 +4400,7 @@ async function startServer() {
       res.status(400).json({ error: 'این صندلی خالی است.' });
       return;
     }
-    const swapFields = ['userId', 'ready', 'lastSeenAt', 'mediaVote', 'invitedUserId', 'invitedBy', 'invitedAt'] as const;
+    const swapFields = ['userId', 'ready', 'lastSeenAt', 'joinedAt', 'mediaVote', 'invitedUserId', 'invitedBy', 'invitedAt'] as const;
     for (const f of swapFields) {
       const a = fromSeat[f];
       (fromSeat as unknown as Record<string, unknown>)[f] = (toSeat as unknown as Record<string, unknown>)[f];
@@ -4634,6 +4725,8 @@ async function startServer() {
     dealLiveHand(match);
     liveMatches.set(room.id, match);
     room.status = 'playing';
+    room.readyDeadline = undefined;
+    clearRoomBans(room.id);
     room.updatedAt = Date.now();
     return match;
   };

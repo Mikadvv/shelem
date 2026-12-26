@@ -104,7 +104,7 @@ const QUICK_WAITING_PHRASES = [
   'موفق باشید 👑',
 ];
 
-const READY_TIMEOUT_SECONDS = 20;
+const READY_TIMEOUT_SECONDS = 60;
 const MEDIA_TIMEOUT_SECONDS = 25;
 
 function nowTimeLabel() {
@@ -527,9 +527,28 @@ export function MatchmakingScreen({
           if (!id) return;
           try {
             const r = await fetchRoomOnServer(id);
+            if (cancelled) return;
+            const stillSeated = r.room.seats.some((s) => s.userId === user.id);
+            if (!stillSeated && r.room.status !== 'playing') {
+              // Server removed me from this room (ready-timeout kick / host removal) — close the screen.
+              cancelled = true;
+              if (pollTimer) window.clearInterval(pollTimer);
+              showToast('از این اتاق خارج شدید.');
+              onCancel();
+              return;
+            }
             applyRoom(r.room);
-          } catch {
-            // room closed or transient error — keep the last snapshot
+          } catch (err) {
+            const status = (err as { status?: number } | null)?.status;
+            if (status === 404 || status === 403) {
+              // Room was closed/deleted on the server — leave instead of showing a ghost room.
+              cancelled = true;
+              if (pollTimer) window.clearInterval(pollTimer);
+              roomIdRef.current = null;
+              showToast(status === 404 ? 'این اتاق بسته شد.' : 'دسترسی به این اتاق برای شما مجاز نیست.');
+              onCancel();
+            }
+            // other errors are transient network hiccups — keep the last snapshot
           }
         }, 1500);
       } catch (err) {
@@ -553,20 +572,20 @@ export function MatchmakingScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Ready countdown ring (display only — real players are never auto-kicked)
+  // Ready-check countdown: the server arms room.readyDeadline (60s) once all 4 seats are
+  // filled; whoever still hasn't pressed ready is removed from the room at zero.
   useEffect(() => {
     if (!isFourJoined || allFourReady) return;
-    const interval = setInterval(() => {
-      setReadyCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isFourJoined, allFourReady]);
+    const tick = () => {
+      const remain = room?.readyDeadline
+        ? Math.max(0, Math.ceil((room.readyDeadline - Date.now()) / 1000))
+        : READY_TIMEOUT_SECONDS;
+      setReadyCountdown((prev) => (prev === remain ? prev : remain));
+    };
+    tick();
+    const interval = window.setInterval(tick, 500);
+    return () => window.clearInterval(interval);
+  }, [isFourJoined, allFourReady, room?.readyDeadline]);
 
   // Keep latest callbacks/camera state in refs so the launch timer is never cancelled by re-renders
   const onReadyToPlayRef = useRef(onReadyToPlay);

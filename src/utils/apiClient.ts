@@ -111,6 +111,15 @@ export function getAuthToken(): string | null {
   return memoryBearerToken;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -131,7 +140,7 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : 'خطا در ارتباط با سرور');
+    throw new ApiError(typeof data?.error === 'string' ? data.error : 'خطا در ارتباط با سرور', res.status);
   }
   return data as T;
 }
@@ -645,6 +654,7 @@ export interface ServerRoom {
   seats: ServerRoomSeat[];
   messages?: ServerRoomMessage[];
   occupied: number;
+  readyDeadline?: number;
   createdAt: number;
 }
 

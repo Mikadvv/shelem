@@ -55,6 +55,14 @@ export async function restoreAuthToken(): Promise<string | null> {
   if (saved) authToken = saved;
   return authToken;
 }
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 async function apiRequest<T>(path: string, options: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -83,7 +91,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}, timeoutMs 
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(typeof data?.error === 'string' ? data.error : t("kegz9z9"));
+      throw new ApiError(typeof data?.error === 'string' ? data.error : t("kegz9z9"), res.status);
     }
     return data as T;
   } catch (e) {

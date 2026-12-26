@@ -217,6 +217,7 @@ export interface RoomView {
   seats: RoomSeat[];
   messages: RoomChatMessage[];
   occupied?: number;
+  readyDeadline?: number;
   status: 'waiting' | 'playing' | 'closed';
 }
 
