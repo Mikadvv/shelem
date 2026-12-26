@@ -662,9 +662,10 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#031510',
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: 20,
-    overflow: 'hidden',
+    // Short viewports (landscape phones, small laptop windows) must still be
+    // able to scroll down to the yellow enter button instead of clipping it.
+    overflow: 'auto',
   },
   floater: {
     position: 'absolute',
@@ -675,6 +676,10 @@ const styles = StyleSheet.create({
     maxWidth: 400,
     alignItems: 'center',
     gap: 12,
+    // auto margins centre the block when there is room and keep the top
+    // reachable when the content is taller than the screen.
+    marginVertical: 'auto',
+    paddingVertical: 10,
   },
   emblemWrap: {
     width: 84,
