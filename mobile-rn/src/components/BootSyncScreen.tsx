@@ -37,7 +37,7 @@ export interface BootSyncScreenProps {
 const BEST_SCORE_KEY = 'shelem_joker_jump_best';
 const GROUND_HEIGHT = 28;
 const ARENA_HEIGHT = 200;
-const PLAYER_SIZE = 36;
+const PLAYER_SIZE = 44;
 const PLAYER_LEFT = 36;
 const GRAVITY = 1520; // px/s^2
 const JUMP_VELOCITY = 535; // px/s
@@ -205,10 +205,10 @@ function JokerJumpMiniGame() {
       }
 
       // Move obstacles + AABB collision check (with forgiving padding)
-      const pLeft = PLAYER_LEFT + 7;
-      const pRight = PLAYER_LEFT + PLAYER_SIZE - 7;
-      const pBottom = y + 3;
-      const pTop = y + PLAYER_SIZE - 5;
+      const pLeft = PLAYER_LEFT + 6;
+      const pRight = PLAYER_LEFT + PLAYER_SIZE - 6;
+      const pBottom = y + 2;
+      const pTop = y + 31;
 
       let hit = false;
       let bonus = 0;
@@ -347,10 +347,10 @@ function JokerJumpMiniGame() {
           );
         })}
 
-        {/* Player: sleek golden Joker card — small Tjoker coin on top */}
+        {/* Player: crowned Tjoker coin */}
         <View
           style={[
-            styles.playerCard,
+            styles.playerSpriteWrap,
             {
               left: PLAYER_LEFT,
               bottom: GROUND_HEIGHT + playerY,
@@ -359,11 +359,10 @@ function JokerJumpMiniGame() {
           ]}
         >
           <Image
-            source={{ uri: uiAsset('/brand/tjoker-coin-64.png'), cache: 'force-cache' }}
-            style={styles.playerCoin}
+            source={{ uri: uiAsset('/brand/tjoker-player.png'), cache: 'force-cache' }}
+            style={styles.playerSprite}
             resizeMode="contain"
           />
-          <Text style={styles.playerSuit}>♥</Text>
         </View>
 
         {/* Emerald felt ground track with scrolling gold dashes */}
@@ -781,27 +780,14 @@ const styles = StyleSheet.create({
     borderRadius: 40,
     backgroundColor: 'rgba(52, 211, 153, 0.06)',
   },
-  playerCard: {
+  playerSpriteWrap: {
     position: 'absolute',
     width: PLAYER_SIZE,
     height: PLAYER_SIZE,
-    borderRadius: 8,
-    backgroundColor: '#fdf6e6',
-    borderWidth: 2,
-    borderColor: '#e8bd63',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  playerCoin: {
-    width: 15,
-    height: 15,
-    marginBottom: 1,
-  },
-  playerSuit: {
-    color: '#dc2626',
-    fontSize: 13,
-    fontWeight: '900',
-    lineHeight: 14,
+  playerSprite: {
+    width: '100%',
+    height: '100%',
   },
   tapPad: {
     marginHorizontal: 10,

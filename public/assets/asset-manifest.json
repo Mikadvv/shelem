@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "b4b9a87c8df65412",
-  "generatedAt": "2026-12-26T16:31:11.499Z",
+  "id": "f54a7456c29c7e61",
+  "generatedAt": "2026-12-26T17:25:59.769Z",
   "base": "assets",
-  "count": 296,
-  "totalBytes": 31750618,
+  "count": 297,
+  "totalBytes": 31774790,
   "files": [
     {
       "p": "av-1.jpg",
@@ -41,6 +41,10 @@
     {
       "p": "brand/tjoker-ingame-coin.png",
       "s": 91258
+    },
+    {
+      "p": "brand/tjoker-player.png",
+      "s": 24172
     },
     {
       "p": "brand/tjoker-round.png",
