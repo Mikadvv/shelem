@@ -190,7 +190,7 @@ export function RoyalShell({
                   <Text style={[styles.walletVal, {
                 fontSize: Math.max(10, W * 0.030)
               }]} numberOfLines={1}>
-                    {formatUsdt(user.usdt)} ₮
+                    {formatUsdt(user.usdt)}
                   </Text>
                 </ImageBackground>
               </TouchableOpacity>

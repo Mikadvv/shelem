@@ -179,7 +179,7 @@ let SERVER_WHEEL_PRIZES: WheelPrizeConfig[] = [
   { id: 'p3', label: '۱۰ سکه', type: 'COINS', value: 10, color: '#145340' },
   { id: 'p4', label: '۳ روز VIP', type: 'VIP_3D', value: 3, color: '#785113' },
   { id: 'p5', label: '۲۰ سکه', type: 'COINS', value: 20, color: '#0b4437' },
-  { id: 'p6', label: '۱ تتر', type: 'USDT', value: 1, color: '#10625b' },
+  { id: 'p6', label: '۱ توکر', type: 'USDT', value: 1, color: '#10625b' },
   { id: 'p7', label: '۳۰ سکه', type: 'COINS', value: 30, color: '#5f3b0c' },
   { id: 'p8', label: '۵۰ سکه', type: 'COINS', value: 50, color: '#845916' },
 ];
@@ -207,7 +207,7 @@ const DEFAULT_APP_CONFIG = {
     { id: 'p3', label: '۱۰ سکه', type: 'COINS', value: 10, color: '#145340' },
     { id: 'p4', label: '۳ روز VIP', type: 'VIP_3D', value: 3, color: '#785113' },
     { id: 'p5', label: '۲۰ سکه', type: 'COINS', value: 20, color: '#0b4437' },
-    { id: 'p6', label: '۱ تتر', type: 'USDT', value: 1, color: '#10625b' },
+    { id: 'p6', label: '۱ توکر', type: 'USDT', value: 1, color: '#10625b' },
     { id: 'p7', label: '۳۰ سکه', type: 'COINS', value: 30, color: '#5f3b0c' },
     { id: 'p8', label: '۵۰ سکه', type: 'COINS', value: 50, color: '#845916' },
   ] as WheelPrizeConfig[],
@@ -550,14 +550,14 @@ const SYSTEM_ACCOUNTS = new Set([
 ]);
 
 const SYSTEM_LABELS: Record<string, string> = {
-  TREASURY: 'خزانه مرکزی لایو شلم',
+  TREASURY: 'خزانه مرکزی توکر',
   TRON_BRIDGE: 'پل شبکه ترون (TRC-20)',
   LIQUIDITY_POOL: 'استخر نقدینگی تبدیل',
   MATCH_ESCROW: 'صندوق امانت میز بازی',
   P2P_ESCROW: 'صندوق امانت معاملات P2P',
   LEAGUE_POOL: 'صندوق جوایز لیگ',
   FIAT_GATEWAY: 'درگاه بانکی شاپرک',
-  MARKET_VAULT: 'فروشگاه رویال شلم',
+  MARKET_VAULT: 'فروشگاه توکر',
   SUPPORT_VAULT: 'واحد پشتیبانی و آنتی‌چیت',
 };
 
@@ -729,7 +729,7 @@ function appendDoubleEntryTx(params: {
       if (sender.coins < totalDebit) throw new Error('موجودی سکه کافی نیست.');
       sender.coins = Math.round((sender.coins - totalDebit) * 100) / 100;
     } else {
-      if (sender.usdt < totalDebit) throw new Error('موجودی تتر کافی نیست.');
+      if (sender.usdt < totalDebit) throw new Error('موجودی توکر کافی نیست.');
       sender.usdt = Math.round((sender.usdt - totalDebit) * 1000) / 1000;
     }
   }
@@ -1732,12 +1732,12 @@ async function startServer() {
         const coinsOut = Math.round(numAmount * RATE);
         appendDoubleEntryTx({
           type: 'EXCHANGE_SWAP',
-          titleFa: `پرداخت ${numAmount} تتر برای تبدیل سکه`,
+          titleFa: `پرداخت ${numAmount} توکر برای تبدیل سکه`,
           asset: 'USDT',
           amount: numAmount,
           fromAccount: account.userId,
           toAccount: 'LIQUIDITY_POOL',
-          note: `نرخ ۱ تتر = ${RATE.toLocaleString('en-US')} سکه`,
+          note: `نرخ ۱ توکر = ${RATE.toLocaleString('en-US')} سکه`,
         });
         appendDoubleEntryTx({
           type: 'EXCHANGE_SWAP',
@@ -1757,11 +1757,11 @@ async function startServer() {
           amount: numAmount,
           fromAccount: account.userId,
           toAccount: 'LIQUIDITY_POOL',
-          note: `نرخ تسویه ۱ تتر = ${RATE.toLocaleString('en-US')} سکه`,
+          note: `نرخ تسویه ۱ توکر = ${RATE.toLocaleString('en-US')} سکه`,
         });
         appendDoubleEntryTx({
           type: 'EXCHANGE_SWAP',
-          titleFa: `دریافت ${usdtOut} تتر از استخر نقدینگی`,
+          titleFa: `دریافت ${usdtOut} توکر از استخر نقدینگی`,
           asset: 'USDT',
           amount: usdtOut,
           fromAccount: 'LIQUIDITY_POOL',
@@ -1839,7 +1839,7 @@ async function startServer() {
         return;
       }
       if (!Number.isFinite(numUsdt) || numUsdt <= 0 || numUsdt > 100) {
-        res.status(400).json({ error: 'مبلغ واریز آزمایشی باید بین ۰.۰۱ تا ۱۰۰ تتر باشد.' });
+        res.status(400).json({ error: 'مبلغ واریز آزمایشی باید بین ۰.۰۱ تا ۱۰۰ توکر باشد.' });
         return;
       }
       if (db.usedCryptoTxIds.includes(cleanTx.toLowerCase())) {
@@ -1850,7 +1850,7 @@ async function startServer() {
       db.usedCryptoTxIds.push(cleanTx.toLowerCase());
       appendDoubleEntryTx({
         type: 'DEPOSIT_USDT',
-        titleFa: 'واریز تتر آزمایشی (تایید پیش‌نمایش)',
+        titleFa: 'واریز توکر آزمایشی (تایید پیش‌نمایش)',
         asset: 'USDT',
         amount: numUsdt,
         fromAccount: 'TRON_BRIDGE',
@@ -1972,7 +1972,7 @@ async function startServer() {
       const payAsset: AssetSymbol = currency === 'USDT' ? 'USDT' : 'COINS';
       const cost = payAsset === 'USDT' ? pkg.priceUsdt : pkg.priceCoins;
       if (payAsset === 'USDT' && account.usdt < cost) {
-        res.status(400).json({ error: 'موجودی تتر برای خرید بسته VIP کافی نیست.' });
+        res.status(400).json({ error: 'موجودی توکر برای خرید بسته VIP کافی نیست.' });
         return;
       }
       if (payAsset === 'COINS' && account.coins < cost) {
@@ -2277,7 +2277,7 @@ async function startServer() {
       if (normalizedSide === 'SELL') {
         appendDoubleEntryTx({
           type: 'P2P_TRADE',
-          titleFa: `قفل امانت آگهی فروش P2P (${normalizedAmount} ${asset === 'COINS' ? 'سکه' : 'تتر'})`,
+          titleFa: `قفل امانت آگهی فروش P2P (${normalizedAmount} ${asset === 'COINS' ? 'سکه' : 'توکر'})`,
           asset,
           amount: normalizedAmount,
           fromAccount: account.userId,
@@ -2339,7 +2339,7 @@ async function startServer() {
           : 'MARKET_VAULT';
         appendDoubleEntryTx({
           type: 'P2P_TRADE',
-          titleFa: `خرید P2P از ${order.sellerName} (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'تتر'})`,
+          titleFa: `خرید P2P از ${order.sellerName} (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'توکر'})`,
           asset: order.asset,
           amount: order.amount,
           fromAccount: fromAcc,
@@ -2350,7 +2350,7 @@ async function startServer() {
         const toAcc = db.accounts[order.sellerUserId] ? order.sellerUserId : 'MARKET_VAULT';
         appendDoubleEntryTx({
           type: 'P2P_TRADE',
-          titleFa: `فروش P2P به ${order.sellerName} (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'تتر'})`,
+          titleFa: `فروش P2P به ${order.sellerName} (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'توکر'})`,
           asset: order.asset,
           amount: order.amount,
           fromAccount: buyer.userId,
@@ -2387,7 +2387,7 @@ async function startServer() {
     if (order.side === 'SELL' && order.escrowed) {
       appendDoubleEntryTx({
         type: 'P2P_TRADE',
-        titleFa: `آزادسازی امانت لغو آگهی P2P (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'تتر'})`,
+        titleFa: `آزادسازی امانت لغو آگهی P2P (${order.amount} ${order.asset === 'COINS' ? 'سکه' : 'توکر'})`,
         asset: order.asset,
         amount: order.amount,
         fromAccount: 'P2P_ESCROW',
@@ -2650,14 +2650,14 @@ async function startServer() {
 
     const prizeMap = { weekly: 50, monthly: 100, seasonal: 200 };
     const titleMap = {
-      weekly: 'لیگ هفتگی لایو شلم',
-      monthly: 'لیگ ماهانه لایو شلم',
-      seasonal: 'لیگ فصلی لایو شلم',
+      weekly: 'لیگ هفتگی توکر',
+      monthly: 'لیگ ماهانه توکر',
+      seasonal: 'لیگ فصلی توکر',
     };
     const subtitleMap = {
       weekly: 'بر اساس امتیاز برد و باخت در میزهای رسمی طول هفته',
       monthly: 'بر اساس مجموع امتیاز رسمی در طول ماه جاری',
-      seasonal: 'رقابت بزرگ فصل با جایزه اصلی ۲۰۰ تتر',
+      seasonal: 'رقابت بزرگ فصل با جایزه اصلی ۲۰۰ توکر',
     };
     const secondsMap = {
       weekly: 3 * 86400 + 14 * 3600 + 27 * 60 + 45,
@@ -2727,7 +2727,7 @@ async function startServer() {
       announcement: {
         visible: true,
         title: 'اطلاعیه شروع لیگ‌های واقعی جایزه‌دار',
-        body: 'پس از رسیدن به ۱۰,۰۰۰ نصب بازی، لیگ‌های واقعی جایزه‌دار (۵۰، ۱۰۰ و ۲۰۰ تتر) شروع می‌شوند. هم‌اکنون با بازی در میزهای رسمی و افزایش امتیاز خود می‌توانید شانس‌تان را برای بردن در لیگ‌ها بالا ببرید.',
+        body: 'پس از رسیدن به ۱۰,۰۰۰ نصب بازی، لیگ‌های واقعی جایزه‌دار (۵۰، ۱۰۰ و ۲۰۰ توکر) شروع می‌شوند. هم‌اکنون با بازی در میزهای رسمی و افزایش امتیاز خود می‌توانید شانس‌تان را برای بردن در لیگ‌ها بالا ببرید.',
       },
       milestone: {
         visible: true,
@@ -2770,8 +2770,8 @@ async function startServer() {
     res.json({
       schemaVersion: '1.0.0',
       updatedAt: Date.now(),
-      title: 'مارکت و خرید سکه / تتر',
-      subtitle: `هر ${COINS_PER_USDT.toLocaleString('en-US')} سکه = ۱ تتر = ${TOMAN_PER_USDT.toLocaleString('en-US')} تومان`,
+      title: 'مارکت و خرید سکه / توکر',
+      subtitle: `هر ${COINS_PER_USDT.toLocaleString('en-US')} سکه = ۱ توکر = ${TOMAN_PER_USDT.toLocaleString('en-US')} تومان`,
       defaultTab: 'store',
       adRewardCoins: AD_REWARD_COINS,
       theme: {
@@ -2787,7 +2787,7 @@ async function startServer() {
       banner: {
         visible: true,
         badge: 'پیشنهاد ویژه',
-        title: 'شارژ مستقیم با درگاه شتاب یا تتر بدون کارمزد',
+        title: 'شارژ مستقیم با درگاه شتاب یا توکر بدون کارمزد',
         subtitle: 'بسته‌های سکه و آیتم‌های عینک زنده از سرور مدیریت و به‌روزرسانی می‌شوند.',
         ctaLabel: 'شارژ ریالی شتاب',
         ctaAction: 'FIAT',
@@ -2804,7 +2804,7 @@ async function startServer() {
           id: 'coin_packs',
           visible: true,
           order: 3,
-          title: 'خرید سکه و تتر (نرخ رسمی)',
+          title: 'خرید سکه و توکر (نرخ رسمی)',
         },
         {
           id: 'ar_preview',
@@ -2907,7 +2907,7 @@ async function startServer() {
       if (safeUsdt > 0) {
         appendDoubleEntryTx({
           type: 'LEAGUE_PRIZE',
-          titleFa: 'پاداش تتری رتبه‌بندی لیگ قهرمانان',
+          titleFa: 'پاداش توکری رتبه‌بندی لیگ قهرمانان',
           asset: 'USDT',
           amount: safeUsdt,
           fromAccount: 'LEAGUE_POOL',
@@ -3139,18 +3139,18 @@ async function startServer() {
         return;
       }
       if (currencyMode === 'USDT' && cleanUsdt <= 0) {
-        res.status(400).json({ error: 'مبلغ ورودی تتر باید بیشتر از صفر باشد.' });
+        res.status(400).json({ error: 'مبلغ ورودی توکر باید بیشتر از صفر باشد.' });
         return;
       }
       if (currencyMode === 'EITHER' && (cleanCoins <= 0 || cleanUsdt <= 0)) {
-        res.status(400).json({ error: 'در حالت معادل هر دو مبلغ سکه و تتر باید بیشتر از صفر باشد.' });
+        res.status(400).json({ error: 'در حالت معادل هر دو مبلغ سکه و توکر باید بیشتر از صفر باشد.' });
         return;
       }
 
       if (useAntiCheat) {
         if (account.usdt < ANTI_CHEAT_FEE) {
           res.status(400).json({
-            error: 'برای فعال‌سازی آنتی‌چیت و ذخیره فیلم بازی حداقل ۱ تتر موجودی لازم است.',
+            error: 'برای فعال‌سازی آنتی‌چیت و ذخیره فیلم بازی حداقل ۱ توکر موجودی لازم است.',
           });
           return;
         }
@@ -6676,7 +6676,7 @@ async function startServer() {
   });
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Shelem Live server running on http://0.0.0.0:${PORT}`);
+    console.log(`Tjoker server running on http://0.0.0.0:${PORT}`);
     log.log('dev', 'server_started', {
       port: PORT,
       channels: log.config.channels,

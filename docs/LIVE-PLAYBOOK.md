@@ -1,4 +1,4 @@
-# لایو شلم — the rebuild playbook (binding)
+# توکر — the rebuild playbook (binding)
 
 The owner handed over a set of design sheets and the instruction is literal: **the app must
 be built to those sheets, element by element.** «طرح هایی که من بهت دادم رو دقیق دقیق بررسی کن
@@ -9,7 +9,7 @@ rebuild; where it disagrees with `docs/STYLE.md`, this file wins (`STYLE.md` is 
 
 1. **Copy the sheets.** Same elements, same order, same proportions, same decorations. A screen
    that only shares the *palette* with the sheet is a failed screen.
-2. **The brand is the owner's:** «لایو شلم» / «SHELEM LIVE» with the owner's own logo art. Never
+2. **The brand is the owner's:** «توکر» / «TJOKER» with the owner's own logo art. Never
    «شلم رویال», never «سلطان شلم».
 3. **Backgrounds fit the screen** («فقط بکگراند را فیت تو اسکرین میتونی بکنی») — the ground is
    stretched to the stage, and **the sheet's own coordinate system is stretched with it**: a piece
@@ -125,8 +125,8 @@ plates on the matchmaking ring).
 
 ## 6. The screens, as the sheets show them
 
-**Gate** (`ui-g`): emerald damask page, the owner's logo, one gold ribbon «لایو شلم» +
-«SHELEM LIVE», the Google capsule, the guest link, corner brackets. Centred, never taller than
+**Gate** (`ui-g`): emerald damask page, the owner's logo, one gold ribbon «توکر» +
+«TJOKER», the Google capsule, the guest link, corner brackets. Centred, never taller than
 the screen.
 
 **Lobby** (sheet 8, `ui-h`, restyled to `Gemini_Generated_Image_gm1n3wgm1n3wgm1n (2).jpeg`): a navy

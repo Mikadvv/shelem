@@ -1329,7 +1329,7 @@ var SERVER_WHEEL_PRIZES = [
   { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10, color: "#145340" },
   { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3, color: "#785113" },
   { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20, color: "#0b4437" },
-  { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1, color: "#10625b" },
+  { id: "p6", label: "\u06F1 \u062A\u0648\u06A9\u0631", type: "USDT", value: 1, color: "#10625b" },
   { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30, color: "#5f3b0c" },
   { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50, color: "#845916" }
 ];
@@ -1350,7 +1350,7 @@ var DEFAULT_APP_CONFIG = {
     { id: "p3", label: "\u06F1\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 10, color: "#145340" },
     { id: "p4", label: "\u06F3 \u0631\u0648\u0632 VIP", type: "VIP_3D", value: 3, color: "#785113" },
     { id: "p5", label: "\u06F2\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 20, color: "#0b4437" },
-    { id: "p6", label: "\u06F1 \u062A\u062A\u0631", type: "USDT", value: 1, color: "#10625b" },
+    { id: "p6", label: "\u06F1 \u062A\u0648\u06A9\u0631", type: "USDT", value: 1, color: "#10625b" },
     { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30, color: "#5f3b0c" },
     { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50, color: "#845916" }
   ],
@@ -1409,14 +1409,14 @@ var SYSTEM_ACCOUNTS = /* @__PURE__ */ new Set([
   "SUPPORT_VAULT"
 ]);
 var SYSTEM_LABELS = {
-  TREASURY: "\u062E\u0632\u0627\u0646\u0647 \u0645\u0631\u06A9\u0632\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
+  TREASURY: "\u062E\u0632\u0627\u0646\u0647 \u0645\u0631\u06A9\u0632\u06CC \u062A\u0648\u06A9\u0631",
   TRON_BRIDGE: "\u067E\u0644 \u0634\u0628\u06A9\u0647 \u062A\u0631\u0648\u0646 (TRC-20)",
   LIQUIDITY_POOL: "\u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC \u062A\u0628\u062F\u06CC\u0644",
   MATCH_ESCROW: "\u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u06CC\u0632 \u0628\u0627\u0632\u06CC",
   P2P_ESCROW: "\u0635\u0646\u062F\u0648\u0642 \u0627\u0645\u0627\u0646\u062A \u0645\u0639\u0627\u0645\u0644\u0627\u062A P2P",
   LEAGUE_POOL: "\u0635\u0646\u062F\u0648\u0642 \u062C\u0648\u0627\u06CC\u0632 \u0644\u06CC\u06AF",
   FIAT_GATEWAY: "\u062F\u0631\u06AF\u0627\u0647 \u0628\u0627\u0646\u06A9\u06CC \u0634\u0627\u067E\u0631\u06A9",
-  MARKET_VAULT: "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u0631\u0648\u06CC\u0627\u0644 \u0634\u0644\u0645",
+  MARKET_VAULT: "\u0641\u0631\u0648\u0634\u06AF\u0627\u0647 \u062A\u0648\u06A9\u0631",
   SUPPORT_VAULT: "\u0648\u0627\u062D\u062F \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0648 \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A"
 };
 function makeWalletAddress(seed) {
@@ -1552,7 +1552,7 @@ function appendDoubleEntryTx(params) {
       if (sender.coins < totalDebit) throw new Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u0633\u06A9\u0647 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A.");
       sender.coins = Math.round((sender.coins - totalDebit) * 100) / 100;
     } else {
-      if (sender.usdt < totalDebit) throw new Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u062A\u0631 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A.");
+      if (sender.usdt < totalDebit) throw new Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u0648\u06A9\u0631 \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A.");
       sender.usdt = Math.round((sender.usdt - totalDebit) * 1e3) / 1e3;
     }
   }
@@ -2408,12 +2408,12 @@ async function startServer() {
         const coinsOut = Math.round(numAmount * RATE);
         appendDoubleEntryTx({
           type: "EXCHANGE_SWAP",
-          titleFa: `\u067E\u0631\u062F\u0627\u062E\u062A ${numAmount} \u062A\u062A\u0631 \u0628\u0631\u0627\u06CC \u062A\u0628\u062F\u06CC\u0644 \u0633\u06A9\u0647`,
+          titleFa: `\u067E\u0631\u062F\u0627\u062E\u062A ${numAmount} \u062A\u0648\u06A9\u0631 \u0628\u0631\u0627\u06CC \u062A\u0628\u062F\u06CC\u0644 \u0633\u06A9\u0647`,
           asset: "USDT",
           amount: numAmount,
           fromAccount: account.userId,
           toAccount: "LIQUIDITY_POOL",
-          note: `\u0646\u0631\u062E \u06F1 \u062A\u062A\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
+          note: `\u0646\u0631\u062E \u06F1 \u062A\u0648\u06A9\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
         });
         appendDoubleEntryTx({
           type: "EXCHANGE_SWAP",
@@ -2433,11 +2433,11 @@ async function startServer() {
           amount: numAmount,
           fromAccount: account.userId,
           toAccount: "LIQUIDITY_POOL",
-          note: `\u0646\u0631\u062E \u062A\u0633\u0648\u06CC\u0647 \u06F1 \u062A\u062A\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
+          note: `\u0646\u0631\u062E \u062A\u0633\u0648\u06CC\u0647 \u06F1 \u062A\u0648\u06A9\u0631 = ${RATE.toLocaleString("en-US")} \u0633\u06A9\u0647`
         });
         appendDoubleEntryTx({
           type: "EXCHANGE_SWAP",
-          titleFa: `\u062F\u0631\u06CC\u0627\u0641\u062A ${usdtOut} \u062A\u062A\u0631 \u0627\u0632 \u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC`,
+          titleFa: `\u062F\u0631\u06CC\u0627\u0641\u062A ${usdtOut} \u062A\u0648\u06A9\u0631 \u0627\u0632 \u0627\u0633\u062A\u062E\u0631 \u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC`,
           asset: "USDT",
           amount: usdtOut,
           fromAccount: "LIQUIDITY_POOL",
@@ -2503,7 +2503,7 @@ async function startServer() {
         return;
       }
       if (!Number.isFinite(numUsdt) || numUsdt <= 0 || numUsdt > 100) {
-        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0628\u0627\u06CC\u062F \u0628\u06CC\u0646 \u06F0.\u06F0\u06F1 \u062A\u0627 \u06F1\u06F0\u06F0 \u062A\u062A\u0631 \u0628\u0627\u0634\u062F." });
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0628\u0627\u06CC\u062F \u0628\u06CC\u0646 \u06F0.\u06F0\u06F1 \u062A\u0627 \u06F1\u06F0\u06F0 \u062A\u0648\u06A9\u0631 \u0628\u0627\u0634\u062F." });
         return;
       }
       if (db.usedCryptoTxIds.includes(cleanTx.toLowerCase())) {
@@ -2513,7 +2513,7 @@ async function startServer() {
       db.usedCryptoTxIds.push(cleanTx.toLowerCase());
       appendDoubleEntryTx({
         type: "DEPOSIT_USDT",
-        titleFa: "\u0648\u0627\u0631\u06CC\u0632 \u062A\u062A\u0631 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC (\u062A\u0627\u06CC\u06CC\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634)",
+        titleFa: "\u0648\u0627\u0631\u06CC\u0632 \u062A\u0648\u06A9\u0631 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC (\u062A\u0627\u06CC\u06CC\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634)",
         asset: "USDT",
         amount: numUsdt,
         fromAccount: "TRON_BRIDGE",
@@ -2609,7 +2609,7 @@ async function startServer() {
       const payAsset = currency === "USDT" ? "USDT" : "COINS";
       const cost = payAsset === "USDT" ? pkg.priceUsdt : pkg.priceCoins;
       if (payAsset === "USDT" && account.usdt < cost) {
-        res.status(400).json({ error: "\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u062A\u0631 \u0628\u0631\u0627\u06CC \u062E\u0631\u06CC\u062F \u0628\u0633\u062A\u0647 VIP \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
+        res.status(400).json({ error: "\u0645\u0648\u062C\u0648\u062F\u06CC \u062A\u0648\u06A9\u0631 \u0628\u0631\u0627\u06CC \u062E\u0631\u06CC\u062F \u0628\u0633\u062A\u0647 VIP \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A." });
         return;
       }
       if (payAsset === "COINS" && account.coins < cost) {
@@ -2862,7 +2862,7 @@ async function startServer() {
       if (normalizedSide === "SELL") {
         appendDoubleEntryTx({
           type: "P2P_TRADE",
-          titleFa: `\u0642\u0641\u0644 \u0627\u0645\u0627\u0646\u062A \u0622\u06AF\u0647\u06CC \u0641\u0631\u0648\u0634 P2P (${normalizedAmount} ${asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          titleFa: `\u0642\u0641\u0644 \u0627\u0645\u0627\u0646\u062A \u0622\u06AF\u0647\u06CC \u0641\u0631\u0648\u0634 P2P (${normalizedAmount} ${asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u0648\u06A9\u0631"})`,
           asset,
           amount: normalizedAmount,
           fromAccount: account.userId,
@@ -2917,7 +2917,7 @@ async function startServer() {
         const fromAcc = order.escrowed ? "P2P_ESCROW" : db.accounts[order.sellerUserId] ? order.sellerUserId : "MARKET_VAULT";
         appendDoubleEntryTx({
           type: "P2P_TRADE",
-          titleFa: `\u062E\u0631\u06CC\u062F P2P \u0627\u0632 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          titleFa: `\u062E\u0631\u06CC\u062F P2P \u0627\u0632 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u0648\u06A9\u0631"})`,
           asset: order.asset,
           amount: order.amount,
           fromAccount: fromAcc,
@@ -2928,7 +2928,7 @@ async function startServer() {
         const toAcc = db.accounts[order.sellerUserId] ? order.sellerUserId : "MARKET_VAULT";
         appendDoubleEntryTx({
           type: "P2P_TRADE",
-          titleFa: `\u0641\u0631\u0648\u0634 P2P \u0628\u0647 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+          titleFa: `\u0641\u0631\u0648\u0634 P2P \u0628\u0647 ${order.sellerName} (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u0648\u06A9\u0631"})`,
           asset: order.asset,
           amount: order.amount,
           fromAccount: buyer.userId,
@@ -2962,7 +2962,7 @@ async function startServer() {
     if (order.side === "SELL" && order.escrowed) {
       appendDoubleEntryTx({
         type: "P2P_TRADE",
-        titleFa: `\u0622\u0632\u0627\u062F\u0633\u0627\u0632\u06CC \u0627\u0645\u0627\u0646\u062A \u0644\u063A\u0648 \u0622\u06AF\u0647\u06CC P2P (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u062A\u0631"})`,
+        titleFa: `\u0622\u0632\u0627\u062F\u0633\u0627\u0632\u06CC \u0627\u0645\u0627\u0646\u062A \u0644\u063A\u0648 \u0622\u06AF\u0647\u06CC P2P (${order.amount} ${order.asset === "COINS" ? "\u0633\u06A9\u0647" : "\u062A\u0648\u06A9\u0631"})`,
         asset: order.asset,
         amount: order.amount,
         fromAccount: "P2P_ESCROW",
@@ -3175,14 +3175,14 @@ async function startServer() {
     if (authAccount) ensureAccountProgressDefaults(authAccount);
     const prizeMap = { weekly: 50, monthly: 100, seasonal: 200 };
     const titleMap = {
-      weekly: "\u0644\u06CC\u06AF \u0647\u0641\u062A\u06AF\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
-      monthly: "\u0644\u06CC\u06AF \u0645\u0627\u0647\u0627\u0646\u0647 \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645",
-      seasonal: "\u0644\u06CC\u06AF \u0641\u0635\u0644\u06CC \u0644\u0627\u06CC\u0648 \u0634\u0644\u0645"
+      weekly: "\u0644\u06CC\u06AF \u0647\u0641\u062A\u06AF\u06CC \u062A\u0648\u06A9\u0631",
+      monthly: "\u0644\u06CC\u06AF \u0645\u0627\u0647\u0627\u0646\u0647 \u062A\u0648\u06A9\u0631",
+      seasonal: "\u0644\u06CC\u06AF \u0641\u0635\u0644\u06CC \u062A\u0648\u06A9\u0631"
     };
     const subtitleMap = {
       weekly: "\u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0645\u062A\u06CC\u0627\u0632 \u0628\u0631\u062F \u0648 \u0628\u0627\u062E\u062A \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0637\u0648\u0644 \u0647\u0641\u062A\u0647",
       monthly: "\u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u062C\u0645\u0648\u0639 \u0627\u0645\u062A\u06CC\u0627\u0632 \u0631\u0633\u0645\u06CC \u062F\u0631 \u0637\u0648\u0644 \u0645\u0627\u0647 \u062C\u0627\u0631\u06CC",
-      seasonal: "\u0631\u0642\u0627\u0628\u062A \u0628\u0632\u0631\u06AF \u0641\u0635\u0644 \u0628\u0627 \u062C\u0627\u06CC\u0632\u0647 \u0627\u0635\u0644\u06CC \u06F2\u06F0\u06F0 \u062A\u062A\u0631"
+      seasonal: "\u0631\u0642\u0627\u0628\u062A \u0628\u0632\u0631\u06AF \u0641\u0635\u0644 \u0628\u0627 \u062C\u0627\u06CC\u0632\u0647 \u0627\u0635\u0644\u06CC \u06F2\u06F0\u06F0 \u062A\u0648\u06A9\u0631"
     };
     const secondsMap = {
       weekly: 3 * 86400 + 14 * 3600 + 27 * 60 + 45,
@@ -3238,7 +3238,7 @@ async function startServer() {
       announcement: {
         visible: true,
         title: "\u0627\u0637\u0644\u0627\u0639\u06CC\u0647 \u0634\u0631\u0648\u0639 \u0644\u06CC\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062C\u0627\u06CC\u0632\u0647\u200C\u062F\u0627\u0631",
-        body: "\u067E\u0633 \u0627\u0632 \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u06F1\u06F0,\u06F0\u06F0\u06F0 \u0646\u0635\u0628 \u0628\u0627\u0632\u06CC\u060C \u0644\u06CC\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062C\u0627\u06CC\u0632\u0647\u200C\u062F\u0627\u0631 (\u06F5\u06F0\u060C \u06F1\u06F0\u06F0 \u0648 \u06F2\u06F0\u06F0 \u062A\u062A\u0631) \u0634\u0631\u0648\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0647\u0645\u200C\u0627\u06A9\u0646\u0648\u0646 \u0628\u0627 \u0628\u0627\u0632\u06CC \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0648 \u0627\u0641\u0632\u0627\u06CC\u0634 \u0627\u0645\u062A\u06CC\u0627\u0632 \u062E\u0648\u062F \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0634\u0627\u0646\u0633\u200C\u062A\u0627\u0646 \u0631\u0627 \u0628\u0631\u0627\u06CC \u0628\u0631\u062F\u0646 \u062F\u0631 \u0644\u06CC\u06AF\u200C\u0647\u0627 \u0628\u0627\u0644\u0627 \u0628\u0628\u0631\u06CC\u062F."
+        body: "\u067E\u0633 \u0627\u0632 \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u06F1\u06F0,\u06F0\u06F0\u06F0 \u0646\u0635\u0628 \u0628\u0627\u0632\u06CC\u060C \u0644\u06CC\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062C\u0627\u06CC\u0632\u0647\u200C\u062F\u0627\u0631 (\u06F5\u06F0\u060C \u06F1\u06F0\u06F0 \u0648 \u06F2\u06F0\u06F0 \u062A\u0648\u06A9\u0631) \u0634\u0631\u0648\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0647\u0645\u200C\u0627\u06A9\u0646\u0648\u0646 \u0628\u0627 \u0628\u0627\u0632\u06CC \u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0648 \u0627\u0641\u0632\u0627\u06CC\u0634 \u0627\u0645\u062A\u06CC\u0627\u0632 \u062E\u0648\u062F \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0634\u0627\u0646\u0633\u200C\u062A\u0627\u0646 \u0631\u0627 \u0628\u0631\u0627\u06CC \u0628\u0631\u062F\u0646 \u062F\u0631 \u0644\u06CC\u06AF\u200C\u0647\u0627 \u0628\u0627\u0644\u0627 \u0628\u0628\u0631\u06CC\u062F."
       },
       milestone: {
         visible: true,
@@ -3279,8 +3279,8 @@ async function startServer() {
     res.json({
       schemaVersion: "1.0.0",
       updatedAt: Date.now(),
-      title: "\u0645\u0627\u0631\u06A9\u062A \u0648 \u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 / \u062A\u062A\u0631",
-      subtitle: `\u0647\u0631 ${COINS_PER_USDT.toLocaleString("en-US")} \u0633\u06A9\u0647 = \u06F1 \u062A\u062A\u0631 = ${TOMAN_PER_USDT.toLocaleString("en-US")} \u062A\u0648\u0645\u0627\u0646`,
+      title: "\u0645\u0627\u0631\u06A9\u062A \u0648 \u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 / \u062A\u0648\u06A9\u0631",
+      subtitle: `\u0647\u0631 ${COINS_PER_USDT.toLocaleString("en-US")} \u0633\u06A9\u0647 = \u06F1 \u062A\u0648\u06A9\u0631 = ${TOMAN_PER_USDT.toLocaleString("en-US")} \u062A\u0648\u0645\u0627\u0646`,
       defaultTab: "store",
       adRewardCoins: AD_REWARD_COINS,
       theme: {
@@ -3296,7 +3296,7 @@ async function startServer() {
       banner: {
         visible: true,
         badge: "\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0648\u06CC\u0698\u0647",
-        title: "\u0634\u0627\u0631\u0698 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0627 \u062F\u0631\u06AF\u0627\u0647 \u0634\u062A\u0627\u0628 \u06CC\u0627 \u062A\u062A\u0631 \u0628\u062F\u0648\u0646 \u06A9\u0627\u0631\u0645\u0632\u062F",
+        title: "\u0634\u0627\u0631\u0698 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0627 \u062F\u0631\u06AF\u0627\u0647 \u0634\u062A\u0627\u0628 \u06CC\u0627 \u062A\u0648\u06A9\u0631 \u0628\u062F\u0648\u0646 \u06A9\u0627\u0631\u0645\u0632\u062F",
         subtitle: "\u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0633\u06A9\u0647 \u0648 \u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0639\u06CC\u0646\u06A9 \u0632\u0646\u062F\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.",
         ctaLabel: "\u0634\u0627\u0631\u0698 \u0631\u06CC\u0627\u0644\u06CC \u0634\u062A\u0627\u0628",
         ctaAction: "FIAT"
@@ -3313,7 +3313,7 @@ async function startServer() {
           id: "coin_packs",
           visible: true,
           order: 3,
-          title: "\u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 \u0648 \u062A\u062A\u0631 (\u0646\u0631\u062E \u0631\u0633\u0645\u06CC)"
+          title: "\u062E\u0631\u06CC\u062F \u0633\u06A9\u0647 \u0648 \u062A\u0648\u06A9\u0631 (\u0646\u0631\u062E \u0631\u0633\u0645\u06CC)"
         },
         {
           id: "ar_preview",
@@ -3406,7 +3406,7 @@ async function startServer() {
       if (safeUsdt > 0) {
         appendDoubleEntryTx({
           type: "LEAGUE_PRIZE",
-          titleFa: "\u067E\u0627\u062F\u0627\u0634 \u062A\u062A\u0631\u06CC \u0631\u062A\u0628\u0647\u200C\u0628\u0646\u062F\u06CC \u0644\u06CC\u06AF \u0642\u0647\u0631\u0645\u0627\u0646\u0627\u0646",
+          titleFa: "\u067E\u0627\u062F\u0627\u0634 \u062A\u0648\u06A9\u0631\u06CC \u0631\u062A\u0628\u0647\u200C\u0628\u0646\u062F\u06CC \u0644\u06CC\u06AF \u0642\u0647\u0631\u0645\u0627\u0646\u0627\u0646",
           asset: "USDT",
           amount: safeUsdt,
           fromAccount: "LEAGUE_POOL",
@@ -3564,17 +3564,17 @@ async function startServer() {
         return;
       }
       if (currencyMode === "USDT" && cleanUsdt <= 0) {
-        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0631\u0648\u062F\u06CC \u062A\u062A\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
+        res.status(400).json({ error: "\u0645\u0628\u0644\u063A \u0648\u0631\u0648\u062F\u06CC \u062A\u0648\u06A9\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
         return;
       }
       if (currencyMode === "EITHER" && (cleanCoins <= 0 || cleanUsdt <= 0)) {
-        res.status(400).json({ error: "\u062F\u0631 \u062D\u0627\u0644\u062A \u0645\u0639\u0627\u062F\u0644 \u0647\u0631 \u062F\u0648 \u0645\u0628\u0644\u063A \u0633\u06A9\u0647 \u0648 \u062A\u062A\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
+        res.status(400).json({ error: "\u062F\u0631 \u062D\u0627\u0644\u062A \u0645\u0639\u0627\u062F\u0644 \u0647\u0631 \u062F\u0648 \u0645\u0628\u0644\u063A \u0633\u06A9\u0647 \u0648 \u062A\u0648\u06A9\u0631 \u0628\u0627\u06CC\u062F \u0628\u06CC\u0634\u062A\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0628\u0627\u0634\u062F." });
         return;
       }
       if (useAntiCheat) {
         if (account.usdt < ANTI_CHEAT_FEE) {
           res.status(400).json({
-            error: "\u0628\u0631\u0627\u06CC \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A \u0648 \u0630\u062E\u06CC\u0631\u0647 \u0641\u06CC\u0644\u0645 \u0628\u0627\u0632\u06CC \u062D\u062F\u0627\u0642\u0644 \u06F1 \u062A\u062A\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC \u0644\u0627\u0632\u0645 \u0627\u0633\u062A."
+            error: "\u0628\u0631\u0627\u06CC \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A \u0648 \u0630\u062E\u06CC\u0631\u0647 \u0641\u06CC\u0644\u0645 \u0628\u0627\u0632\u06CC \u062D\u062F\u0627\u0642\u0644 \u06F1 \u062A\u0648\u06A9\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC \u0644\u0627\u0632\u0645 \u0627\u0633\u062A."
           });
           return;
         }
@@ -6566,7 +6566,7 @@ async function startServer() {
     res.status(500).json({ error: "\u062E\u0637\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0633\u0631\u0648\u0631. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
   });
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Shelem Live server running on http://0.0.0.0:${PORT}`);
+    console.log(`Tjoker server running on http://0.0.0.0:${PORT}`);
     log.log("dev", "server_started", {
       port: PORT,
       channels: log.config.channels,

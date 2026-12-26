@@ -1,4 +1,4 @@
-# لایو شلم — design contract (the two sheets)
+# توکر — design contract (the two sheets)
 
 > **SUPERSEDED.** The binding contract is now [`docs/LIVE-PLAYBOOK.md`](LIVE-PLAYBOOK.md): the
 > owner handed over a later, richer set of sheets (`Gemini_Generated_Image (1)…(10).png`) and the
@@ -83,7 +83,7 @@ tray      : gold wooden tray (sheet A bottom right) for grouped controls
 
 **Gate** (`home.html`, logged out): emerald page, 4 corner flourishes pinned to the frame,
 one central **hero card** — logo plate (brand mark in a gold-rimmed medallion plate),
-one gold **ribbon** with «لایو شلم» + «SHELEM LIVE» under it, then the team capsule
+one gold **ribbon** with «توکر» + «TJOKER» under it, then the team capsule
 (ورود با حساب گوگل, white pill from sheet A, filled), a divider, then two short links.
 The gate must be **centred vertically and not taller than the viewport**; no dead space.
 
@@ -97,7 +97,7 @@ The gate must be **centred vertically and not taller than the viewport**; no dea
    plus the tab bar «کیف پول / مارکت / فریمیوم / حساب» drawn as a gold tray.
 
 **Table** (`table.html`): emerald page + gold frame; inset felt well with a 1px gold line,
-corner flourishes, centre rosette and a small «لایو شلم» pin; four seats as round LIVE
+corner flourishes, centre rosette and a small «توکر» pin; four seats as round LIVE
 avatar frames with name plates, one octagonal for the dealer/opposite seat; kitty as a
 small card stack under a «حاکم» medallion; hand as a fanned row of cards with lift on
 hover/selection; bid/result drawn inside a `plaque` panel with `capsule` buttons.

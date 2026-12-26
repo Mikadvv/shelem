@@ -46,14 +46,14 @@ function buildFallbackSduiConfig(period: LeaguePeriod, user: UserProfile): Serve
       : user.leaguePointsSeasonal ?? 0;
 
   const titleMap: Record<LeaguePeriod, string> = {
-    weekly: 'لیگ هفتگی لایو شلم',
-    monthly: 'لیگ ماهانه لایو شلم',
-    seasonal: 'لیگ فصلی لایو شلم',
+    weekly: 'لیگ هفتگی توکر',
+    monthly: 'لیگ ماهانه توکر',
+    seasonal: 'لیگ فصلی توکر',
   };
   const subtitleMap: Record<LeaguePeriod, string> = {
     weekly: 'امتیاز برد و باخت در میزهای رسمی طول هفته',
     monthly: 'مجموع امتیاز رسمی در طول ماه جاری',
-    seasonal: 'رقابت بزرگ فصل با جایزه اصلی ۲۰۰ تتر',
+    seasonal: 'رقابت بزرگ فصل با جایزه اصلی ۲۰۰ توکر',
   };
   const secondsMap: Record<LeaguePeriod, number> = {
     weekly: 3 * 86400 + 14 * 3600 + 27 * 60 + 45,
@@ -78,7 +78,7 @@ function buildFallbackSduiConfig(period: LeaguePeriod, user: UserProfile): Serve
     announcement: {
       visible: true,
       title: 'اطلاعیه شروع لیگ‌های واقعی جایزه‌دار',
-      body: 'پس از رسیدن به ۱۰,۰۰۰ نصب بازی، لیگ‌های واقعی جایزه‌دار (۵۰، ۱۰۰ و ۲۰۰ تتر) شروع می‌شوند. هم‌اکنون با افزایش امتیاز در میزهای رسمی می‌توانید شانس خود را برای بردن در لیگ‌ها بالا ببرید.',
+      body: 'پس از رسیدن به ۱۰,۰۰۰ نصب بازی، لیگ‌های واقعی جایزه‌دار (۵۰، ۱۰۰ و ۲۰۰ توکر) شروع می‌شوند. هم‌اکنون با افزایش امتیاز در میزهای رسمی می‌توانید شانس خود را برای بردن در لیگ‌ها بالا ببرید.',
     },
     milestone: {
       visible: true,
@@ -304,7 +304,7 @@ export function LeaguesScreen({
                   >
                     <div className="text-xs font-extrabold">{tab.label}</div>
                     <div className="text-[10px] text-[#2dd4bf] font-bold tabular-nums">
-                      {toFa(tab.prizeUsdt)} تتر
+                      {toFa(tab.prizeUsdt)} توکر
                     </div>
                   </button>
                 );
@@ -325,7 +325,7 @@ export function LeaguesScreen({
             <div className="rounded-xl bg-black/30 border border-[#f5d87d]/35 px-3 py-2 flex items-center justify-between">
               <span className="text-xs text-[#fff3c4]/90">جایزه اصلی این دوره (پس از ۱۰,۰۰۰ نصب):</span>
               <span className="text-base font-black text-[#2dd4bf] tabular-nums">
-                {formatUsdt(config.prizeUsdt)} ₮
+                {formatUsdt(config.prizeUsdt)} توکر
               </span>
             </div>
 
@@ -399,7 +399,7 @@ export function LeaguesScreen({
               </div>
             </div>
             <div className="text-[10px] text-[#d9c79b]/75 text-center">
-              مبتدی (۱/۳) · برنز (۲/۶) · نقره‌ای (۳/۹) · طلایی (۴/۱۲) · VIP تتر (۵/۱۵)
+              مبتدی (۱/۳) · برنز (۲/۶) · نقره‌ای (۳/۹) · طلایی (۴/۱۲) · VIP توکر (۵/۱۵)
             </div>
           </section>
         );
@@ -460,7 +460,7 @@ export function LeaguesScreen({
                           : `/assets/av-${(idx % 3) + 1}.jpg`,
                         level: entry.isMe ? user.level : 5 + (6 - idx) * 2,
                         isVip: entry.isVip,
-                        vipTierTitle: entry.isVip ? 'مدعی لیگ لایو شلم' : 'بازیکن لیگ',
+                        vipTierTitle: entry.isVip ? 'مدعی لیگ توکر' : 'بازیکن لیگ',
                         phoneVerified: true,
                         gamesPlayed: entry.isMe ? user.gamesPlayed : 80 + (6 - idx) * 18,
                         wins: entry.isMe
@@ -494,7 +494,7 @@ export function LeaguesScreen({
                       <div className="font-extrabold">{toFa(entry.points.toLocaleString('en-US'))} امتیاز</div>
                       {entry.prizeUsdt > 0 && (
                         <div className="text-[11px] font-bold text-[#2dd4bf]">
-                          {formatUsdt(entry.prizeUsdt)} ₮
+                          {formatUsdt(entry.prizeUsdt)} توکر
                         </div>
                       )}
                     </div>
@@ -524,7 +524,7 @@ export function LeaguesScreen({
               <ChevronRight className="w-4 h-4" />
             </button>
           )}
-          <h1 className="text-lg font-extrabold text-[#f5d87d]">لیگ‌های لایو شلم</h1>
+          <h1 className="text-lg font-extrabold text-[#f5d87d]">لیگ‌های توکر</h1>
         </div>
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#06221b] border border-[#f5d87d]/35 text-xs font-bold text-[#f5d87d] tabular-nums">
           <Trophy className="w-3.5 h-3.5" />
@@ -564,9 +564,9 @@ export function LeaguesScreen({
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="royal-emerald-panel rounded-xl p-3">
-                <div className="text-[10px] text-[#d9c79b]">جایزه تتر</div>
+                <div className="text-[10px] text-[#d9c79b]">جایزه توکر</div>
                 <div className="text-base font-black text-[#2dd4bf] mt-0.5 tabular-nums">
-                  +{formatUsdt(Math.min(50, config.prizeUsdt))} ₮
+                  +{formatUsdt(Math.min(50, config.prizeUsdt))} توکر
                 </div>
               </div>
               <div className="royal-emerald-panel rounded-xl p-3">

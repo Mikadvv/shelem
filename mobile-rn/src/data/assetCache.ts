@@ -105,7 +105,7 @@ async function fetchAssetManifest(): Promise<ManifestFile[]> {
 
 /**
  * Web variant: downloads the artwork pack into the browser Cache Storage
- * (`shelem-assets-v1`, the same cache the service worker reads) so the boot
+ * (`shelem-assets-v2`, the same cache the service worker reads) so the boot
  * screen can show real progress and later games open instantly.
  */
 async function downloadMissingAssetsWeb(opts: {
@@ -136,7 +136,7 @@ async function downloadMissingAssetsWeb(opts: {
 
   let cache: Awaited<ReturnType<typeof cacheStore.open>>;
   try {
-    cache = await cacheStore.open('shelem-assets-v1');
+    cache = await cacheStore.open('shelem-assets-v2');
   } catch {
     return empty;
   }

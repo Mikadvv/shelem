@@ -464,9 +464,9 @@ export function FriendsScreen({
 
   const handleShareInvite = (contactName: string) => {
     const link = generateInviteLink(user.referralCode || user.id);
-    const msg = `سلام ${contactName}! من در حال بازی شلم آنلاین در لایو شلم هستم. با این لینک وارد شو تا ۱۵۰ سکه هدیه دعوت فعال شود:\n${link}`;
+    const msg = `سلام ${contactName}! من در حال بازی شلم آنلاین در توکر هستم. با این لینک وارد شو تا ۱۵۰ سکه هدیه دعوت فعال شود:\n${link}`;
     if (navigator.share) {
-      navigator.share({ title: 'دعوت به بازی لایو شلم', text: msg, url: link }).catch(() => {});
+      navigator.share({ title: 'دعوت به بازی توکر', text: msg, url: link }).catch(() => {});
     } else {
       navigator.clipboard?.writeText(msg).catch(() => {});
       setToastMsg(`لینک و متن پیامک دعوت به ${contactName} کپی شد!`);

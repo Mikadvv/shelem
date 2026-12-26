@@ -4615,7 +4615,7 @@ body {
 /* Strict Portrait display lock: prompts user if tilted into landscape */
 @media screen and (orientation: landscape) and (max-height: 520px) {
   body::before {
-    content: "بازی لایو شلم برای نمایش عمودی (Portrait) طراحی شده است. لطفاً گوشی خود را به حالت عمودی بازگردانید.";
+    content: "بازی توکر برای نمایش عمودی (Portrait) طراحی شده است. لطفاً گوشی خود را به حالت عمودی بازگردانید.";
     position: fixed;
     inset: 0;
     z-index: 999999;

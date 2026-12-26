@@ -222,7 +222,7 @@ export function LeaguesScreen({
         </View>
 
         <View style={styles.prizeStrip}>
-          <Text style={styles.prizeStripVal}>{formatUsdt(prizeUsdt)} ₮</Text>
+          <Text style={styles.prizeStripVal}>{formatUsdt(prizeUsdt)} توکر</Text>
           <Text style={styles.prizeStripLabel}>{t("kyk1ukm")}</Text>
         </View>
       </View>
@@ -301,7 +301,7 @@ export function LeaguesScreen({
             alignItems: 'flex-start'
           }}>
                   <Text style={styles.lbPts}>{toFa(pts.toLocaleString('en-US'))}{t("k1nl0we8")}</Text>
-                  {row.prizeUsdt && row.prizeUsdt > 0 ? <Text style={styles.lbPrize}>{formatUsdt(row.prizeUsdt)} ₮</Text> : null}
+                  {row.prizeUsdt && row.prizeUsdt > 0 ? <Text style={styles.lbPrize}>{formatUsdt(row.prizeUsdt)} توکر</Text> : null}
                 </View>
 
                 <View style={styles.lbPlayer}>

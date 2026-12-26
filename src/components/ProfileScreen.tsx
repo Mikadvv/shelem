@@ -285,7 +285,7 @@ export function ProfileScreen({
         <div className="pf-stage">
           {/* 1. PERSONAL HERO CARD (No extra inner background, no LIVE label, safe from frame/Tazhib) */}
           <section className="pf-card fr-hero">
-            <span className="pf-herotab">لایو شلم - Shelem Live</span>
+            <span className="pf-herotab">توکر - Tjoker</span>
 
             <div className="pf-hero-row">
               {/* Identity Column (Right in RTL) */}
@@ -387,7 +387,7 @@ export function ProfileScreen({
               >
                 <span className="pf-bar-val">
                   <b>{formatUsdt(user.usdt)}</b>
-                  <em className="usdt">USDT</em>
+                  <em className="usdt">TJOKER</em>
                 </span>
               </button>
 
@@ -417,7 +417,7 @@ export function ProfileScreen({
                 onClick={() => onOpenWallet('exchange')}
                 className="pf-btn pf-bswap"
               >
-                خرید و فروش تتر
+                خرید و فروش توکر
               </button>
             </div>
           </section>
@@ -611,7 +611,7 @@ export function ProfileScreen({
                           <div className="pf-hnum tabular-nums">
                             <b>
                               {item.potDelta >= 0 ? '+' : ''}
-                              {item.currency === 'USDT' ? `${formatUsdt(item.potDelta)} ₮` : formatCoins(item.potDelta)}
+                              {item.currency === 'USDT' ? `${formatUsdt(item.potDelta)} توکر` : formatCoins(item.potDelta)}
                             </b>
                             <span>
                               {num(item.myScore)} - {num(item.opponentScore)}
@@ -666,7 +666,7 @@ export function ProfileScreen({
                             : 'bg-black/20 border-white/10 text-[#d9c79b]/70'
                         }`}
                       >
-                        {mode === 'ALL' ? 'همه' : mode === 'COINS' ? 'سکه' : 'تتر'}
+                        {mode === 'ALL' ? 'همه' : mode === 'COINS' ? 'سکه' : 'توکر'}
                       </button>
                     ))}
                   </div>
@@ -783,7 +783,7 @@ export function ProfileScreen({
                               >
                                 {isCredit ? '+' : ''}
                                 {entry.currency === 'USDT'
-                                  ? `${formatUsdt(entry.amountDelta)} ₮`
+                                  ? `${formatUsdt(entry.amountDelta)} توکر`
                                   : formatCoins(entry.amountDelta)}
                               </div>
                               <button

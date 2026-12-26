@@ -1,6 +1,6 @@
 {
-  "name": "Shelem Live — لایو شلم",
-  "description": "بازی آنلاین ۴ نفره شلم رویال با دوربین زنده، آنتی‌چیت هوشمند، لیگ تتر و مارکت سکه",
+  "name": "Tjoker — توکر",
+  "description": "بازی آنلاین ۴ نفره حکم و شلم با دوربین زنده، آنتی‌چیت هوشمند، لیگ توکر و مارکت سکه",
   "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

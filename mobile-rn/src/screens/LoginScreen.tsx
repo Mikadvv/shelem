@@ -65,7 +65,9 @@ export function LoginScreen({
   // Foreground item width scale: clamps cleanly inside viewport width so g-cast/g-logo/g-panel never clip or distort
   const uiScaleW = Math.min(bgFrameW, W / 0.88);
   const logoW = uiScaleW * 0.771605;
-  const logoH = logoW * (374 / 500);
+  const logoH = logoW * (600 / 747);
+  // Tjoker lockup per language (fa/ar share the Persian lockup, en has its own ribbon)
+  const logoAsset = lang === 'en' ? '/ui-g/g-logo-en.png' : lang === 'ar' ? '/ui-g/g-logo-ar.png' : '/ui-g/g-logo.png';
   const castW = uiScaleW * 0.851852;
   const castH = castW * (237 / 552);
   const panelW = uiScaleW * 0.785;
@@ -170,9 +172,9 @@ export function LoginScreen({
       height: bgFrameH
     }]} resizeMode="cover" />
 
-      {/* Brand logo (.gate-logo, true 500x374 aspect ratio) */}
+      {/* Brand logo (Tjoker lockup, 747x600) */}
       <Image source={{
-      uri: uiAsset('/ui-g/g-logo.png'),
+      uri: uiAsset(logoAsset),
       cache: 'force-cache'
     }} style={[styles.abs, {
       left: (W - logoW) / 2,

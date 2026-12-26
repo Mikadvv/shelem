@@ -163,9 +163,12 @@ export function WalletModal({
           <View style={styles.balStrip}>
             <View style={styles.balBox}>
               <Text style={styles.balLabel}>{t("k1tjse63")}</Text>
-              <Text style={[styles.balNum, {
-              color: '#2dd4bf'
-            }]}>{formatUsdt(user.usdt)} ₮</Text>
+              <View style={styles.balNumRow}>
+                <Image source={{ uri: uiAsset('/brand/tjoker-coin.png'), cache: 'force-cache' }} style={styles.balCoinIcon} resizeMode="contain" />
+                <Text style={[styles.balNum, {
+                color: '#2dd4bf'
+              }]}>{formatUsdt(user.usdt)}</Text>
+              </View>
             </View>
             <View style={styles.balBox}>
               <Text style={styles.balLabel}>{t("kva3vpx")}</Text>
@@ -248,7 +251,7 @@ export function WalletModal({
                   <Text style={styles.fieldLabel}>{t("k1hfj824")}</Text>
                   <TextInput value={coinsToSell} onChangeText={setCoinsToSell} keyboardType="numeric" style={styles.input} textAlign="center" />
                   <TouchableOpacity disabled={busy || Boolean(user.isGuest)} style={[styles.emeraldBtn, (busy || user.isGuest) && styles.disabled]} onPress={() => void runExchange('COINS_TO_USDT')}>
-                    <Text style={styles.emeraldBtnText}>{t("k1sgnxs3")}{formatUsdt(Math.max(0, (Number(coinsToSell) || 0) / COINS_PER_USDT))} ₮
+                    <Text style={styles.emeraldBtnText}>{t("k1sgnxs3")}{formatUsdt(Math.max(0, (Number(coinsToSell) || 0) / COINS_PER_USDT))} توکر
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1281,6 +1284,17 @@ const styles = StyleSheet.create({
     color: '#f5d87d',
     fontSize: 15,
     fontWeight: '900',
+    marginTop: 2
+  },
+  balNumRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5
+  },
+  balCoinIcon: {
+    width: 18,
+    height: 18,
     marginTop: 2
   },
   tabRow: {

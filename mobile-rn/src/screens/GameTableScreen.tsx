@@ -2640,7 +2640,7 @@ export function GameTableScreen({
               color: '#e2f1e6',
               fontSize: Math.max(7.8, W * 0.022)
             }]} numberOfLines={1}>
-                {formatUsdt(user.usdt)} ₮
+                {formatUsdt(user.usdt)}
               </Text>
             </ImageBackground>
             <ImageBackground source={stableImageSource(uiAsset('/ui-miz/mz-chip-gold.png'))} style={{

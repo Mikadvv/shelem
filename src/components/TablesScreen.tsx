@@ -28,7 +28,7 @@ interface TablesScreenProps {
   onBack: () => void;
 }
 
-const ROW_BADGES = ['مبتدی', 'برنز', 'نقره‌ای', 'طلایی', 'VIP تتر'];
+const ROW_BADGES = ['مبتدی', 'برنز', 'نقره‌ای', 'طلایی', 'VIP توکر'];
 
 function getRowSpriteClass(tier: TableTier, idx: number): string {
   if (tier.currency === 'USDT') return 's-row3';
@@ -203,7 +203,7 @@ export function TablesScreen({
       return;
     }
     if (tier.currency === 'USDT' && user.usdt < tier.entryFee) {
-      showToast(`برای ورود به ${tier.title} به ${formatUsdt(tier.entryFee)} تتر نیاز دارید.`);
+      showToast(`برای ورود به ${tier.title} به ${formatUsdt(tier.entryFee)} توکر نیاز دارید.`);
       return;
     }
     onSelectTable(tier);
@@ -261,7 +261,7 @@ export function TablesScreen({
       return;
     }
     if (customAntiCheat && user.usdt < 1) {
-      showToast('برای فعال‌سازی آنتی‌چیت میز حداقل ۱ تتر (USDT) موجودی لازم است.');
+      showToast('برای فعال‌سازی آنتی‌چیت میز حداقل ۱ توکر (TJOKER) موجودی لازم است.');
       return;
     }
     if (customCurrencyMode === 'COINS' && user.coins < customEntryCoins) {
@@ -269,7 +269,7 @@ export function TablesScreen({
       return;
     }
     if (customCurrencyMode === 'USDT' && user.usdt < customEntryUsdt) {
-      showToast(`موجودی تتر شما (${formatUsdt(user.usdt)}) برای ساخت این میز کافی نیست.`);
+      showToast(`موجودی توکر شما (${formatUsdt(user.usdt)}) برای ساخت این میز کافی نیست.`);
       return;
     }
     if (
@@ -277,7 +277,7 @@ export function TablesScreen({
       user.coins < customEntryCoins &&
       user.usdt < customEntryUsdt
     ) {
-      showToast('برای ورود به میز، موجودی سکه یا تتر معادل لازم را ندارید.');
+      showToast('برای ورود به میز، موجودی سکه یا توکر معادل لازم را ندارید.');
       return;
     }
 
@@ -307,7 +307,7 @@ export function TablesScreen({
       playUiTone('win', soundEnabled);
       showToast(
         `میز ${customIsPublic ? 'عمومی' : 'خصوصی'} با کد ${res.table.inviteCode} ساخته شد${
-          customAntiCheat ? ' (۱ تتر کارمزد آنتی‌چیت ثبت شد)' : ''
+          customAntiCheat ? ' (۱ توکر کارمزد آنتی‌چیت ثبت شد)' : ''
         }.`
       );
     } catch (err) {
@@ -368,7 +368,7 @@ export function TablesScreen({
               className="s-mz-chip usdt"
               aria-label={s.nav.usdtBalanceAria}
             >
-              <b>{num(user.usdt.toFixed(2))} ₮</b>
+              <b>{num(user.usdt.toFixed(2))} توکر</b>
             </button>
           </div>
         )}
@@ -612,7 +612,7 @@ export function TablesScreen({
                     const isUsdt = srv.currencyMode === 'USDT';
                     const feeLabel =
                       srv.currencyMode === 'EITHER'
-                        ? `${num(srv.entryCoins)} ${s.common.coin} / ${num(srv.entryUsdt.toFixed(2))} ₮`
+                        ? `${num(srv.entryCoins)} ${s.common.coin} / ${num(srv.entryUsdt.toFixed(2))} توکر`
                         : isUsdt
                         ? `${num(srv.entryUsdt.toFixed(2))} ${s.common.usdt}`
                         : `${num(srv.entryCoins)} ${s.common.coin}`;
@@ -849,9 +849,9 @@ export function TablesScreen({
                 onChange={(e) => setCustomCurrencyMode(e.target.value as TableCurrencyMode)}
                 className="w-full bg-[#041412] border border-[#d4af37]/35 rounded-lg px-2 py-1.5 text-xs text-white"
               >
-                <option value="EITHER">اختیاری (سکه یا معادل تتر)</option>
+                <option value="EITHER">اختیاری (سکه یا معادل توکر)</option>
                 <option value="COINS">فقط سکه (کارمزد ۱۰٪ / ۱٪ VIP)</option>
-                <option value="USDT">فقط تتر (USDT · کارمزد ۱۰٪ / ۱٪ VIP)</option>
+                <option value="USDT">فقط توکر (TJOKER · کارمزد ۱۰٪ / ۱٪ VIP)</option>
               </select>
             </div>
 
@@ -874,7 +874,7 @@ export function TablesScreen({
               {(customCurrencyMode === 'USDT' || customCurrencyMode === 'EITHER') && (
                 <div className={customCurrencyMode === 'USDT' ? 'col-span-2' : ''}>
                   <label className="text-[10px] text-[#a9c2dc] block mb-1">
-                    {customCurrencyMode === 'EITHER' ? 'یا معادل تتر (USDT)' : 'مقدار ورودی تتر (USDT)'}
+                    {customCurrencyMode === 'EITHER' ? 'یا معادل توکر (TJOKER)' : 'مقدار ورودی توکر (TJOKER)'}
                   </label>
                   <input
                     type="number"
@@ -915,7 +915,7 @@ export function TablesScreen({
                   className="rounded accent-emerald-500"
                 />
                 <ShieldCheck className="w-3.5 h-3.5 text-[#2dd4bf] shrink-0" />
-                <span>فعال‌سازی آنتی‌چیت میز (+۱ تتر کارمزد)</span>
+                <span>فعال‌سازی آنتی‌چیت میز (+۱ توکر کارمزد)</span>
               </label>
               <p className="text-[10px] text-[#a9c2dc] leading-relaxed">
                 فیلم بازی ذخیره و گزارش تقلب فعال می‌شود؛ در صورت تقلب، متخلف بن و ۲۵٪ پات برای پشتیبانی کسر و ۷۵٪ بین دو بازیکن غیرمتقلب تقسیم می‌گردد.
@@ -949,7 +949,7 @@ export function TablesScreen({
               </button>
             </div>
             <p className="text-xs text-[#d9c79b]">
-              میز «{pendingCurrencyTier.title}» هر دو ارز سکه و تتر را می‌پذیرد. مایلید با کدام وارد شوید؟
+              میز «{pendingCurrencyTier.title}» هر دو ارز سکه و توکر را می‌پذیرد. مایلید با کدام وارد شوید؟
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -985,7 +985,7 @@ export function TablesScreen({
                 onClick={() => {
                   const fee = pendingCurrencyTier.equivalentUsdt ?? 1;
                   if (user.usdt < fee) {
-                    showToast(`موجودی تتر کافی نیست (نیاز: ${formatUsdt(fee)} تتر).`);
+                    showToast(`موجودی توکر کافی نیست (نیاز: ${formatUsdt(fee)} توکر).`);
                     return;
                   }
                   const chosen: TableTier = {
@@ -999,9 +999,9 @@ export function TablesScreen({
                 }}
                 className="py-2.5 px-3 rounded-xl royal-btn-emerald text-xs font-extrabold text-white flex flex-col items-center gap-0.5 cursor-pointer"
               >
-                <span>ورود با تتر (USDT)</span>
+                <span>ورود با توکر (TJOKER)</span>
                 <span className="text-[11px]">
-                  {formatUsdt(pendingCurrencyTier.equivalentUsdt ?? 1)} ₮
+                  {formatUsdt(pendingCurrencyTier.equivalentUsdt ?? 1)} توکر
                 </span>
               </button>
             </div>

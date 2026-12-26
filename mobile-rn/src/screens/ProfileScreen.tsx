@@ -327,7 +327,7 @@ export function ProfileScreen({
               uri: uiAsset('/ui-p/pf-bar-usdt.png'),
               cache: 'force-cache'
             }} style={styles.barBg} resizeMode="stretch">
-                <Text style={styles.barVal}>{formatUsdt(user.usdt)} USDT</Text>
+                <Text style={styles.barVal}>{formatUsdt(user.usdt)} توکر</Text>
               </ImageBackground>
             </TouchableOpacity>
             <TouchableOpacity style={styles.barWrap} onPress={() => onOpenWallet('exchange')}>
@@ -512,7 +512,7 @@ export function ProfileScreen({
               color: tx.direction === 'IN' ? '#6ee7b7' : '#f87171'
             }]}>
                       {tx.direction === 'IN' ? '+' : '-'}
-                      {tx.currency === 'USDT' ? `${formatUsdt(tx.amountDelta)} ₮` : t("k199eqa9", {
+                      {tx.currency === 'USDT' ? `${formatUsdt(tx.amountDelta)} توکر` : t("k199eqa9", {
                 a0: formatCoins(tx.amountDelta)
               })}
                     </Text>

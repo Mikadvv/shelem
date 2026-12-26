@@ -104,7 +104,7 @@ export function BrandLogo({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
     <div className={`relative shrink-0 rounded-full border-2 border-[#d4af37]/80 bg-[#06221b] p-0.5 shadow-lg ${dim}`}>
       <ResilientImg
         src="/assets/gem/brand-mark.png"
-        alt="لایو شلم"
+        alt="توکر"
         className="w-full h-full object-cover rounded-full"
         fallback={<Crown className="w-1/2 h-1/2 text-[#f5d87d]" />}
       />

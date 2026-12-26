@@ -157,7 +157,7 @@ export function WalletModal({
     try {
       await onVerifyCryptoDeposit(cleanHash, cryptoUsdtAmount);
       playUiTone('win', soundEnabled);
-      setFeedback(`تراکنش تایید شد! ${formatUsdt(cryptoUsdtAmount)} تتر در دفتر کل سرور به کیف پول شما واریز شد.`);
+      setFeedback(`تراکنش تایید شد! ${formatUsdt(cryptoUsdtAmount)} توکر در دفتر کل سرور به کیف پول شما واریز شد.`);
       setTxHashInput('');
     } catch (err) {
       setFeedback(null);
@@ -225,9 +225,9 @@ export function WalletModal({
               </div>
             </div>
             <div className="royal-emerald-panel rounded-xl p-3">
-              <div className="text-[11px] text-[#d9c79b]/75">موجودی تتر</div>
+              <div className="text-[11px] text-[#d9c79b]/75">موجودی توکر</div>
               <div className="text-sm font-extrabold text-[#2dd4bf] mt-1 tabular-nums">
-                {formatUsdt(user.usdt)} ₮
+                {formatUsdt(user.usdt)} توکر
               </div>
             </div>
           </div>
@@ -236,7 +236,7 @@ export function WalletModal({
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#041812] border border-[#d4af37]/25">
             {[
               { id: 'fiat' as const, label: 'خرید شتاب' },
-              { id: 'deposit' as const, label: 'واریز تتر' },
+              { id: 'deposit' as const, label: 'واریز توکر' },
               { id: 'exchange' as const, label: 'تبدیل' },
               { id: 'transfer' as const, label: 'انتقال' },
             ].map((item) => (
@@ -373,7 +373,7 @@ export function WalletModal({
                 <span className="text-[11px] text-[#d9c79b]">
                   آدرس واریز رسمی شبکه <b className="text-[#2dd4bf]">TRON (TRC-20)</b>
                 </span>
-                <span className="text-[10px] text-amber-300 font-bold">کارمزد ۱ تتر</span>
+                <span className="text-[10px] text-amber-300 font-bold">کارمزد ۱ توکر</span>
               </div>
 
               {/* Offline Local QR Code Container (zero external API leak) */}
@@ -402,7 +402,7 @@ export function WalletModal({
                 <div className="text-[11px] font-bold text-[#f5eedc]">ثبت شناسه تراکنش (TXID):</div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[10px] text-[#d9c79b] block mb-1">مبلغ واریزی (تتر):</label>
+                    <label className="text-[10px] text-[#d9c79b] block mb-1">مبلغ واریزی (توکر):</label>
                     <input
                       type="number"
                       min={1}
@@ -458,9 +458,9 @@ export function WalletModal({
             <div className="space-y-3">
               <div className="rounded-xl border border-[#d4af37]/25 bg-[#07211b] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-[#f5eedc]">خرید سکه با تتر</span>
+                  <span className="font-bold text-[#f5eedc]">خرید سکه با توکر</span>
                   <span className="text-[#d9c79b]/75 tabular-nums">
-                    ۱₮ = {formatCoins(rateCoinsPerUsdt)} سکه ({toFa(DEFAULT_TOMAN_PER_USDT.toLocaleString())} ت)
+                    ۱توکر = {formatCoins(rateCoinsPerUsdt)} سکه ({toFa(DEFAULT_TOMAN_PER_USDT.toLocaleString())} ت)
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -475,7 +475,7 @@ export function WalletModal({
                           : 'border-white/10 bg-black/20 text-[#d9c79b]'
                       }`}
                     >
-                      {toFa(amt)} ₮
+                      {toFa(amt)} توکر
                     </button>
                   ))}
                 </div>
@@ -485,7 +485,7 @@ export function WalletModal({
                   onClick={async () => {
                     setErrorMsg(null);
                     if (user.usdt < usdtToSpend) {
-                      setErrorMsg('موجودی تتر کافی نیست.');
+                      setErrorMsg('موجودی توکر کافی نیست.');
                       return;
                     }
                     setSubmitting(true);
@@ -507,7 +507,7 @@ export function WalletModal({
 
               <div className="rounded-xl border border-[#d4af37]/25 bg-[#07211b] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-[#f5eedc]">تبدیل سکه به تتر</span>
+                  <span className="font-bold text-[#f5eedc]">تبدیل سکه به توکر</span>
                   <span className="text-[#2dd4bf]">تسویه فوری</span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -539,7 +539,7 @@ export function WalletModal({
                     try {
                       await onConvertCoinsToUsdt(coinsToSell);
                       playUiTone('coin', soundEnabled);
-                      setFeedback(`${formatUsdt(coinsToSell / rateCoinsPerUsdt)} تتر در دفتر کل سرور واریز شد.`);
+                      setFeedback(`${formatUsdt(coinsToSell / rateCoinsPerUsdt)} توکر در دفتر کل سرور واریز شد.`);
                     } catch (err) {
                       setErrorMsg(err instanceof Error ? err.message : 'خطا در تبدیل');
                     } finally {
@@ -549,7 +549,7 @@ export function WalletModal({
                   className="w-full royal-btn-gold py-2 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5" />
-                  تبدیل به {formatUsdt(coinsToSell / rateCoinsPerUsdt)} تتر
+                  تبدیل به {formatUsdt(coinsToSell / rateCoinsPerUsdt)} توکر
                 </button>
               </div>
             </div>
@@ -573,7 +573,7 @@ export function WalletModal({
                         : 'text-[#d9c79b]/70 hover:text-white'
                     }`}
                   >
-                    {assetOpt === 'COINS' ? 'انتقال سکه (SHLM)' : 'انتقال تتر (USDT)'}
+                    {assetOpt === 'COINS' ? 'انتقال سکه (SHLM)' : 'انتقال توکر (TJOKER)'}
                   </button>
                 ))}
               </div>
@@ -590,7 +590,7 @@ export function WalletModal({
               </div>
               <div>
                 <label className="block text-[11px] text-[#d9c79b] mb-1">
-                  مبلغ ({transferAsset === 'COINS' ? 'سکه' : 'تتر'})
+                  مبلغ ({transferAsset === 'COINS' ? 'سکه' : 'توکر'})
                 </label>
                 <input
                   type="number"
@@ -615,7 +615,7 @@ export function WalletModal({
                     return;
                   }
                   if (transferAsset === 'USDT' && user.usdt < transferAmount) {
-                    setErrorMsg('موجودی تتر کافی نیست.');
+                    setErrorMsg('موجودی توکر کافی نیست.');
                     return;
                   }
                   setSubmitting(true);
@@ -626,7 +626,7 @@ export function WalletModal({
                       `${
                         transferAsset === 'COINS'
                           ? `${formatCoins(transferAmount)} سکه`
-                          : `${formatUsdt(transferAmount)} تتر`
+                          : `${formatUsdt(transferAmount)} توکر`
                       } به ${targetHandle.trim()} منتقل و در دفتر کل سرور ثبت شد.`
                     );
                   } catch (err) {
@@ -664,7 +664,7 @@ export function WalletModal({
                 </div>
                 <div>
                   <div className="text-xs font-black text-white">درگاه پرداخت امن شاپرک</div>
-                  <div className="text-[10px] text-[#a9c2dc]">پذیرنده: لایو شلم رویال</div>
+                  <div className="text-[10px] text-[#a9c2dc]">پذیرنده: توکر رویال</div>
                 </div>
               </div>
               <button
@@ -2070,7 +2070,7 @@ export function RulesModal({
               <span>سیستم آنتی‌چیت، ذخیره فیلم و جریمه تقلب</span>
             </div>
             <ul className="list-disc pr-4 space-y-1 text-[11px] text-[#cfe8e0]">
-              <li>در ساخت میز خصوصی، با فعال کردن تیک <b>آنتی‌چیت</b> هزینه <b>۱ تتر (USDT)</b> از کیف پول میزبان کسر می‌شود.</li>
+              <li>در ساخت میز خصوصی، با فعال کردن تیک <b>آنتی‌چیت</b> هزینه <b>۱ توکر (TJOKER)</b> از کیف پول میزبان کسر می‌شود.</li>
               <li>در میزهای آنتی‌چیت، <b>فیلم کامل بازی و دوربین‌ها</b> روی سرور ذخیره می‌شود تا در صورت شکایت قابل بازبینی باشد.</li>
               <li>هر بازیکن می‌تواند پس از بازی یا سر میز <b>گزارش تقلب</b> ثبت کند تا کارشناسان پشتیبانی فیلم و دست‌ها را بررسی کنند.</li>
               <li>

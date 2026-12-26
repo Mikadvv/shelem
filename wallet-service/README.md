@@ -1,6 +1,6 @@
 # Custodial USDT (BEP-20) Wallet & Double-Entry Ledger Service (Go + PostgreSQL)
 
-Standalone production architecture module ready to run alongside the Shelem Live game server.
+Standalone production architecture module ready to run alongside the Tjoker game server.
 Designed for **zero-fee internal P2P transfers** with gas/sweep costs recovered only at external withdrawal.
 
 ## Folder Structure

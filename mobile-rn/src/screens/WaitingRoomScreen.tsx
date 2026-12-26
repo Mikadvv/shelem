@@ -748,7 +748,7 @@ export function WaitingRoomScreen({
   const subShort = tier?.subtitle?.split('·')[0].trim() || (room.isPrivate ? t("k1ei8xmc") : t("kjd7gu0"));
   const antiCheatActive = Boolean(tier?.antiCheat ?? room.antiCheat);
   const totalPot = entryFee * 4;
-  const totalPotLabel = entryFee <= 0 ? t("k1tkaix1") : currency === 'USDT' ? `${formatDigits(formatUsdt(totalPot))} ₮` : formatDigits(formatCoins(totalPot));
+  const totalPotLabel = entryFee <= 0 ? t("k1tkaix1") : currency === 'USDT' ? `${formatDigits(formatUsdt(totalPot))} توکر` : formatDigits(formatCoins(totalPot));
   const headerStatusTitle = allFourReady
     ? t("kss7ng3")
     : isFourJoined
@@ -756,7 +756,7 @@ export function WaitingRoomScreen({
       : t("k19am6ex");
   const headerSubText = `${t("k9j8n7f")} ${
     currency === 'USDT'
-      ? `${formatDigits(entryFee.toFixed(2))} ₮`
+      ? `${formatDigits(entryFee.toFixed(2))} توکر`
       : t("k199eqa9", { a0: formatDigits(entryFee) })
   }${
     roomGameType === 'hokm'

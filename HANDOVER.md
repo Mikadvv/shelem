@@ -1,4 +1,4 @@
-﻿# Shah Shelem Live — Agent & Developer Handover
+﻿# Tjoker — Agent & Developer Handover
 
 Last updated: 2026-12-19
 App display name: **شاه شلم لایو** (`com.shahshelem.live`)

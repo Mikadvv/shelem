@@ -127,7 +127,7 @@ export function AppShell({
               data-usdt-target="true"
               aria-label={s.nav.usdtBalanceAria}
             >
-              <b>{formatUsdt(user.usdt)} ₮</b>
+              <b>{formatUsdt(user.usdt)} توکر</b>
             </button>
           </div>
         )}

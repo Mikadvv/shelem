@@ -1,4 +1,4 @@
-# PLAN — «لایو شلم»: production build plan
+# PLAN — «توکر»: production build plan
 
 **Decisions, architecture, and milestone order.** Research backing is in `docs/research/` (01 rules · 02 anti-cheat · 03 video/liveness · 04 Cloudflare · 05 coins/payments · 06 RN-vs-Unity · 07a backend).
 

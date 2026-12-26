@@ -17,7 +17,7 @@ interface TablesScreenProps {
   onRequestAuth: () => void;
   onBack: () => void;
 }
-const ROW_BADGES = ['مبتدی', 'برنز', 'نقره‌ای', 'طلایی', 'VIP تتر'];
+const ROW_BADGES = ['مبتدی', 'برنز', 'نقره‌ای', 'طلایی', 'VIP توکر'];
 const JOKER_TARGET_SCORES = [400, 650, 700, 900, 1100, 1200];
 const CLASSIC_TARGET_SCORES = [300, 500, 700, 900, 1000];
 const MEDIA_OPTIONS: Array<{
@@ -38,13 +38,13 @@ const CURRENCY_OPTIONS: Array<{
   label: string;
 }> = [{
   id: 'EITHER',
-  label: 'اختیاری (سکه یا تتر)'
+  label: 'اختیاری (سکه یا توکر)'
 }, {
   id: 'COINS',
   label: 'فقط سکه (۱۰٪ / ۱٪ VIP)'
 }, {
   id: 'USDT',
-  label: 'فقط تتر (۱۰٪ / ۱٪ VIP)'
+  label: 'فقط توکر (۱۰٪ / ۱٪ VIP)'
 }];
 
 /** Exact match to web getTableTargetScore in src/data/mockData.ts */
@@ -437,7 +437,7 @@ export function TablesScreen({
                   <Text style={[styles.chipUsdtText, {
                 fontSize: W * 0.0265
               }]} numberOfLines={1}>
-                    {toFa(user.usdt.toFixed(2))} ₮
+                    {toFa(user.usdt.toFixed(2))}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -991,7 +991,7 @@ export function TablesScreen({
             }} style={styles.chooseUsdtBtn}>
                 <Text style={styles.chooseUsdtTitle}>{t("k1xadw62")}</Text>
                 <Text style={styles.chooseUsdtSub}>
-                  {formatUsdt(pendingCurrencyTier?.equivalentUsdt ?? 1)} ₮
+                  {formatUsdt(pendingCurrencyTier?.equivalentUsdt ?? 1)} توکر
                 </Text>
               </TouchableOpacity>
 

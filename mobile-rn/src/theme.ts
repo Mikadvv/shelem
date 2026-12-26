@@ -33,7 +33,7 @@ export function formatCoins(value: number): string {
 /**
  * Coin balance for the status-bar wallet chips.
  * Rendered with Latin digits (same as the USDT chip) so both chips of the
- * status bar read consistently: 1,250  ·  0.00 ₮
+ * status bar read consistently: 1,250  ·  0.00 توکر
  */
 export function formatCoinsEn(value: number): string {
   const safe = Number.isFinite(value) ? Math.floor(value) : 0;

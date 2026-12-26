@@ -703,7 +703,7 @@ export function LiveMultiplayerTable({
               <b>{formatCoins(user.coins)}</b>
             </div>
             <div className="coinchip usdt" data-usdt-target="true">
-              <b>{formatUsdt(user.usdt)} ₮</b>
+              <b>{formatUsdt(user.usdt)} توکر</b>
             </div>
           </div>
 

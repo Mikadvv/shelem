@@ -74,8 +74,8 @@ function buildFallbackMarketConfig(): ServerDrivenMarketConfig {
   return {
     schemaVersion: '1.0.0',
     updatedAt: Date.now(),
-    title: 'مارکت و خرید سکه / تتر',
-    subtitle: `هر ${formatCoins(COINS_PER_USDT)} سکه = ۱ تتر = ${toFa(DEFAULT_TOMAN_PER_USDT.toLocaleString())} تومان`,
+    title: 'مارکت و خرید سکه / توکر',
+    subtitle: `هر ${formatCoins(COINS_PER_USDT)} سکه = ۱ توکر = ${toFa(DEFAULT_TOMAN_PER_USDT.toLocaleString())} تومان`,
     defaultTab: 'store',
     adRewardCoins: AD_REWARD_COINS,
     theme: {
@@ -91,7 +91,7 @@ function buildFallbackMarketConfig(): ServerDrivenMarketConfig {
     banner: {
       visible: true,
       badge: 'پیشنهاد ویژه',
-      title: 'شارژ مستقیم با درگاه شتاب یا تتر بدون کارمزد',
+      title: 'شارژ مستقیم با درگاه شتاب یا توکر بدون کارمزد',
       subtitle: 'بسته‌های سکه و آیتم‌های عینک زنده از سرور مدیریت و به‌روزرسانی می‌شوند.',
       ctaLabel: 'شارژ ریالی شتاب',
       ctaAction: 'FIAT',
@@ -99,7 +99,7 @@ function buildFallbackMarketConfig(): ServerDrivenMarketConfig {
     sections: [
       { id: 'banner', visible: true, order: 1 },
       { id: 'vip_packs', visible: true, order: 2, title: 'بسته‌های عضویت VIP (کارمزد ۱٪ میزها)' },
-      { id: 'coin_packs', visible: true, order: 3, title: 'خرید سکه و تتر (نرخ رسمی)' },
+      { id: 'coin_packs', visible: true, order: 3, title: 'خرید سکه و توکر (نرخ رسمی)' },
       { id: 'ar_preview', visible: true, order: 4, title: 'تست زنده عینک روی دوربین' },
       { id: 'eyewear', visible: true, order: 5, title: 'عینک‌های زنده دوربین' },
       { id: 'card_backs', visible: true, order: 6, title: 'طرح‌های پشت ورق شلم' },
@@ -121,7 +121,7 @@ function buildFallbackMarketConfig(): ServerDrivenMarketConfig {
         priceUsdt: 1.5,
         badge: 'پرفروش',
         highlight: true,
-        perks: 'کارمزد ۱٪ تمام میزهای سکه و تتر + نشان VIP طلایی',
+        perks: 'کارمزد ۱٪ تمام میزهای سکه و توکر + نشان VIP طلایی',
       },
       {
         id: 'vip_90d',
@@ -393,7 +393,7 @@ export function MarketScreen({
       playUiTone('coin', soundEnabled);
       onFlyCoins?.(originRect, order.asset);
       showNotice(
-        `معامله ${formatCoins(order.amount)} ${order.asset === 'COINS' ? 'سکه' : 'تتر'} با موفقیت انجام شد.`
+        `معامله ${formatCoins(order.amount)} ${order.asset === 'COINS' ? 'سکه' : 'توکر'} با موفقیت انجام شد.`
       );
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'خطا در انجام معامله', 'warn');
@@ -439,7 +439,7 @@ export function MarketScreen({
             {sduiConfig.title}
           </h1>
           <p className="text-[11px] text-[#d9c79b]/85 tabular-nums">
-            هر {formatCoins(rateInfo.coinsPerUsdt)} سکه = ۱ تتر = {toFa(rateInfo.tomanPerUsdt.toLocaleString())} تومان
+            هر {formatCoins(rateInfo.coinsPerUsdt)} سکه = ۱ توکر = {toFa(rateInfo.tomanPerUsdt.toLocaleString())} تومان
           </p>
         </div>
 
@@ -669,7 +669,7 @@ export function MarketScreen({
                                 }
                                 if (user.usdt < pack.priceUsdt) {
                                   showNotice(
-                                    `برای خرید با تتر به ${formatUsdt(pack.priceUsdt)} تتر نیاز دارید.`,
+                                    `برای خرید با توکر به ${formatUsdt(pack.priceUsdt)} توکر نیاز دارید.`,
                                     'warn'
                                   );
                                   return;
@@ -686,7 +686,7 @@ export function MarketScreen({
                               className="royal-btn-emerald py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold text-white cursor-pointer flex items-center justify-center gap-1 tabular-nums"
                             >
                               <Wallet className="w-3.5 h-3.5" />
-                              <span>{formatUsdt(pack.priceUsdt)} ₮</span>
+                              <span>{formatUsdt(pack.priceUsdt)} توکر</span>
                             </button>
                           </div>
                         </div>
@@ -703,7 +703,7 @@ export function MarketScreen({
                       <div className="flex items-center gap-1.5">
                         <Coins className="w-4 h-4 text-[#f5d87d]" />
                         <h2 className="text-sm font-extrabold text-[#f5eedc]">
-                          {sec.title || 'خرید سکه و تتر (نرخ رسمی)'}
+                          {sec.title || 'خرید سکه و توکر (نرخ رسمی)'}
                         </h2>
                       </div>
                       <button
@@ -750,7 +750,7 @@ export function MarketScreen({
                                 }
                                 if (user.usdt < pack.usdtCost) {
                                   showNotice(
-                                    'موجودی تتر کافی نیست. از درگاه شتاب یا بازار P2P تهیه کنید.',
+                                    'موجودی توکر کافی نیست. از درگاه شتاب یا بازار P2P تهیه کنید.',
                                     'warn'
                                   );
                                   return;
@@ -766,7 +766,7 @@ export function MarketScreen({
                               className="royal-btn-gold px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer flex items-center gap-1 tabular-nums"
                             >
                               <Wallet className="w-3.5 h-3.5" />
-                              <span>{formatUsdt(pack.usdtCost)} ₮</span>
+                              <span>{formatUsdt(pack.usdtCost)} توکر</span>
                             </button>
                           </div>
                         );
@@ -925,7 +925,7 @@ export function MarketScreen({
                                     ? 'رایگان'
                                     : `${formatCoins(skin.priceCoins)} سکه (${formatUsdt(
                                         skin.priceCoins / COINS_PER_USDT
-                                      )} ₮)`}
+                                      )} توکر)`}
                                 </div>
                               </div>
                             </div>
@@ -1022,7 +1022,7 @@ export function MarketScreen({
                   <span>درخواست‌های خرید و فروش کاربران</span>
                 </div>
                 <div className="text-[10px] text-[#d9c79b]/85 mt-0.5 tabular-nums">
-                  نرخ مرجع بازی: هر سکه {toFa(officialCoinToman)} تومان · هر تتر{' '}
+                  نرخ مرجع بازی: هر سکه {toFa(officialCoinToman)} تومان · هر توکر{' '}
                   {toFa(rateInfo.tomanPerUsdt.toLocaleString())} تومان
                 </div>
               </div>
@@ -1102,7 +1102,7 @@ export function MarketScreen({
                         : 'bg-[#041812] text-[#d9c79b]'
                     }`}
                   >
-                    {a === 'COINS' ? 'سکه' : 'تتر (USDT)'}
+                    {a === 'COINS' ? 'سکه' : 'توکر (TJOKER)'}
                   </button>
                 ))}
               </div>
@@ -1110,7 +1110,7 @@ export function MarketScreen({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] text-[#d9c79b] mb-1">
-                    تعداد ({orderAsset === 'COINS' ? 'سکه' : 'تتر'})
+                    تعداد ({orderAsset === 'COINS' ? 'سکه' : 'توکر'})
                   </label>
                   <input
                     type="number"
@@ -1192,7 +1192,7 @@ export function MarketScreen({
                           <span className="text-xs font-extrabold text-[#f5eedc]">
                             {order.asset === 'COINS'
                               ? `${formatCoins(order.amount)} سکه`
-                              : `${formatUsdt(order.amount)} تتر`}
+                              : `${formatUsdt(order.amount)} توکر`}
                           </span>
                           {order.discountPercent > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-[#2dd4bf]/20 text-[#2dd4bf] text-[9px] font-bold">

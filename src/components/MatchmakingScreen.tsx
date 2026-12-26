@@ -919,7 +919,7 @@ export function MatchmakingScreen({
     tier.entryFee <= 0
       ? 'رایگان'
       : tier.currency === 'USDT'
-      ? `${formatUsdt(totalPot)} ₮`
+      ? `${formatUsdt(totalPot)} توکر`
       : `${formatCoins(totalPot)}`;
 
   const circleRadius = 45;
@@ -960,7 +960,7 @@ export function MatchmakingScreen({
 
         <div className="m-hdr-sub" dir={dir}>
           {s.tables.entryFee}:{' '}
-          {tier.currency === 'USDT' ? `${num(tier.entryFee.toFixed(2))} ₮` : `${num(tier.entryFee)} ${s.common.coin}`}{' '}
+          {tier.currency === 'USDT' ? `${num(tier.entryFee.toFixed(2))} توکر` : `${num(tier.entryFee)} ${s.common.coin}`}{' '}
           · {s.tables.targetScore} {num(tier.targetScore || 500)}
           {tier.antiCheat ? ` · ${s.tables.antiCheat} ✓` : ''} · {num(readyCount)}/{num(4)} {s.common.ready} ·{' '}
           <button

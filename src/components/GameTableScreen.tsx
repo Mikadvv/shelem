@@ -1651,7 +1651,7 @@ function LocalGameTableScreen({
               <b>{formatCoins(user.coins)}</b>
             </div>
             <div className="coinchip usdt" data-usdt-target="true">
-              <b>{formatUsdt(user.usdt)} ₮</b>
+              <b>{formatUsdt(user.usdt)} توکر</b>
             </div>
           </div>
 
@@ -2715,7 +2715,7 @@ function LocalGameTableScreen({
                     <span className={handSummary.potDelta >= 0 ? 'text-[#f5d87d]' : 'text-rose-400'}>
                       {handSummary.potDelta >= 0 ? '+' : ''}
                       {tier.currency === 'USDT'
-                        ? `${formatUsdt(handSummary.potDelta)} تتر به حساب واریز شد`
+                        ? `${formatUsdt(handSummary.potDelta)} توکر به حساب واریز شد`
                         : `${formatCoins(handSummary.potDelta)} سکه به حساب واریز شد`}
                     </span>
                   </div>

@@ -101,8 +101,8 @@ export const OFFICIAL_HOKM_TABLES: TableTier[] = [{
 }, {
   id: 'hokm_vip_usdt',
   gameType: 'hokm',
-  title: 'میز VIP تتر حکم',
-  subtitle: '۴ نفره · جایزه تتری',
+  title: 'میز VIP توکر حکم',
+  subtitle: '۴ نفره · جایزه توکری',
   currency: 'USDT',
   entryFee: 1,
   prizePool: 3.6,

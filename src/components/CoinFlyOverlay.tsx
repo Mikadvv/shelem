@@ -165,7 +165,7 @@ function FlyingCoinParticle({ spec }: { spec: ParticleSpec }) {
         opacity: 0,
       }}
     >
-      {spec.asset === 'USDT' ? '₮' : '◈'}
+      {spec.asset === 'USDT' ? 'توکر' : '◈'}
     </div>
   );
 }
