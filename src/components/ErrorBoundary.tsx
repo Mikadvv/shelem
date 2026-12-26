@@ -17,8 +17,13 @@ export class ErrorBoundary extends React.Component<
     return { hasError: true };
   }
 
-  componentDidCatch(): void {
-    // Error handled gracefully by recovery UI without leaking internals.
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    // Log to the console (for diagnostics) — the recovery UI never shows internals.
+    try {
+      console.error('[Shelem ErrorBoundary]', error && error.stack ? error.stack : error, info && info.componentStack ? info.componentStack : '');
+    } catch {
+      // ignore
+    }
   }
 
   render() {

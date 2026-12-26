@@ -48,6 +48,10 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
+      // Single React copy across the root app + mobile-rn (react-native-web) tree.
+      // Without this Vite picks mobile-rn/node_modules/react for RN files while the
+      // renderer uses the root React — hooks then crash with a null dispatcher.
+      dedupe: ['react', 'react-dom', 'react-native-web'],
       alias: {
         '@': path.resolve(__dirname, '.'),
         'react-native': 'react-native-web',
