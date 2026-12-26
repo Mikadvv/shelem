@@ -185,6 +185,8 @@ export function useRtcRoom(opts: RtcApiOptions): {
     const entries = new Map<string, PeerEntry>();
     activeEntriesRef.current = entries;
     let iceServers: RTCIceServer[] = [];
+    // Set later (after syncPeers exists) — lets a dead peer connection trigger a rebuild.
+    let rejoinNow: () => void = () => {};
 
     const emit = async (to: string, data: unknown) => {
       try {
@@ -337,10 +339,14 @@ export function useRtcRoom(opts: RtcApiOptions): {
       };
 
       pc.onconnectionstatechange = () => {
-        if (!cancelled && pc.connectionState === 'connected') {
+        if (cancelled) return;
+        if (pc.connectionState === 'connected') {
           setStatus('live');
           void applyLowBandwidthSenderParams(pc);
           void emit(info.peerId, { type: 'media-state', camOn: camOnRef.current });
+        } else if (pc.connectionState === 'failed') {
+          // ICE died (e.g. the laptop was hibernated / network switched) — rebuild the mesh.
+          rejoinNow();
         }
       };
 
@@ -486,6 +492,76 @@ export function useRtcRoom(opts: RtcApiOptions): {
       }
     };
 
+    let lastPollOkAt = Date.now();
+    let rejoining = false;
+    let rejoinTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastRejoinAt = 0;
+
+    const rejoinRoom = async (): Promise<void> => {
+      if (cancelled || rejoining) return;
+      rejoining = true;
+      try {
+        // The server pruned this peer while the tab was asleep/offline, and the old
+        // RTCPeerConnections are dead: drop them, re-register and rebuild the mesh.
+        for (const e of entries.values()) {
+          try {
+            e.pc.close();
+          } catch {
+            // ignore
+          }
+        }
+        entries.clear();
+        publish();
+        try {
+          const ice = await rtcFetch<{ iceServers?: RTCIceServer[] }>('/api/rtc/ice', { method: 'GET' });
+          iceServers = ice.iceServers || iceServers;
+        } catch {
+          // keep previous ICE servers
+        }
+        const joined = await rtcFetch<{
+          peers?: Array<{ peerId: string; userId?: string; displayName?: string }>;
+        }>('/api/rtc/join', {
+          method: 'POST',
+          body: JSON.stringify({ roomId, peerId, displayName }),
+        });
+        if (cancelled) return;
+        lastPollOkAt = Date.now();
+        setError(null);
+        await syncPeers(joined.peers || []);
+      } catch {
+        // next poll/wake attempt retries
+      } finally {
+        rejoining = false;
+      }
+    };
+    rejoinNow = () => {
+      if (cancelled || rejoining) return;
+      if (rejoinTimer) return;
+      if (Date.now() - lastRejoinAt < 5000) return;
+      rejoinTimer = setTimeout(() => {
+        rejoinTimer = null;
+        lastRejoinAt = Date.now();
+        void rejoinRoom();
+      }, 800);
+    };
+
+    // Wake-up recovery: after sleep/hibernate the tab resumes with stale polling and dead
+    // WebRTC connections. If the last successful poll is old, re-join immediately.
+    const onWakeCheck = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastPollOkAt > 20_000) {
+        rejoinNow();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onWakeCheck);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onWakeCheck);
+      window.addEventListener('focus', onWakeCheck);
+    }
+
     const pollLoop = async () => {
       while (!cancelled) {
         try {
@@ -499,9 +575,14 @@ export function useRtcRoom(opts: RtcApiOptions): {
           );
           if (cancelled) break;
           if (res.gone) {
-            setError('اتاق زنده بسته شد؛ دوباره وارد شوید.');
-            break;
+            // Server pruned this peer (tab slept / offline too long) — re-join instead of
+            // leaving the room dead.
+            await rejoinRoom();
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
           }
+          lastPollOkAt = Date.now();
+          setError(null);
           await syncPeers(res.peers || []);
           for (const m of res.messages || []) {
             await handleMessage(m);
@@ -538,6 +619,14 @@ export function useRtcRoom(opts: RtcApiOptions): {
 
     return () => {
       cancelled = true;
+      if (rejoinTimer) clearTimeout(rejoinTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onWakeCheck);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onWakeCheck);
+        window.removeEventListener('focus', onWakeCheck);
+      }
       activeEntriesRef.current = null;
       emitRef.current = null;
       makeOfferRef.current = null;

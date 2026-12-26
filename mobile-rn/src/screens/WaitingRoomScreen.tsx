@@ -1907,10 +1907,14 @@ export function WaitingRoomScreen({
           const next = !micOn;
           setMicOn(next);
           if (next) {
-            await requestMedia({
+            const stream = await requestMedia({
               wantAudio: true,
               wantVideo: camOn
             });
+            if (!stream) {
+              setMicOn(false);
+              showToast('میکروفون در دسترس نیست؛ لطفاً دوباره تلاش کنید.');
+            }
           }
         }} style={[styles.ctBtn, {
           left: '59.877%',
@@ -1924,10 +1928,14 @@ export function WaitingRoomScreen({
           const next = !camOn;
           setCamOn(next);
           if (next) {
-            await requestMedia({
+            const stream = await requestMedia({
               wantVideo: true,
               wantAudio: micOn
             });
+            if (!stream) {
+              setCamOn(false);
+              showToast('دوربین در دسترس نیست؛ لطفاً دوباره تلاش کنید.');
+            }
           }
         }} style={[styles.ctBtn, {
           left: '69.599%',

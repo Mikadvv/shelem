@@ -69,6 +69,18 @@ export function useLiveSeatMedia({
 }: UseLiveSeatMediaOptions) {
   const isWeb = Platform.OS === 'web' && typeof navigator !== 'undefined';
   const [rawStream, setRawStream] = useState<MediaStream | null>(() => getSharedRawStream(userId));
+  const rawStreamRef = useRef<MediaStream | null>(rawStream);
+  rawStreamRef.current = rawStream;
+
+  /** getUserMedia with one retry — after a laptop sleep the first attempt may fail. */
+  const getUserMediaRetry = async (constraints: MediaStreamConstraints): Promise<MediaStream> => {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      await new Promise((r) => setTimeout(r, 350));
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    }
+  };
 
   const activeCamOn = Boolean(camOn && rawStream?.getVideoTracks().some((t) => t.readyState === 'live'));
 
@@ -127,7 +139,7 @@ export function useLiveSeatMedia({
     try {
       let fresh: MediaStream | null = null;
       if (wantVideo && wantAudio) {
-        fresh = await navigator.mediaDevices.getUserMedia({
+        fresh = await getUserMediaRetry({
           video: {
             facingMode: 'user',
             width: { ideal: 240, max: 360 },
@@ -137,7 +149,7 @@ export function useLiveSeatMedia({
           audio: VOICE_AUDIO_CONSTRAINTS,
         });
       } else if (wantVideo) {
-        fresh = await navigator.mediaDevices.getUserMedia({
+        fresh = await getUserMediaRetry({
           video: {
             facingMode: 'user',
             width: { ideal: 240, max: 360 },
@@ -147,7 +159,7 @@ export function useLiveSeatMedia({
           audio: false,
         });
       } else {
-        fresh = await navigator.mediaDevices.getUserMedia({
+        fresh = await getUserMediaRetry({
           video: false,
           audio: VOICE_AUDIO_CONSTRAINTS,
         });
@@ -156,7 +168,7 @@ export function useLiveSeatMedia({
       const processed =
         fresh.getAudioTracks().length > 0 ? attachEchoSafeAudioToStream(fresh) : fresh;
 
-      const prev = rawStream || getSharedRawStream(userId);
+      const prev = rawStreamRef.current || getSharedRawStream(userId);
       const keepVideo =
         processed.getVideoTracks().length > 0
           ? processed.getVideoTracks()
@@ -199,6 +211,53 @@ export function useLiveSeatMedia({
       t.enabled = camOn;
     });
   }, [rawStream, micOn, camOn]);
+
+  // Tracks that die by themselves (camera released / tab slept) are dropped so the
+  // UI falls back to the avatar and the camera button can acquire a fresh stream.
+  useEffect(() => {
+    if (!isWeb || !rawStream) return;
+    const onEnded = () => {
+      const tracks = [...rawStream.getVideoTracks(), ...rawStream.getAudioTracks()];
+      if (tracks.length > 0 && tracks.every((t) => t.readyState !== 'live')) {
+        setRawStream(null);
+        rawStreamRef.current = null;
+        setSharedRawStream(userId, null);
+      }
+    };
+    const tracks = [...rawStream.getVideoTracks(), ...rawStream.getAudioTracks()];
+    tracks.forEach((t) => t.addEventListener('ended', onEnded));
+    return () => tracks.forEach((t) => t.removeEventListener('ended', onEnded));
+  }, [isWeb, rawStream, userId]);
+
+  // Recovery after the laptop/tab was frozen (hibernate, screen lock): the camera/mic
+  // tracks die silently. When the page becomes visible again, drop the stale stream and
+  // re-acquire if media was on, so streams + the camera button work again.
+  useEffect(() => {
+    if (!isWeb || typeof document === 'undefined') return;
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      const stream = rawStreamRef.current;
+      if (!stream) return;
+      const vid = stream.getVideoTracks();
+      const aud = stream.getAudioTracks();
+      const vidDead = vid.length > 0 && !vid.some((t) => t.readyState === 'live');
+      const audDead = aud.length > 0 && !aud.some((t) => t.readyState === 'live');
+      if (!vidDead && !audDead) return;
+      setRawStream(null);
+      rawStreamRef.current = null;
+      setSharedRawStream(userId, null);
+      if (camOn || micOn) {
+        void requestMedia({ wantVideo: camOn, wantAudio: micOn });
+      }
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isWeb, userId, camOn, micOn]);
 
   // Cleanup on unmount only if NOT handing off to active match
   useEffect(() => {
