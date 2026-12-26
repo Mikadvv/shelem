@@ -319,63 +319,78 @@ private class ShelemFaceProcessor : VideoFrameProcessor {
     // were treated as a face, which kept hasValidFace=true with nobody in frame (AR glasses stayed
     // on screen) and dragged the crop off the real face.
 
-    var targetSize = minDim * 0.86f
-    var targetX = (srcW - targetSize) * 0.5f
-    var targetY = (srcH * 0.50f - targetSize * 0.5f).coerceIn(0f, max(0f, srcH - targetSize))
-    var shouldEase = true
     val wasLocked = hasValidFace
 
     if (detEyeCx != null && detEyeCy != null) {
       hasValidFace = true
       lastValidMs = nowMs
 
-      val faceCenterX = detEyeCx * srcW
-      // Eyes sit ~40% down the face: shift the crop centre a bit below the eye line so the whole
-      // head (forehead + chin) stays inside the square portrait.
-      val faceCenterY = detEyeCy * srcH + detEyeDistNorm * minDim * 0.30f
-      val estFaceSizePx = max(minDim * 0.20f, detEyeDistNorm * minDim * 2.45f)
-      targetSize = (estFaceSizePx * 2.05f).coerceIn(minDim * 0.48f, minDim * 0.95f)
-      targetX = (faceCenterX - targetSize * 0.5f).coerceIn(0f, max(0f, srcW - targetSize))
-      targetY = (faceCenterY - targetSize * 0.48f).coerceIn(0f, max(0f, srcH - targetSize))
-
-      val jump = max(
-        max(abs(targetX - smoothCropX), abs(targetY - smoothCropY)),
-        abs(targetSize - smoothCropSize)
-      )
-      if (!wasLocked || jump > minDim * 0.055f) {
-        // Immediate zero-lag snap on first face lock or real movement across top/middle/bottom
+      if (!wasLocked) {
+        // First lock: snap immediately so the face is framed without waiting for easing.
         smoothEyeCx = detEyeCx
         smoothEyeCy = detEyeCy
         smoothEyeDistNorm = detEyeDistNorm
         smoothRollDeg = detRollDeg
-        smoothCropSize = targetSize
-        smoothCropX = targetX
-        smoothCropY = targetY
-        shouldEase = false
-      } else {
-        val eyeAlpha = 0.78f
+        val fx = smoothEyeCx * srcW
+        val fy = smoothEyeCy * srcH + smoothEyeDistNorm * minDim * 0.30f
+        val fsize = (max(minDim * 0.20f, smoothEyeDistNorm * minDim * 2.45f) * 2.05f)
+          .coerceIn(minDim * 0.48f, minDim * 0.95f)
+        smoothCropSize = fsize
+        smoothCropX = (fx - fsize * 0.5f).coerceIn(0f, max(0f, srcW - fsize))
+        smoothCropY = (fy - fsize * 0.48f).coerceIn(0f, max(0f, srcH - fsize))
+        return
+      }
+
+      // Adaptive one-euro-ish smoothing: micro jitter (deadband) is ignored so the frame stays
+      // rock-steady when the face is still, while real head movement still tracks quickly.
+      val eyeDelta = max(abs(detEyeCx - smoothEyeCx), abs(detEyeCy - smoothEyeCy))
+      val distDelta = abs(detEyeDistNorm - smoothEyeDistNorm)
+      val eyeAlpha = when {
+        eyeDelta > 0.085f -> 0.55f
+        eyeDelta > 0.022f -> 0.30f
+        else -> 0.14f
+      }
+      val distAlpha = when {
+        distDelta > 0.06f -> 0.45f
+        distDelta > 0.018f -> 0.22f
+        else -> 0.10f
+      }
+      if (eyeDelta > 0.0035f) {
         smoothEyeCx += (detEyeCx - smoothEyeCx) * eyeAlpha
         smoothEyeCy += (detEyeCy - smoothEyeCy) * eyeAlpha
-        smoothEyeDistNorm += (detEyeDistNorm - smoothEyeDistNorm) * eyeAlpha
-        smoothRollDeg += (detRollDeg - smoothRollDeg) * 0.45f
       }
-    } else if ((nowMs - lastValidMs) < HOLD_VALID_MS) {
-      shouldEase = false
-    } else {
-      hasValidFace = false
-    }
+      if (distDelta > 0.003f) {
+        smoothEyeDistNorm += (detEyeDistNorm - smoothEyeDistNorm) * distAlpha
+      }
+      if (abs(detRollDeg - smoothRollDeg) > 0.5f) {
+        smoothRollDeg += (detRollDeg - smoothRollDeg) * 0.35f
+      }
 
-    if (shouldEase) {
-      val delta = max(
-        max(abs(targetX - smoothCropX), abs(targetY - smoothCropY)),
-        abs(targetSize - smoothCropSize)
-      )
-      if (delta > minDim * 0.012f) {
-        val cropAlpha = 0.78f
+      // Eyes sit ~40% down the face: shift the crop centre a bit below the eye line so the whole
+      // head (forehead + chin) stays inside the square portrait.
+      val faceCenterX = smoothEyeCx * srcW
+      val faceCenterY = smoothEyeCy * srcH + smoothEyeDistNorm * minDim * 0.30f
+      val estFaceSizePx = max(minDim * 0.20f, smoothEyeDistNorm * minDim * 2.45f)
+      val targetSize = (estFaceSizePx * 2.05f).coerceIn(minDim * 0.48f, minDim * 0.95f)
+      val targetX = (faceCenterX - targetSize * 0.5f).coerceIn(0f, max(0f, srcW - targetSize))
+      val targetY = (faceCenterY - targetSize * 0.48f).coerceIn(0f, max(0f, srcH - targetSize))
+
+      val sizeDelta = abs(targetSize - smoothCropSize)
+      val posDelta = max(abs(targetX - smoothCropX), abs(targetY - smoothCropY))
+      val cropAlpha = when {
+        posDelta > minDim * 0.09f || sizeDelta > minDim * 0.09f -> 0.55f
+        posDelta > minDim * 0.025f || sizeDelta > minDim * 0.03f -> 0.30f
+        else -> 0.14f
+      }
+      if (posDelta > minDim * 0.006f || sizeDelta > minDim * 0.008f) {
         smoothCropSize += (targetSize - smoothCropSize) * cropAlpha
         smoothCropX += (targetX - smoothCropX) * cropAlpha
         smoothCropY += (targetY - smoothCropY) * cropAlpha
       }
+    } else if ((nowMs - lastValidMs) < HOLD_VALID_MS) {
+      // Hold the last known crop briefly while a detection frame is missed.
+    } else {
+      hasValidFace = false
     }
   }
 

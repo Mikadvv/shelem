@@ -1,7 +1,7 @@
 import { useI18n } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
-import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
+import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, moveRoomSeat, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
@@ -116,6 +116,13 @@ export function WaitingRoomScreen({
   const [readyCountdown, setReadyCountdown] = useState(READY_TIMEOUT_SECONDS);
   const [allFourReady, setAllFourReady] = useState(false);
   const [coinsFlying, setCoinsFlying] = useState(false);
+  // Host-only seat long-press menu: { seat, name } of the pressed avatar; null = closed.
+  const [seatMenu, setSeatMenu] = useState<{
+    seat: number;
+    name: string;
+  } | null>(null);
+  const [seatMenuStep, setSeatMenuStep] = useState<'actions' | 'move'>('actions');
+  const [seatActionBusy, setSeatActionBusy] = useState(false);
 
   // Invite modal state
   const [inviteSeat, setInviteSeat] = useState<number | null>(null);
@@ -394,15 +401,35 @@ export function WaitingRoomScreen({
     }
   };
   const handleHostKick = async (serverSeatIdx: number, name: string) => {
-    if (allFourReady) return;
+    if (allFourReady || seatActionBusy) return;
+    setSeatActionBusy(true);
     try {
       const res = await kickFromRoom(room.id, serverSeatIdx);
       onRoomUpdated(res.room);
+      setSeatMenu(null);
+      setSeatMenuStep('actions');
       showToast(t("k1owo9sl", {
         a0: name
       }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : t("k1u2ma9a"));
+    } finally {
+      setSeatActionBusy(false);
+    }
+  };
+  const handleMoveSeat = async (fromSeat: number, toSeat: number) => {
+    if (allFourReady || seatActionBusy || fromSeat === toSeat) return;
+    setSeatActionBusy(true);
+    try {
+      const res = await moveRoomSeat(room.id, fromSeat, toSeat);
+      onRoomUpdated(res.room);
+      setSeatMenu(null);
+      setSeatMenuStep('actions');
+      showToast('جای بازیکن عوض شد.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'جابجایی بازیکن ناموفق بود.');
+    } finally {
+      setSeatActionBusy(false);
     }
   };
   const submitChatMessage = async (rawText: string) => {
@@ -413,8 +440,9 @@ export function WaitingRoomScreen({
     try {
       const res = await sendRoomChat(room.id, trimmed);
       onRoomUpdated(res.room);
-    } catch {
-      showToast(t("k131vi63"));
+    } catch (err) {
+      // Surface the real server reason (e.g. room closed / seat lost) instead of a generic toast.
+      showToast(err instanceof Error && err.message ? err.message : t("k131vi63"));
     }
   };
   const handleCopyInviteCode = () => {
@@ -548,6 +576,9 @@ export function WaitingRoomScreen({
   const isCustomRoom = Boolean(
     room.isCustom || room.isPrivate || tier?.isCustom || room.tierId?.startsWith('tbl_')
   );
+  // Custom/private tables are created by the host; official tables are server-managed and
+  // must not expose kick / seat-move controls to anyone.
+  const canManageSeats = isRoomHost && isCustomRoom;
   const activeJokerMode = Boolean(room.jokerMode ?? tier?.jokerMode ?? true);
   const voteCounts = room.ruleVoteCounts || { joker: 0, classic: 0 };
   const myRuleVote: RuleVoteChoice | null = room.ruleVotes?.[user.userId] || null;
@@ -1308,7 +1339,7 @@ export function WaitingRoomScreen({
         const displayLevel = joined ? seatInfo?.level ?? 1 : 0;
         const displayAvatar = getAbsoluteAssetUri(seatInfo?.avatarUrl || opp.avatar);
         const invitedName = !joined && seatInfo?.invitedUserId ? seatInfo.invitedName || t("k1nnbeqp") : '';
-        const canHostKick = isRoomHost && Boolean(seatInfo?.userId) && seatInfo?.userId !== user.userId;
+        const canManageThisSeat = canManageSeats && Boolean(seatInfo?.userId) && seatInfo?.userId !== user.userId;
         const seatReservedByOther = Boolean(seatInfo?.invitedUserId) && seatInfo?.invitedBy !== user.userId;
         const canInviteThisSeat = isPrivateRoom ? isRoomHost : !seatReservedByOther && (myPublicInvitesUsed < 1 || seatInfo?.invitedBy === user.userId);
         const seatOuterW = joined ? seatBoxW : plateW;
@@ -1323,7 +1354,11 @@ export function WaitingRoomScreen({
           zIndex: 8
         }}>
               {joined ? <>
-                  <TouchableOpacity activeOpacity={0.86} onPress={() => inspectSeatPlayer(seatInfo?.userId || `opp_${opp.relIdx}`, displayName, seatInfo?.handle || `@${displayName.replace(/\s+/g, '_')}`, displayAvatar, displayLevel, Boolean(seatInfo?.isVip))} style={{
+                  <TouchableOpacity activeOpacity={0.86} onLongPress={() => {
+                    if (!canManageThisSeat) return;
+                    setSeatMenu({ seat: serverSeatIdx, name: displayName });
+                    setSeatMenuStep('actions');
+                  }} delayLongPress={420} onPress={() => inspectSeatPlayer(seatInfo?.userId || `opp_${opp.relIdx}`, displayName, seatInfo?.handle || `@${displayName.replace(/\s+/g, '_')}`, displayAvatar, displayLevel, Boolean(seatInfo?.isVip))} style={{
               width: seatBoxW,
               height: seatBoxH,
               position: 'relative'
@@ -1412,10 +1447,6 @@ export function WaitingRoomScreen({
                       </View>
                     </View>
 
-                    {/* Host Kick Button */}
-                    {canHostKick && !allFourReady && <TouchableOpacity onPress={() => void handleHostKick(serverSeatIdx, displayName)} style={styles.kickPill}>
-                        <Text style={styles.kickPillText}>{t("kdlgsgj")}</Text>
-                      </TouchableOpacity>}
                   </TouchableOpacity>
 
                   {/* Ready / Wait Pill below nameplate */}
@@ -1853,6 +1884,40 @@ export function WaitingRoomScreen({
               <Text style={styles.privacyFootnote}>{t("kwu3vtd")}</Text>
             </View>
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Host-only seat actions (long-press on a seat avatar, custom/private tables only) */}
+      <Modal visible={seatMenu !== null} transparent animationType="fade" onRequestClose={() => {
+        setSeatMenu(null);
+        setSeatMenuStep('actions');
+      }}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.seatMenuCard}>
+            <Text style={styles.seatMenuTitle}>{seatMenu?.name}</Text>
+            {seatMenuStep === 'actions' ? <>
+                <TouchableOpacity disabled={seatActionBusy} onPress={() => seatMenu && void handleHostKick(seatMenu.seat, seatMenu.name)} style={styles.seatActBtn}>
+                  <Text style={styles.seatActBtnText}>✕ حذف از میز</Text>
+                </TouchableOpacity>
+                <TouchableOpacity disabled={seatActionBusy} onPress={() => setSeatMenuStep('move')} style={styles.seatActBtn}>
+                  <Text style={styles.seatActBtnText}>⇄ جابجایی بازیکن</Text>
+                </TouchableOpacity>
+              </> : <>
+                <Text style={styles.seatMenuHint}>انتخاب صندلی مقصد:</Text>
+                {room.seats.filter(s => s.seat !== seatMenu?.seat).map(s => {
+              const occName = s.userId ? s.name || `#${s.seat + 1}` : 'خالی';
+              return <TouchableOpacity key={s.seat} disabled={seatActionBusy} onPress={() => seatMenu && void handleMoveSeat(seatMenu.seat, s.seat)} style={styles.seatActBtn}>
+                      <Text style={styles.seatActBtnText}>{`صندلی ${formatDigits(s.seat + 1)} • ${occName}`}</Text>
+                    </TouchableOpacity>;
+            })}
+              </>}
+            <TouchableOpacity disabled={seatActionBusy} onPress={() => {
+              if (seatMenuStep === 'move') setSeatMenuStep('actions');
+              else { setSeatMenu(null); setSeatMenuStep('actions'); }
+            }} style={styles.seatCancelBtn}>
+              <Text style={styles.seatCancelBtnText}>بازگشت</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
     </View>;
@@ -2746,5 +2811,52 @@ const styles = StyleSheet.create({
     color: 'rgba(169, 194, 220, 0.8)',
     textAlign: 'right',
     lineHeight: 16
+  },
+  seatMenuCard: {
+    width: '80%',
+    maxWidth: 340,
+    backgroundColor: '#0b2a22',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(94, 234, 212, 0.45)',
+    padding: 16,
+    gap: 8
+  },
+  seatMenuTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#fdf4e2',
+    textAlign: 'center',
+    marginBottom: 4
+  },
+  seatMenuHint: {
+    fontSize: 12,
+    color: '#a9c2dc',
+    textAlign: 'center',
+    marginBottom: 2
+  },
+  seatActBtn: {
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(94, 234, 212, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(94, 234, 212, 0.35)',
+    alignItems: 'center'
+  },
+  seatActBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#e6fff7'
+  },
+  seatCancelBtn: {
+    paddingVertical: 10,
+    alignItems: 'center',
+    marginTop: 2
+  },
+  seatCancelBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#8fb3a6'
   }
 });

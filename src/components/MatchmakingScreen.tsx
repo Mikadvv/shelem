@@ -12,6 +12,7 @@ import {
   kickFromRoomOnServer,
   leaveRoomOnServer,
   lookupUsersOnServer,
+  moveRoomSeatOnServer,
   sendRoomChatOnServer,
   setRoomReadyOnServer,
 } from '../utils/apiClient';
@@ -172,6 +173,11 @@ export function MatchmakingScreen({
   );
   const [room, setRoom] = useState<ServerRoom | null>(null);
   const [inviteSeat, setInviteSeat] = useState<number | null>(null);
+  const [seatMenu, setSeatMenu] = useState<{ seat: number; name: string } | null>(null);
+  const [seatMenuStep, setSeatMenuStep] = useState<'actions' | 'move'>('actions');
+  const [seatActionBusy, setSeatActionBusy] = useState(false);
+  const seatPressTimerRef = useRef<number | null>(null);
+  const seatPressFiredRef = useRef(false);
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupResults, setLookupResults] = useState<
     Array<{
@@ -617,9 +623,10 @@ export function MatchmakingScreen({
   };
 
   const handleHostKick = async (serverSeatIdx: number, name: string) => {
-    if (allFourReady) return;
+    if (allFourReady || seatActionBusy) return;
     const id = roomIdRef.current;
     if (!id) return;
+    setSeatActionBusy(true);
     try {
       const res = await kickFromRoomOnServer(id, serverSeatIdx);
       setRoom(res.room);
@@ -627,10 +634,54 @@ export function MatchmakingScreen({
       const rotated = [0, 1, 2, 3].map((rel) => res.room.seats[(myIdx + rel) % 4]);
       setJoinedSeats(rotated.map((s) => Boolean(s?.userId)));
       setReadySeats(rotated.map((s) => Boolean(s?.userId) && Boolean(s?.ready)));
+      setSeatMenu(null);
+      setSeatMenuStep('actions');
       showToast(`«${name}» از میز برداشته شد.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'خطا در برداشتن بازیکن.');
+    } finally {
+      setSeatActionBusy(false);
     }
+  };
+
+  const handleMoveSeat = async (fromSeat: number, toSeat: number) => {
+    if (allFourReady || seatActionBusy || fromSeat === toSeat) return;
+    const id = roomIdRef.current;
+    if (!id) return;
+    setSeatActionBusy(true);
+    try {
+      const res = await moveRoomSeatOnServer(id, fromSeat, toSeat);
+      setRoom(res.room);
+      const myIdx = Math.max(0, res.room.seats.findIndex((s) => s.userId === user.id));
+      const rotated = [0, 1, 2, 3].map((rel) => res.room.seats[(myIdx + rel) % 4]);
+      setJoinedSeats(rotated.map((s) => Boolean(s?.userId)));
+      setReadySeats(rotated.map((s) => Boolean(s?.userId) && Boolean(s?.ready)));
+      setSeatMenu(null);
+      setSeatMenuStep('actions');
+      showToast('جای بازیکن عوض شد.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'جابجایی بازیکن ناموفق بود.');
+    } finally {
+      setSeatActionBusy(false);
+    }
+  };
+
+  const clearSeatPressTimer = () => {
+    if (seatPressTimerRef.current !== null) {
+      window.clearTimeout(seatPressTimerRef.current);
+      seatPressTimerRef.current = null;
+    }
+  };
+
+  const startSeatPressTimer = (seat: number, name: string) => {
+    clearSeatPressTimer();
+    seatPressFiredRef.current = false;
+    seatPressTimerRef.current = window.setTimeout(() => {
+      seatPressTimerRef.current = null;
+      seatPressFiredRef.current = true;
+      setSeatMenu({ seat, name });
+      setSeatMenuStep('actions');
+    }, 420);
   };
 
   const handleToggleUserReady = async () => {
@@ -653,6 +704,14 @@ export function MatchmakingScreen({
 
   const isPrivateRoom = Boolean(room?.isPrivate ?? (tier.isPublic === false));
   const isRoomHost = room ? room.hostUserId === user.id : Boolean(tier.isHost ?? true);
+  // Custom/private tables are host-managed; official tables never expose kick / seat-move controls.
+  const isCustomRoom = Boolean(
+    room?.isCustom ||
+      room?.isPrivate ||
+      room?.tierId?.startsWith('tbl_') ||
+      tier.isPublic === false
+  );
+  const canManageSeats = isRoomHost && isCustomRoom;
   const myPublicInvitesUsed = useMemo(() => {
     if (!room) return 0;
     const pendingCount = room.seats.filter(
@@ -1040,12 +1099,16 @@ export function MatchmakingScreen({
           const remotePeer = seatInfo?.userId ? remotePeerByUserId.get(seatInfo.userId) : undefined;
           const invitedName =
             !joined && seatInfo?.invitedUserId ? seatInfo.invitedName || s.common.players : '';
-          const canHostKick =
-            room?.hostUserId === user.id && Boolean(seatInfo?.userId) && seatInfo?.userId !== user.id;
+          const canManageThisSeat =
+            canManageSeats && Boolean(seatInfo?.userId) && seatInfo?.userId !== user.id;
           return (
             <div
               key={opp.id}
               onClick={() => {
+                if (seatPressFiredRef.current) {
+                  seatPressFiredRef.current = false;
+                  return;
+                }
                 if (joined) {
                   playUiTone('click', soundEnabled);
                   setInspectedPlayer({
@@ -1063,6 +1126,15 @@ export function MatchmakingScreen({
                     bio: '',
                   });
                 }
+              }}
+              onPointerDown={() => {
+                if (canManageThisSeat) startSeatPressTimer(serverSeatIdx, displayName);
+              }}
+              onPointerUp={clearSeatPressTimer}
+              onPointerLeave={clearSeatPressTimer}
+              onPointerCancel={clearSeatPressTimer}
+              onContextMenu={(e) => {
+                if (canManageThisSeat) e.preventDefault();
               }}
               className={`${opp.seatCls} ${joined ? 'is-joined cursor-pointer' : ''} ${isReady ? 'is-ready' : ''}`}
             >
@@ -1083,20 +1155,6 @@ export function MatchmakingScreen({
                     <div className="m-seat-nm" dir={dir}>
                       <span>{displayName}</span>
                     </div>
-                    {canHostKick && !allFourReady && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleHostKick(serverSeatIdx, displayName);
-                        }}
-                        className="absolute -top-2 -right-1 z-10 px-1.5 py-0.5 rounded-full bg-rose-700/95 border border-rose-300/70 text-[9px] font-extrabold text-white flex items-center gap-0.5 shadow cursor-pointer"
-                        title={s.matchmaking.kickBtn}
-                      >
-                        <UserX className="w-2.5 h-2.5" />
-                        <span>{s.matchmaking.kickBtn}</span>
-                      </button>
-                    )}
                   </div>
                   {isReady ? (
                     <img className="m-seat-ready-pill" src="/assets/ui-m/m2-ready-pill.png" alt={s.common.ready} />
@@ -1538,6 +1596,93 @@ export function MatchmakingScreen({
               دعوت‌ها به‌صورت اعلان برای کاربر ارسال می‌شوند؛ اگر کاربر اجازهٔ دعوت‌شدن را محدود کرده باشد،
               درخواست رد می‌شود.
             </p>
+          </div>
+        </div>
+      )}
+
+      {seatMenu !== null && (
+        <div
+          className="fixed inset-0 z-[150] bg-black/75 flex items-center justify-center p-4"
+          dir={dir}
+          onClick={() => {
+            setSeatMenu(null);
+            setSeatMenuStep('actions');
+          }}
+        >
+          <div
+            className="w-full max-w-[320px] rounded-2xl border border-[#d4af37]/45 bg-[linear-gradient(180deg,#092b24_0%,#051916_100%)] p-4 space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-sm font-black text-[#f5d87d] flex items-center justify-between gap-2">
+              <span className="truncate">{seatMenu.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSeatMenu(null);
+                  setSeatMenuStep('actions');
+                }}
+                className="w-7 h-7 rounded-lg bg-[#08241d] border border-[#d4af37]/30 flex items-center justify-center text-[#d9c79b] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {seatMenuStep === 'actions' ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={seatActionBusy}
+                  onClick={() => void handleHostKick(seatMenu.seat, seatMenu.name)}
+                  className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-rose-800/80 border border-rose-400/40 px-3 py-2.5 text-xs font-extrabold text-white cursor-pointer disabled:opacity-50"
+                >
+                  <UserX className="w-4 h-4" />
+                  <span>حذف از میز</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={seatActionBusy}
+                  onClick={() => setSeatMenuStep('move')}
+                  className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#06231c] border border-[#d4af37]/35 px-3 py-2.5 text-xs font-extrabold text-[#f5d87d] cursor-pointer disabled:opacity-50"
+                >
+                  <span>⇄ جابجایی بازیکن</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold text-[#d9c79b]">انتخاب صندلی مقصد:</div>
+                {room?.seats
+                  .filter((s) => s.seat !== seatMenu.seat)
+                  .map((s) => {
+                    const occName = s.userId ? s.name || `#${s.seat + 1}` : 'خالی';
+                    return (
+                      <button
+                        key={s.seat}
+                        type="button"
+                        disabled={seatActionBusy}
+                        onClick={() => void handleMoveSeat(seatMenu.seat, s.seat)}
+                        className="w-full rounded-xl bg-[#06231c] border border-[#2dd4bf]/30 px-3 py-2.5 text-xs font-extrabold text-[#fdf4e2] cursor-pointer disabled:opacity-50"
+                      >
+                        {`صندلی ${num(s.seat + 1)} • ${occName}`}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={seatActionBusy}
+              onClick={() => {
+                if (seatMenuStep === 'move') setSeatMenuStep('actions');
+                else {
+                  setSeatMenu(null);
+                  setSeatMenuStep('actions');
+                }
+              }}
+              className="w-full rounded-xl bg-transparent border border-[#d4af37]/25 px-3 py-2 text-[11px] font-bold text-[#a9c2dc] cursor-pointer disabled:opacity-50"
+            >
+              بازگشت
+            </button>
           </div>
         </div>
       )}

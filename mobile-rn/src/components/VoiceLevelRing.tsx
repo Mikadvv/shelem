@@ -13,12 +13,19 @@ export interface VoiceLevelRingProps {
   borderRadius: number;
 }
 
-const BAR_WEIGHTS = [0.55, 0.9, 1.0, 0.85, 0.5];
+// Symmetric peak pattern so the ring reads like a media-player equalizer.
+const CIRCLE_BAR_WEIGHTS = [0.42, 0.7, 1.0, 0.86, 0.58, 0.46, 0.6, 0.92, 1.0, 0.76, 0.54, 0.38];
+const EDGE_BARS = [0.4, 0.65, 0.9, 1.0, 0.85, 0.7, 0.5];
 
 /**
- * Compact media-player-style voice level ring + 5-bar micro equalizer.
- * Intentionally avoids zIndex so Android SeatFrame keeps predictable child order.
- * Kept strictly inside the parent frame bounds so neighboring elements never shift.
+ * Media-player style voice visualiser wrapped around the seat frame:
+ *  - a glowing pulsing ring hugging the avatar/frame edge, and
+ *  - small radial equalizer bars around the perimeter that vibrate while the
+ *    player is speaking (driven by the live audio level of that seat).
+ *
+ * Everything stays strictly INSIDE the parent bounds (the seat frame clips with
+ * overflow:hidden), so the bars grow inward from the frame edge and never shift
+ * neighbouring elements.
  */
 export function VoiceLevelRing({
   level,
@@ -33,78 +40,134 @@ export function VoiceLevelRing({
   const speaking = active && clamped > 0.03;
 
   useEffect(() => {
-    const target = speaking ? Math.min(1, Math.max(0.22, clamped * 1.45)) : active ? 0.14 : 0;
+    const target = speaking ? Math.min(1, Math.max(0.25, clamped * 1.5)) : active ? 0.12 : 0;
     Animated.timing(pulse, {
       toValue: target,
-      duration: speaking ? 110 : 220,
+      duration: speaking ? 90 : 200,
       useNativeDriver: false,
     }).start();
   }, [active, clamped, speaking, pulse]);
 
   if (!active || width <= 0 || height <= 0) return null;
 
-  const pillHeight = Math.max(11, Math.min(15, Math.round(height * 0.2)));
-  const maxBarH = Math.max(6, pillHeight - 5);
-  const barW = Math.max(2, Math.min(3, Math.round(width * 0.038)));
-  const borderColor = pulse.interpolate({
+  const safeW = Math.max(40, Math.round(width));
+  const safeH = Math.max(40, Math.round(height));
+  const ringColor = pulse.interpolate({
     inputRange: [0, 0.2, 1],
-    outputRange: ['rgba(52,211,153,0)', 'rgba(52,211,153,0.45)', 'rgba(110,231,183,0.98)'],
+    outputRange: ['rgba(52,211,153,0)', 'rgba(52,211,153,0.5)', 'rgba(110,231,183,1)'],
   });
-  const borderWidth = speaking ? Math.max(1.8, Math.min(3.2, 1.6 + clamped * 2.1)) : 1.2;
-  const bottomOffset = shape === 'circle' ? Math.max(3, Math.round(height * 0.06)) : Math.max(3, Math.round(height * 0.05));
+  const ringWidth = speaking ? Math.max(2, Math.min(4, 1.8 + clamped * 2.4)) : 1.4;
 
+  const barColor = speaking ? '#5eead4' : 'rgba(167,243,208,0.55)';
+
+  if (shape === 'circle') {
+    const cx = safeW / 2;
+    const cy = safeH / 2;
+    const maxLen = Math.max(5, Math.round(Math.min(safeW, safeH) * 0.085));
+    const radius = Math.min(safeW, safeH) / 2 - 1; // outer edge of the bars = frame edge
+    const barW = Math.max(2, Math.min(4, Math.round(safeW * 0.03)));
+    const n = CIRCLE_BAR_WEIGHTS.length;
+    const ringR = radius - maxLen;
+    return (
+      <View pointerEvents="none" style={[styles.overlay, { width: safeW, height: safeH, borderRadius }]}>
+        <Animated.View
+          style={[
+            styles.ring,
+            {
+              left: (safeW - ringR * 2) / 2,
+              top: (safeH - ringR * 2) / 2,
+              width: ringR * 2,
+              height: ringR * 2,
+              borderRadius: ringR,
+              borderWidth: ringWidth,
+              borderColor: ringColor,
+              opacity: speaking ? 1 : 0.55,
+            },
+          ]}
+        />
+        {CIRCLE_BAR_WEIGHTS.map((w, i) => {
+          const dyn = speaking ? Math.max(0.18, Math.min(1, clamped * w * 1.7)) : 0.14;
+          const len = Math.max(2, Math.round(maxLen * dyn));
+          const deg = (i / n) * 360;
+          const centerOffset = radius - maxLen / 2; // container centre radius (bars grow inward from the edge)
+          return (
+            <View
+              key={i}
+              style={{
+                position: 'absolute',
+                left: cx - barW / 2,
+                top: cy - maxLen / 2,
+                width: barW,
+                height: maxLen,
+                alignItems: 'center',
+                transform: [{ rotate: `${deg}deg` }, { translateY: -centerOffset }],
+              }}
+            >
+              <View
+                style={{
+                  width: barW,
+                  height: len,
+                  borderRadius: barW / 2,
+                  backgroundColor: barColor,
+                }}
+              />
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+
+  // roundedSquare (game-table seat frames): glowing ring + two edge equalizers (top & bottom).
+  const maxBarH = Math.max(5, Math.round(safeH * 0.075));
+  const barW = Math.max(2, Math.min(4, Math.round(safeW * 0.03)));
+  const rowW = Math.min(safeW * 0.62, 140);
   return (
-    <View
-      pointerEvents="none"
-      style={[
-        styles.overlay,
-        {
-          width,
-          height,
-          borderRadius,
-        },
-      ]}
-    >
+    <View pointerEvents="none" style={[styles.overlay, { width: safeW, height: safeH, borderRadius }]}>
       <Animated.View
         style={[
           styles.ring,
           {
-            width,
-            height,
+            width: safeW,
+            height: safeH,
             borderRadius,
-            borderWidth,
-            borderColor,
-            opacity: speaking ? 1 : 0.65,
+            borderWidth: ringWidth,
+            borderColor: ringColor,
+            opacity: speaking ? 1 : 0.55,
           },
         ]}
       />
-      <View
-        style={[
-          styles.eqWrap,
-          {
-            bottom: bottomOffset,
-            height: pillHeight,
-            borderRadius: pillHeight / 2,
-            paddingHorizontal: shape === 'circle' ? 5 : 4,
-          },
-        ]}
-      >
-        {BAR_WEIGHTS.map((weight, idx) => {
-          const dynamic = speaking ? Math.max(0.24, Math.min(1, clamped * weight * 1.65)) : 0.22;
-          const barH = Math.max(2.5, Math.round(maxBarH * dynamic));
-          return (
-            <View
-              key={idx}
-              style={{
-                width: barW,
-                height: barH,
-                borderRadius: barW / 2,
-                backgroundColor: speaking ? '#5eead4' : 'rgba(167,243,208,0.65)',
-              }}
-            />
-          );
-        })}
-      </View>
+      {(['top', 'bottom'] as const).map((edge) => (
+        <View
+          key={edge}
+          style={{
+            position: 'absolute',
+            left: (safeW - rowW) / 2,
+            [edge]: Math.max(3, Math.round(safeH * 0.04)),
+            width: rowW,
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            justifyContent: 'space-around',
+            height: maxBarH,
+          }}
+        >
+          {EDGE_BARS.map((w, i) => {
+            const dyn = speaking ? Math.max(0.16, Math.min(1, clamped * w * 1.7)) : 0.14;
+            const len = Math.max(2, Math.round(maxBarH * dyn));
+            return (
+              <View
+                key={i}
+                style={{
+                  width: barW,
+                  height: len,
+                  borderRadius: barW / 2,
+                  backgroundColor: barColor,
+                }}
+              />
+            );
+          })}
+        </View>
+      ))}
     </View>
   );
 }
@@ -114,24 +177,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
+    overflow: 'hidden',
   },
   ring: {
     position: 'absolute',
-    left: 0,
-    top: 0,
-  },
-  eqWrap: {
-    position: 'absolute',
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    gap: 2,
-    paddingBottom: 2.5,
-    backgroundColor: 'rgba(3, 19, 14, 0.72)',
-    borderWidth: 0.75,
-    borderColor: 'rgba(94, 234, 212, 0.45)',
   },
 });
 

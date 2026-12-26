@@ -1544,7 +1544,7 @@ function pruneExpiredSessions() {
     }
   }
 }
-var ROOM_SEAT_STALE_MS = 35e3;
+var ROOM_SEAT_STALE_MS = 18e4;
 var ROOM_INVITE_STALE_MS = 9e4;
 function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
   const now = Date.now();
@@ -3962,16 +3962,18 @@ async function startServer() {
     res.json({ byTier });
   });
   app.get("/api/rooms/:roomId", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const roomId = String(req.params.roomId || "");
+    const existing = db.rooms[roomId];
+    if (existing) {
+      const seatNow = existing.seats.find((s) => s.userId === account.userId);
+      if (seatNow) seatNow.lastSeenAt = Date.now();
+    }
     pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
-    const room = db.rooms[String(req.params.roomId || "")];
+    const room = db.rooms[roomId];
     if (!room) {
       res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F \u06CC\u0627 \u0628\u0633\u062A\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A." });
       return;
-    }
-    const account = req.authAccount;
-    const mySeat = room.seats.find((s) => s.userId === account.userId);
-    if (mySeat) {
-      mySeat.lastSeenAt = Date.now();
     }
     res.json({ room: roomView(room) });
   });
@@ -4375,6 +4377,11 @@ async function startServer() {
       res.status(403).json({ error: "\u0641\u0642\u0637 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0631\u0627 \u0627\u0632 \u0635\u0646\u062F\u0644\u06CC \u0628\u0631\u062F\u0627\u0631\u062F." });
       return;
     }
+    const kickIsCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    if (!kickIsCustom) {
+      res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0627\u0645\u06A9\u0627\u0646 \u0628\u0631\u062F\u0627\u0634\u062A\u0646 \u0628\u0627\u0632\u06CC\u06A9\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+      return;
+    }
     const seatIdx = Number((req.body || {}).seat);
     const seat = room.seats.find((s) => s.seat === seatIdx);
     if (!seat || seat.userId === account.userId) {
@@ -4402,6 +4409,52 @@ async function startServer() {
         text: `\xAB${kickedAcc.displayName}\xBB \u062A\u0648\u0633\u0637 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u0632 \u0635\u0646\u062F\u0644\u06CC \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0634\u062F.`,
         kind: "kick"
       });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+  app.post("/api/rooms/:roomId/seat-move", requireAuth, (req, res) => {
+    const account = req.authAccount;
+    const room = db.rooms[String(req.params.roomId || "")];
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    if (room.hostUserId !== account.userId) {
+      res.status(403).json({ error: "\u0641\u0642\u0637 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u062C\u0627\u06CC \u0628\u0627\u0632\u06CC\u06A9\u0646\u0627\u0646 \u0631\u0627 \u062C\u0627\u0628\u062C\u0627 \u06A9\u0646\u062F." });
+      return;
+    }
+    const moveIsCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith("tbl_"));
+    if (!moveIsCustom) {
+      res.status(403).json({ error: "\u062F\u0631 \u0645\u06CC\u0632\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC \u0627\u0645\u06A9\u0627\u0646 \u062C\u0627\u0628\u062C\u0627\u06CC\u06CC \u0628\u0627\u0632\u06CC\u06A9\u0646\u0627\u0646 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." });
+      return;
+    }
+    if (room.status !== "waiting") {
+      res.status(400).json({ error: "\u062C\u0627\u0628\u062C\u0627\u06CC\u06CC \u0641\u0642\u0637 \u062F\u0631 \u0627\u062A\u0627\u0642 \u0627\u0646\u062A\u0638\u0627\u0631 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A." });
+      return;
+    }
+    const fromIdx = Number((req.body || {}).fromSeat);
+    const toIdx = Number((req.body || {}).toSeat);
+    if (!Number.isInteger(fromIdx) || !Number.isInteger(toIdx) || fromIdx === toIdx) {
+      res.status(400).json({ error: "\u0634\u0645\u0627\u0631\u0647 \u0635\u0646\u062F\u0644\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." });
+      return;
+    }
+    const fromSeat = room.seats.find((s) => s.seat === fromIdx);
+    const toSeat = room.seats.find((s) => s.seat === toIdx);
+    if (!fromSeat || !toSeat) {
+      res.status(400).json({ error: "\u0635\u0646\u062F\u0644\u06CC \u0645\u0648\u0631\u062F \u0646\u0638\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+      return;
+    }
+    if (!fromSeat.userId) {
+      res.status(400).json({ error: "\u0627\u06CC\u0646 \u0635\u0646\u062F\u0644\u06CC \u062E\u0627\u0644\u06CC \u0627\u0633\u062A." });
+      return;
+    }
+    const swapFields = ["userId", "ready", "lastSeenAt", "mediaVote", "invitedUserId", "invitedBy", "invitedAt"];
+    for (const f of swapFields) {
+      const a = fromSeat[f];
+      fromSeat[f] = toSeat[f];
+      toSeat[f] = a;
     }
     room.updatedAt = Date.now();
     saveDb(db);

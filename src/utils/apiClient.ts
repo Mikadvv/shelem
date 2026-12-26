@@ -637,6 +637,7 @@ export interface ServerRoom {
   currency: 'COINS' | 'USDT';
   isPractice: boolean;
   isPrivate: boolean;
+  isCustom?: boolean;
   inviteCode: string;
   hostUserId: string;
   seatInviters?: Record<string, string>;
@@ -712,6 +713,17 @@ export async function kickFromRoomOnServer(roomId: string, seat: number): Promis
   return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/kick`, {
     method: 'POST',
     body: JSON.stringify({ seat }),
+  });
+}
+
+export async function moveRoomSeatOnServer(
+  roomId: string,
+  fromSeat: number,
+  toSeat: number
+): Promise<{ room: ServerRoom }> {
+  return apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/seat-move`, {
+    method: 'POST',
+    body: JSON.stringify({ fromSeat, toSeat }),
   });
 }
 

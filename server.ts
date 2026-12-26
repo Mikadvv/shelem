@@ -850,7 +850,7 @@ function pruneExpiredSessions(): void {
   }
 }
 
-const ROOM_SEAT_STALE_MS = 35_000;
+const ROOM_SEAT_STALE_MS = 180_000;
 const ROOM_INVITE_STALE_MS = 90_000;
 
 function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
@@ -3788,16 +3788,20 @@ async function startServer() {
   });
 
   app.get('/api/rooms/:roomId', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const roomId = String(req.params.roomId || '');
+    // Touch the caller's seat BEFORE pruning: an active poller must never be pruned by its
+    // own request (otherwise a short reconnect/background pause deletes the whole room).
+    const existing = db.rooms[roomId];
+    if (existing) {
+      const seatNow = existing.seats.find((s) => s.userId === account.userId);
+      if (seatNow) seatNow.lastSeenAt = Date.now();
+    }
     pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
-    const room = db.rooms[String(req.params.roomId || '')];
+    const room = db.rooms[roomId];
     if (!room) {
       res.status(404).json({ error: 'اتاق یافت نشد یا بسته شده است.' });
       return;
-    }
-    const account = req.authAccount!;
-    const mySeat = room.seats.find((s) => s.userId === account.userId);
-    if (mySeat) {
-      mySeat.lastSeenAt = Date.now();
     }
     res.json({ room: roomView(room) });
   });
@@ -4230,6 +4234,11 @@ async function startServer() {
       res.status(403).json({ error: 'فقط میزبان می‌تواند بازیکن را از صندلی بردارد.' });
       return;
     }
+    const kickIsCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (!kickIsCustom) {
+      res.status(403).json({ error: 'در میزهای رسمی امکان برداشتن بازیکن وجود ندارد.' });
+      return;
+    }
     const seatIdx = Number((req.body || {}).seat);
     const seat = room.seats.find((s) => s.seat === seatIdx);
     if (!seat || seat.userId === account.userId) {
@@ -4257,6 +4266,54 @@ async function startServer() {
         text: `«${kickedAcc.displayName}» توسط میزبان از صندلی برداشته شد.`,
         kind: 'kick',
       });
+    }
+    room.updatedAt = Date.now();
+    saveDb(db);
+    res.json({ room: roomView(room) });
+  });
+
+  // Host-only seat move/swap inside a custom/private table (official tables are locked).
+  app.post('/api/rooms/:roomId/seat-move', requireAuth, (req: AuthedRequest, res: Response) => {
+    const account = req.authAccount!;
+    const room = db.rooms[String(req.params.roomId || '')];
+    if (!room) {
+      res.status(404).json({ error: 'اتاق یافت نشد.' });
+      return;
+    }
+    if (room.hostUserId !== account.userId) {
+      res.status(403).json({ error: 'فقط میزبان می‌تواند جای بازیکنان را جابجا کند.' });
+      return;
+    }
+    const moveIsCustom = Boolean(room.isCustom || room.isPrivate || room.tierId.startsWith('tbl_'));
+    if (!moveIsCustom) {
+      res.status(403).json({ error: 'در میزهای رسمی امکان جابجایی بازیکنان وجود ندارد.' });
+      return;
+    }
+    if (room.status !== 'waiting') {
+      res.status(400).json({ error: 'جابجایی فقط در اتاق انتظار ممکن است.' });
+      return;
+    }
+    const fromIdx = Number((req.body || {}).fromSeat);
+    const toIdx = Number((req.body || {}).toSeat);
+    if (!Number.isInteger(fromIdx) || !Number.isInteger(toIdx) || fromIdx === toIdx) {
+      res.status(400).json({ error: 'شماره صندلی نامعتبر است.' });
+      return;
+    }
+    const fromSeat = room.seats.find((s) => s.seat === fromIdx);
+    const toSeat = room.seats.find((s) => s.seat === toIdx);
+    if (!fromSeat || !toSeat) {
+      res.status(400).json({ error: 'صندلی مورد نظر یافت نشد.' });
+      return;
+    }
+    if (!fromSeat.userId) {
+      res.status(400).json({ error: 'این صندلی خالی است.' });
+      return;
+    }
+    const swapFields = ['userId', 'ready', 'lastSeenAt', 'mediaVote', 'invitedUserId', 'invitedBy', 'invitedAt'] as const;
+    for (const f of swapFields) {
+      const a = fromSeat[f];
+      (fromSeat as unknown as Record<string, unknown>)[f] = (toSeat as unknown as Record<string, unknown>)[f];
+      (toSeat as unknown as Record<string, unknown>)[f] = a;
     }
     room.updatedAt = Date.now();
     saveDb(db);

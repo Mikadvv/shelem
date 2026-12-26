@@ -320,6 +320,17 @@ export async function kickFromRoom(roomId: string, seat: number): Promise<{
     })
   });
 }
+export async function moveRoomSeat(roomId: string, fromSeat: number, toSeat: number): Promise<{
+  room: RoomView;
+}> {
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/seat-move`, {
+    method: 'POST',
+    body: JSON.stringify({
+      fromSeat,
+      toSeat
+    })
+  });
+}
 export async function fetchFriendsPresence(handles: string[]): Promise<{
   friends: Array<{
     userId: string;

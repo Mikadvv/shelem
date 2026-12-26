@@ -12,6 +12,7 @@ import {
   type RtcRemotePeer,
 } from './rnMediaShims';
 import type { VipSkinId } from '../types';
+import { getAbsoluteAssetUri } from '../data/tables';
 
 // Shared raw media stream cache across Waiting Room -> Game Table handoff
 const sharedStreamCache = new Map<string, MediaStream>();
@@ -252,12 +253,27 @@ function SeatMediaSlotInner({
   const isWeb = Platform.OS === 'web' && typeof document !== 'undefined';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hasFrames, setHasFrames] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [fallbackAvatarUri]);
   // Stable source object: the avatar <Image> must never be reset/reloaded when
   // the parent table re-renders (clock ticks, turn changes, …), otherwise the
-  // portrait blinks out for a frame on Android.
+  // portrait blinks out for a frame on Android. If the remote/uploaded avatar
+  // fails to load we fall back to a bundled portrait instead of staying black.
   const avatarSource = useMemo(
-    () => ({ uri: fallbackAvatarUri, cache: 'force-cache' as const }),
-    [fallbackAvatarUri]
+    () => ({
+      uri: !fallbackAvatarUri || avatarFailed ? getAbsoluteAssetUri('/assets/av-me.jpg') : fallbackAvatarUri,
+      cache: 'force-cache' as const,
+    }),
+    [fallbackAvatarUri, avatarFailed]
+  );
+  const hasLiveVideoTrack = Boolean(
+    stream &&
+      typeof (stream as any).getVideoTracks === 'function' &&
+      (stream as any)
+        .getVideoTracks()
+        .some((t: any) => t && t.readyState === 'live' && t.enabled !== false)
   );
 
   useEffect(() => {
@@ -323,8 +339,9 @@ function SeatMediaSlotInner({
         source={avatarSource}
         style={[styles.full, { borderRadius: radius }]}
         resizeMode="cover"
+        onError={() => setAvatarFailed(true)}
       />
-      {!isWeb && stream && camOn ? (
+      {!isWeb && stream && camOn && hasLiveVideoTrack ? (
         <PlatformVideoView stream={stream} muted={muted} borderRadius={radius} />
       ) : null}
       {isWeb && stream
