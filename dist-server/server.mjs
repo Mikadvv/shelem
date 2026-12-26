@@ -1,7 +1,7 @@
 // server.ts
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import fs2 from "node:fs";
+import path2 from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express from "express";
@@ -1114,16 +1114,134 @@ function runAceDrawSeat(startSeat = 0) {
   return { winnerSeat: startSeat, aceCard: { id: "spades_A", suit: "spades", rank: "A", points: 0 } };
 }
 
+// server/log.ts
+import fs from "node:fs";
+import path from "node:path";
+var ALL_LOG_CHANNELS = ["session", "room", "security", "media", "support", "dev"];
+function defaultChannels() {
+  return { session: true, room: true, security: true, media: true, support: true, dev: true };
+}
+function resolveConfig(dataDir) {
+  const cfg = {
+    channels: defaultChannels(),
+    maxBytes: 2 * 1024 * 1024,
+    maxFiles: 3
+  };
+  try {
+    const cfgPath = path.join(dataDir, "log-config.json");
+    if (fs.existsSync(cfgPath)) {
+      const raw = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+      if (raw && typeof raw === "object") {
+        for (const ch of ALL_LOG_CHANNELS) {
+          if (raw.channels && typeof raw.channels[ch] === "boolean") cfg.channels[ch] = raw.channels[ch];
+        }
+        if (typeof raw.maxBytes === "number" && raw.maxBytes >= 64 * 1024) cfg.maxBytes = Math.round(raw.maxBytes);
+        if (typeof raw.maxFiles === "number" && raw.maxFiles >= 1 && raw.maxFiles <= 20) {
+          cfg.maxFiles = Math.round(raw.maxFiles);
+        }
+      }
+    }
+  } catch {
+  }
+  const white = String(process.env.SHELEM_LOG_CHANNELS || "").trim();
+  if (white) {
+    const set = new Set(white.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+    for (const ch of ALL_LOG_CHANNELS) cfg.channels[ch] = set.has(ch);
+  }
+  const black = String(process.env.SHELEM_LOG_DISABLED || "").trim();
+  if (black) {
+    const set = new Set(black.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+    for (const ch of ALL_LOG_CHANNELS) {
+      if (set.has(ch)) cfg.channels[ch] = false;
+    }
+  }
+  return cfg;
+}
+function rotate(file, maxFiles) {
+  try {
+    for (let i = maxFiles - 1; i >= 1; i--) {
+      const from = `${file}.${i}`;
+      const to = `${file}.${i + 1}`;
+      if (fs.existsSync(from)) fs.renameSync(from, to);
+    }
+    if (fs.existsSync(file)) fs.renameSync(file, `${file}.1`);
+  } catch {
+  }
+}
+function createLogger(opts) {
+  const dir = path.join(opts.dataDir, "logs");
+  const config = resolveConfig(opts.dataDir);
+  const throttle = /* @__PURE__ */ new Map();
+  let dirReady = false;
+  const ensureDir = () => {
+    if (dirReady) return;
+    try {
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 488 });
+      dirReady = true;
+    } catch {
+    }
+  };
+  const log2 = (channel, event, fields, logOpts) => {
+    try {
+      if (!config.channels[channel]) return;
+      const throttleMs = logOpts && logOpts.throttleMs ? logOpts.throttleMs : 0;
+      const now = Date.now();
+      if (throttleMs > 0) {
+        const key = `${channel}:${event}`;
+        const last = throttle.get(key) || 0;
+        if (now - last < throttleMs) return;
+        throttle.set(key, now);
+        if (throttle.size > 500) throttle.clear();
+      }
+      ensureDir();
+      const file = path.join(dir, `${channel}.log`);
+      const entry = { t: new Date(now).toISOString(), ch: channel, ev: event };
+      if (fields) {
+        for (const [k, v] of Object.entries(fields)) {
+          if (v !== void 0) entry[k] = v;
+        }
+      }
+      const line = JSON.stringify(entry) + "\n";
+      try {
+        const st = fs.statSync(file);
+        if (st.size + line.length > config.maxBytes) rotate(file, config.maxFiles);
+      } catch {
+      }
+      fs.appendFileSync(file, line, { encoding: "utf8", mode: 416 });
+    } catch {
+    }
+  };
+  return {
+    dir,
+    log: log2,
+    isEnabled: (channel) => Boolean(config.channels[channel]),
+    config
+  };
+}
+function reqMeta(req) {
+  const h = req.headers || {};
+  const xf = typeof h["x-forwarded-for"] === "string" ? String(h["x-forwarded-for"]) : "";
+  const ip = (xf.split(",")[0] || "").trim() || req.ip || req.socket?.remoteAddress || "";
+  const ua = typeof h["user-agent"] === "string" ? String(h["user-agent"]) : "";
+  return {
+    ip: ip.replace(/^::ffff:/, ""),
+    ua: ua.slice(0, 140),
+    method: req.method,
+    path: String(req.originalUrl || "").split("?")[0]
+  };
+}
+
 // server.ts
 dotenv.config();
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path.dirname(__filename);
-var APP_ROOT = path.basename(__dirname) === "dist-server" ? path.resolve(__dirname, "..") : __dirname;
+var __dirname = path2.dirname(__filename);
+var APP_ROOT = path2.basename(__dirname) === "dist-server" ? path2.resolve(__dirname, "..") : __dirname;
 var PORT = Number(process.env.PORT) || 3e3;
 var IS_PROD = process.env.NODE_ENV === "production";
-var DATA_DIR = path.resolve(APP_ROOT, ".data");
-var DB_PATH = path.resolve(DATA_DIR, "shelem-ledger.json");
-var AVATAR_UPLOAD_DIR = path.resolve(APP_ROOT, "public/assets/uploads/avatars");
+var DATA_DIR = path2.resolve(APP_ROOT, ".data");
+var DB_PATH = path2.resolve(DATA_DIR, "shelem-ledger.json");
+var log = createLogger({ dataDir: DATA_DIR });
+var AVATAR_UPLOAD_DIR = path2.resolve(APP_ROOT, "public/assets/uploads/avatars");
 var AVATAR_MAX_BYTES = 9e5;
 var COINS_PER_USDT = 1e3;
 var TOMAN_PER_USDT = Number(process.env.TOMAN_PER_USDT) || 3e5;
@@ -1215,8 +1333,8 @@ var SERVER_WHEEL_PRIZES = [
   { id: "p7", label: "\u06F3\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 30, color: "#5f3b0c" },
   { id: "p8", label: "\u06F5\u06F0 \u0633\u06A9\u0647", type: "COINS", value: 50, color: "#845916" }
 ];
-var I18N_DIR = path.resolve(DATA_DIR, "i18n");
-var APP_CONFIG_PATH = path.resolve(DATA_DIR, "app-config.json");
+var I18N_DIR = path2.resolve(DATA_DIR, "i18n");
+var APP_CONFIG_PATH = path2.resolve(DATA_DIR, "app-config.json");
 var DEFAULT_APP_CONFIG = {
   app: {
     latestVersionCode: 7,
@@ -1241,8 +1359,8 @@ var DEFAULT_APP_CONFIG = {
 function loadOwnerAppConfig() {
   let parsed = null;
   try {
-    if (fs.existsSync(APP_CONFIG_PATH)) {
-      parsed = JSON.parse(fs.readFileSync(APP_CONFIG_PATH, "utf8"));
+    if (fs2.existsSync(APP_CONFIG_PATH)) {
+      parsed = JSON.parse(fs2.readFileSync(APP_CONFIG_PATH, "utf8"));
     }
   } catch {
     parsed = null;
@@ -1365,8 +1483,8 @@ function createInitialDb() {
 }
 function loadDb() {
   try {
-    if (fs.existsSync(DB_PATH)) {
-      const raw = fs.readFileSync(DB_PATH, "utf8");
+    if (fs2.existsSync(DB_PATH)) {
+      const raw = fs2.readFileSync(DB_PATH, "utf8");
       const parsed = JSON.parse(raw);
       if (parsed && parsed.accounts && Array.isArray(parsed.transactions)) {
         return {
@@ -1402,12 +1520,12 @@ function loadDb() {
   return initial;
 }
 function saveDb(db2) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs2.existsSync(DATA_DIR)) {
+    fs2.mkdirSync(DATA_DIR, { recursive: true });
   }
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db2, null, 2), "utf8");
-  fs.renameSync(tmpPath, DB_PATH);
+  fs2.writeFileSync(tmpPath, JSON.stringify(db2, null, 2), "utf8");
+  fs2.renameSync(tmpPath, DB_PATH);
 }
 var db = loadDb();
 function getAccountLabel(accountId) {
@@ -1511,6 +1629,7 @@ function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   if (!token) {
+    log.log("security", "auth_missing_token", reqMeta(req), { throttleMs: 5e3 });
     res.status(401).json({ error: "\u0646\u0634\u0633\u062A \u06A9\u0627\u0631\u0628\u0631\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u0648\u0627\u0631\u062F \u0634\u0648\u06CC\u062F." });
     return;
   }
@@ -1520,11 +1639,13 @@ function requireAuth(req, res, next) {
       delete db.sessions[token];
       saveDb(db);
     }
+    log.log("security", "auth_invalid_token", { ...reqMeta(req), expired: Boolean(session) }, { throttleMs: 5e3 });
     res.status(401).json({ error: "\u0646\u0634\u0633\u062A \u0634\u0645\u0627 \u0645\u0646\u0642\u0636\u06CC \u0634\u062F\u0647 \u0627\u0633\u062A." });
     return;
   }
   const account = db.accounts[session.userId];
   if (!account) {
+    log.log("security", "auth_account_missing", reqMeta(req), { throttleMs: 5e3 });
     res.status(401).json({ error: "\u062D\u0633\u0627\u0628 \u06A9\u0627\u0631\u0628\u0631\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
     return;
   }
@@ -1568,6 +1689,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
     if (!room || room.status === "closed") {
       delete db.rooms[roomId];
       clearRoomBans(roomId);
+      log.log("room", "room_deleted", { roomId, reason: "closed" });
       changed = true;
       continue;
     }
@@ -1576,6 +1698,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
       if (!hasLiveMatch && now - (room.updatedAt || room.createdAt) > 45e3) {
         delete db.rooms[roomId];
         clearRoomBans(roomId);
+        log.log("room", "room_deleted", { roomId, reason: "playing_no_live_match", tierId: room.tierId });
         changed = true;
       }
       continue;
@@ -1585,6 +1708,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
         const lastSeen = seat.lastSeenAt || room.updatedAt || room.createdAt || 0;
         const accExists = Boolean(db.accounts[seat.userId]);
         if (!accExists || now - lastSeen > ROOM_SEAT_STALE_MS) {
+          const staleUid = seat.userId;
           if (room.seatInviters && seat.userId) {
             delete room.seatInviters[seat.userId];
           }
@@ -1592,6 +1716,13 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
           seat.ready = false;
           seat.lastSeenAt = void 0;
           seat.joinedAt = void 0;
+          log.log("room", "room_seat_stale", {
+            roomId,
+            uid: staleUid,
+            seat: seat.seat,
+            ageMs: now - lastSeen,
+            accountMissing: !accExists
+          });
           changed = true;
         }
       } else if (seat.invitedUserId) {
@@ -1608,6 +1739,10 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
     if (filledSeats.length === 4) {
       if (!room.readyDeadline) {
         room.readyDeadline = now + ROOM_READY_TIMEOUT_MS;
+        log.log("room", "room_ready_deadline_armed", {
+          roomId,
+          deadline: new Date(room.readyDeadline).toISOString()
+        });
         changed = true;
       } else if (now >= room.readyDeadline) {
         for (const seat of room.seats) {
@@ -1615,6 +1750,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
           const uid = seat.userId;
           const acc = db.accounts[uid];
           addRoomBan(roomId, uid);
+          log.log("room", "room_ready_timeout_kick", { roomId, uid, seat: seat.seat });
           if (room.seatInviters && uid) delete room.seatInviters[uid];
           if (room.mediaVotes && room.mediaVotes[uid] !== void 0) delete room.mediaVotes[uid];
           seat.userId = null;
@@ -1647,6 +1783,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
     if (occupiedSeats.length === 0) {
       delete db.rooms[roomId];
       clearRoomBans(roomId);
+      log.log("room", "room_deleted", { roomId, reason: "all_seats_empty", tierId: room.tierId });
       changed = true;
       continue;
     }
@@ -1673,6 +1810,7 @@ function createRateLimiter(windowMs, maxRequests) {
     }
     entry.count += 1;
     if (entry.count > maxRequests) {
+      log.log("security", "rate_limited", { ...reqMeta(req), count: entry.count, windowMs }, { throttleMs: 3e3 });
       res.status(429).json({ error: "\u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0645\u062C\u0627\u0632 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u06A9\u0645\u06CC \u0628\u0639\u062F \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
       return;
     }
@@ -1841,6 +1979,24 @@ async function startServer() {
     next();
   });
   app.use(express.json({ limit: "2mb" }));
+  app.use((req, res, next) => {
+    const startedAt = Date.now();
+    res.on("finish", () => {
+      try {
+        const status = res.statusCode;
+        const meta = reqMeta(req);
+        if (status >= 500) {
+          log.log("support", "http_5xx", { ...meta, status, ms: Date.now() - startedAt }, { throttleMs: 1e3 });
+        } else if (status === 401 || status === 403 || status === 429) {
+          log.log("security", "http_denied", { ...meta, status }, { throttleMs: 2e3 });
+        } else if (status >= 400) {
+          log.log("dev", "http_4xx", { ...meta, status }, { throttleMs: 2e3 });
+        }
+      } catch {
+      }
+    });
+    next();
+  });
   const authRateLimit = createRateLimiter(6e4, 30);
   const financeRateLimit = createRateLimiter(6e4, 45);
   app.get("/healthz", (_req, res) => {
@@ -1874,6 +2030,12 @@ async function startServer() {
       message: `\u062A\u06CC\u06A9\u062A \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0634\u0645\u0627 \u0628\u0627 \u0634\u0645\u0627\u0631\u0647 ${ticket.id} \u062B\u0628\u062A \u0634\u062F \u0648 \u062A\u0648\u0633\u0637 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`
     });
     saveDb(db);
+    log.log("support", "ticket_created", {
+      ticketId: ticket.id,
+      uid: account.userId,
+      subject: cleanSubject,
+      messageLen: cleanMessage.length
+    });
     res.json({
       ticket: { id: ticket.id, status: ticket.status, createdAt: ticket.createdAt },
       message: "\u062A\u06CC\u06A9\u062A \u0634\u0645\u0627 \u062B\u0628\u062A \u0634\u062F \u0648 \u062A\u0648\u0633\u0637 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F."
@@ -1900,13 +2062,13 @@ async function startServer() {
     const packs = {};
     let languages = [];
     try {
-      if (fs.existsSync(I18N_DIR)) {
-        for (const f of fs.readdirSync(I18N_DIR)) {
+      if (fs2.existsSync(I18N_DIR)) {
+        for (const f of fs2.readdirSync(I18N_DIR)) {
           const m = /^([a-z0-9_-]+)\.([a-z0-9_-]+)\.json$/i.exec(f);
           if (!m || m[1].toLowerCase() !== appKey) continue;
           const lang = m[2].toLowerCase();
           try {
-            packs[lang] = JSON.parse(fs.readFileSync(path.join(I18N_DIR, f), "utf8"));
+            packs[lang] = JSON.parse(fs2.readFileSync(path2.join(I18N_DIR, f), "utf8"));
             languages.push(lang);
           } catch {
           }
@@ -1935,14 +2097,14 @@ async function startServer() {
       res.status(400).json({ error: "Invalid language code" });
       return;
     }
-    const filePath = path.join(I18N_DIR, `${appKey}.${lang}.json`);
-    if (!fs.existsSync(filePath)) {
+    const filePath = path2.join(I18N_DIR, `${appKey}.${lang}.json`);
+    if (!fs2.existsSync(filePath)) {
       res.status(404).json({ error: "Language pack not found", app: appKey, lang });
       return;
     }
     try {
-      const pack = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      const stat = fs.statSync(filePath);
+      const pack = JSON.parse(fs2.readFileSync(filePath, "utf8"));
+      const stat = fs2.statSync(filePath);
       res.setHeader("Cache-Control", "no-cache");
       res.json({
         schemaVersion: "1.0.0",
@@ -2009,7 +2171,9 @@ async function startServer() {
       const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
       const callerSession = bearerToken && db.sessions[bearerToken] && db.sessions[bearerToken].expiresAt > Date.now() ? db.sessions[bearerToken] : null;
       let account = db.accounts[resolvedId];
+      let isNewAccount = false;
       if (!account) {
+        isNewAccount = true;
         const walletAddress = makeWalletAddress(resolvedId);
         account = {
           userId: resolvedId,
@@ -2073,6 +2237,11 @@ async function startServer() {
         expiresAt: now + 30 * 24 * 60 * 60 * 1e3
       };
       saveDb(db);
+      log.log("session", isNewAccount ? "account_created" : "session_created", {
+        ...reqMeta(req),
+        uid: account.userId,
+        handle: account.handle
+      });
       res.json({
         token,
         account: {
@@ -2136,6 +2305,7 @@ async function startServer() {
       delete db.sessions[req.authToken];
       saveDb(db);
     }
+    log.log("session", "logout", { ...reqMeta(req), uid: req.authAccount?.userId });
     res.json({ ok: true });
   });
   app.get("/api/wallet/summary", requireAuth, (req, res) => {
@@ -3605,10 +3775,10 @@ async function startServer() {
           const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ""), "base64");
           if (buf.length > 0 && buf.length <= AVATAR_MAX_BYTES) {
             const ext = dataMatch[1].toLowerCase() === "png" ? "png" : dataMatch[1].toLowerCase() === "webp" ? "webp" : "jpg";
-            fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+            fs2.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
             const safeId = account.userId.replace(/[^a-zA-Z0-9_]/g, "");
             const fileName = `${safeId}_${Date.now()}.${ext}`;
-            fs.writeFileSync(path.join(AVATAR_UPLOAD_DIR, fileName), buf);
+            fs2.writeFileSync(path2.join(AVATAR_UPLOAD_DIR, fileName), buf);
             account.avatarUrl = `/assets/uploads/avatars/${fileName}`;
           }
         } catch {
@@ -3929,6 +4099,7 @@ async function startServer() {
       }
       if (room) {
         if (db.roomBans?.[room.id]?.[account.userId]) {
+          log.log("room", "room_enter_banned", { ...reqMeta(req), roomId: room.id, uid: account.userId });
           res.status(403).json({
             error: "\u0634\u0645\u0627 \u0628\u0647\u200C\u062F\u0644\u06CC\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0646\u0634\u062F\u0646 \u0627\u0632 \u0627\u06CC\u0646 \u0627\u062A\u0627\u0642 \u0627\u062E\u0631\u0627\u062C \u0634\u062F\u0647\u200C\u0627\u06CC\u062F\u061B \u067E\u0633 \u0627\u0632 \u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0627\u062A\u0627\u0642\u060C \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0634\u0645\u0627 \u0628\u0631\u062F\u0627\u0634\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."
           });
@@ -3956,6 +4127,14 @@ async function startServer() {
         seat.lastSeenAt = now2;
         room.updatedAt = now2;
         saveDb(db);
+        log.log("room", "room_enter", {
+          ...reqMeta(req),
+          roomId: room.id,
+          tierId: room.tierId,
+          seat: seatIdx,
+          uid: account.userId,
+          occupied: room.seats.filter((s) => Boolean(s.userId)).length
+        });
         res.json({ room: roomView(room), seat: seatIdx });
         return;
       }
@@ -4007,6 +4186,14 @@ async function startServer() {
       };
       db.rooms[newRoom.id] = newRoom;
       saveDb(db);
+      log.log("room", "room_create", {
+        ...reqMeta(req),
+        roomId: newRoom.id,
+        tierId,
+        gameType: derivedGameType,
+        uid: account.userId,
+        private: derivedPrivate
+      });
       res.json({ room: roomView(newRoom), seat: 0 });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : "\u0648\u0631\u0648\u062F \u0628\u0647 \u0645\u06CC\u0632 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F." });
@@ -4041,6 +4228,7 @@ async function startServer() {
     pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
     const room = db.rooms[roomId];
     if (!room) {
+      log.log("room", "room_get_404", { ...reqMeta(req), roomId, uid: account.userId }, { throttleMs: 2e3 });
       res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F \u06CC\u0627 \u0628\u0633\u062A\u0647 \u0634\u062F\u0647 \u0627\u0633\u062A." });
       return;
     }
@@ -4083,6 +4271,13 @@ async function startServer() {
     }
     room.updatedAt = now;
     saveDb(db);
+    log.log("room", "room_ready", {
+      roomId: room.id,
+      uid: account.userId,
+      ready: nextReady,
+      occupied,
+      status: room.status
+    });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/rule", requireAuth, (req, res) => {
@@ -4124,6 +4319,7 @@ async function startServer() {
     });
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_rule_set", { roomId: room.id, uid: account.userId, jokerMode: nextJoker });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/media-permission", requireAuth, (req, res) => {
@@ -4155,6 +4351,7 @@ async function startServer() {
     });
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_media_permission", { roomId: room.id, uid: account.userId, allow });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/vote-rule", requireAuth, (req, res) => {
@@ -4237,6 +4434,14 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_vote_rule", {
+      roomId: room.id,
+      uid: account.userId,
+      vote,
+      joker: counts.joker,
+      classic: counts.classic,
+      locked: room.ruleLockedByMajority
+    });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/chat", requireAuth, (req, res) => {
@@ -4266,6 +4471,7 @@ async function startServer() {
     });
     room.updatedAt = now;
     saveDb(db);
+    log.log("room", "room_chat", { roomId: room.id, uid: account.userId, text: text.slice(0, 120) });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/leave", requireAuth, (req, res) => {
@@ -4315,6 +4521,13 @@ async function startServer() {
       room.updatedAt = Date.now();
     }
     saveDb(db);
+    log.log("room", "room_leave", {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      occupiedAfter: occupied,
+      roomDeleted: occupied === 0
+    });
     res.json({ ok: true });
   });
   app.post("/api/rooms/:roomId/invite", requireAuth, (req, res) => {
@@ -4410,6 +4623,14 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_invite", {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      targetUid: target.userId,
+      seat: seatIdx,
+      notified
+    });
     res.json({
       ok: true,
       notified,
@@ -4438,6 +4659,7 @@ async function startServer() {
       }
     }
     saveDb(db);
+    log.log("room", "room_invite_decline", { roomId: String(req.params.roomId || ""), uid: account.userId });
     res.json({ ok: true });
   });
   app.post("/api/rooms/:roomId/kick", requireAuth, (req, res) => {
@@ -4487,6 +4709,13 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_kick", {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      kickedUid: kickedAcc?.userId,
+      seat: seatIdx
+    });
     res.json({ room: roomView(room) });
   });
   app.post("/api/rooms/:roomId/seat-move", requireAuth, (req, res) => {
@@ -4533,6 +4762,7 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log("room", "room_seat_move", { roomId: room.id, uid: account.userId, from: fromIdx, to: toIdx });
     res.json({ room: roomView(room) });
   });
   const liveMatches = /* @__PURE__ */ new Map();
@@ -4745,12 +4975,14 @@ async function startServer() {
     room.readyDeadline = void 0;
     clearRoomBans(room.id);
     room.updatedAt = Date.now();
+    log.log("room", "match_started", { roomId: room.id, tierId: room.tierId, gameType, jokerMode });
     return match;
   };
   const settleLiveMatch = (m) => {
     if (m.settled || !m.winnerTeam) return;
     m.settled = true;
     m.status = "finished";
+    log.log("room", "match_finished", { roomId: m.roomId, tierId: m.tierId, winnerTeam: m.winnerTeam, rounds: m.roundNumber });
     const isOfficial = Object.prototype.hasOwnProperty.call(DEFAULT_TABLE_XP_RULES, m.tierId);
     const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
     const entryFee = m.currency === "USDT" ? m.entryUsdt : m.entryCoins;
@@ -4908,10 +5140,10 @@ async function startServer() {
   };
   const buildHokmHistoryFromLogs = (logs) => {
     const out = [];
-    for (const log of logs) {
-      for (const c of log.cards || []) {
+    for (const log2 of logs) {
+      for (const c of log2.cards || []) {
         if (typeof c.seat === "number" && c.card) {
-          out.push({ trickNumber: log.trickNumber, seat: c.seat, card: c.card });
+          out.push({ trickNumber: log2.trickNumber, seat: c.seat, card: c.card });
         }
       }
     }
@@ -5297,10 +5529,10 @@ async function startServer() {
       } : null,
       winnerIsMe: m.winnerTeam ? m.winnerTeam === "A" === myTeamIsA : null,
       nextHandReadySeats: m.nextHandReadySeats.map(toRel),
-      moveLogs: m.moveLogs.map((log) => ({
-        ...log,
-        winnerSeat: typeof log.winnerSeat === "number" ? toRel(log.winnerSeat) : void 0,
-        cards: log.cards.map((c) => ({
+      moveLogs: m.moveLogs.map((log2) => ({
+        ...log2,
+        winnerSeat: typeof log2.winnerSeat === "number" ? toRel(log2.winnerSeat) : void 0,
+        cards: log2.cards.map((c) => ({
           ...c,
           seat: typeof c.seat === "number" ? toRel(c.seat) : void 0
         }))
@@ -6048,6 +6280,7 @@ async function startServer() {
       iceServers.push({ urls: ["stun:stun.l.google.com:19302"] });
     }
     res.json({ iceServers });
+    log.log("media", "rtc_ice", { uid: req.authAccount?.userId, turnsConfigured: Boolean(secret) }, { throttleMs: 5e3 });
   });
   const b64Url = (input) => Buffer.from(input).toString("base64").replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   const createLiveKitToken = (opts) => {
@@ -6114,6 +6347,7 @@ async function startServer() {
       token,
       canPublish: mediaAllowed
     });
+    log.log("media", "livekit_token", { roomId, uid: account.userId, canPublish: mediaAllowed });
   });
   app.post("/api/rtc/join", requireAuth, (req, res) => {
     const { roomId, peerId, displayName } = req.body || {};
@@ -6156,6 +6390,12 @@ async function startServer() {
       }
     }
     res.json({ peerId, peers });
+    log.log("media", "rtc_join", {
+      roomId,
+      uid: acc.userId,
+      peerId,
+      peers: peers.length
+    });
   });
   app.post("/api/rtc/signal", requireAuth, (req, res) => {
     const { roomId, from, to, data } = req.body || {};
@@ -6169,13 +6409,18 @@ async function startServer() {
       return;
     }
     sender.lastSeen = Date.now();
-    res.json({ ok: rtcDeliver(roomId, to, from, data) });
+    const delivered = rtcDeliver(roomId, to, from, data);
+    if (!delivered) {
+      log.log("media", "rtc_signal_undelivered", { roomId, from, to, uid: req.authAccount.userId }, { throttleMs: 1e3 });
+    }
+    res.json({ ok: delivered });
   });
   app.get("/api/rtc/poll", requireAuth, (req, res) => {
     const roomId = String(req.query.roomId || "");
     const peerId = String(req.query.peerId || "");
     const peer = rtcRooms.get(roomId)?.get(peerId);
     if (!peer) {
+      log.log("media", "rtc_poll_gone", { roomId, peerId, uid: req.authAccount.userId }, { throttleMs: 5e3 });
       res.json({ messages: [], peers: [], gone: true });
       return;
     }
@@ -6240,9 +6485,10 @@ async function startServer() {
     for (const p of room.values()) {
       rtcDeliver(roomId, p.peerId, peerId, { type: "peer-left", peerId });
     }
+    log.log("media", "rtc_leave", { roomId, uid: req.authAccount.userId, peerId }, { throttleMs: 1e3 });
     res.json({ ok: true });
   });
-  const publicAssetsDir = path.resolve(APP_ROOT, "public/assets");
+  const publicAssetsDir = path2.resolve(APP_ROOT, "public/assets");
   app.use(
     "/assets",
     express.static(publicAssetsDir, {
@@ -6255,7 +6501,7 @@ async function startServer() {
   );
   app.use(
     "/mediapipe",
-    express.static(path.resolve(APP_ROOT, "public/mediapipe"), {
+    express.static(path2.resolve(APP_ROOT, "public/mediapipe"), {
       maxAge: "365d",
       immutable: true,
       setHeaders: (res, filePath) => {
@@ -6272,7 +6518,7 @@ async function startServer() {
   );
   app.use(
     "/models",
-    express.static(path.resolve(APP_ROOT, "public/models"), {
+    express.static(path2.resolve(APP_ROOT, "public/models"), {
       maxAge: "365d",
       immutable: true,
       setHeaders: (res) => {
@@ -6288,7 +6534,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(APP_ROOT, "dist");
+    const distDir = path2.resolve(APP_ROOT, "dist");
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
@@ -6302,7 +6548,7 @@ async function startServer() {
     );
     app.get("*", (_req, res) => {
       res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      res.sendFile(path.join(distDir, "index.html"));
+      res.sendFile(path2.join(distDir, "index.html"));
     });
   }
   app.use((err, _req, res, _next) => {
@@ -6310,14 +6556,26 @@ async function startServer() {
       res.status(400).json({ error: "\u0633\u0627\u062E\u062A\u0627\u0631 \u062F\u0627\u062F\u0647 \u0627\u0631\u0633\u0627\u0644\u06CC (JSON) \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
       return;
     }
-    console.error("Unhandled server error:", err instanceof Error ? err.message : "unknown");
+    const msg = err instanceof Error ? err.message : "unknown";
+    log.log("support", "unhandled_error", {
+      ...reqMeta(_req),
+      message: msg,
+      stack: err instanceof Error && err.stack ? err.stack.split("\n").slice(0, 4).join(" | ") : void 0
+    });
+    console.error("Unhandled server error:", msg);
     res.status(500).json({ error: "\u062E\u0637\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0633\u0631\u0648\u0631. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
   });
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Shelem Live server running on http://0.0.0.0:${PORT}`);
+    log.log("dev", "server_started", {
+      port: PORT,
+      channels: log.config.channels,
+      logDir: log.dir
+    });
   });
 }
 startServer().catch((err) => {
+  log.log("support", "server_start_failed", { message: err instanceof Error ? err.message : String(err) });
   console.error("Failed to start server:", err);
   process.exit(1);
 });

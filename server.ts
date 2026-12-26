@@ -42,6 +42,7 @@ import {
   type HokmPlayedRecord,
 } from './server/hokmBotEngine.ts';
 import type { Card as GameCard, Suit as GameSuit, TrickMoveLog } from './src/types/shelem.ts';
+import { createLogger, reqMeta } from './server/log.ts';
 
 dotenv.config();
 
@@ -54,6 +55,8 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 const DATA_DIR = path.resolve(APP_ROOT, '.data');
 const DB_PATH = path.resolve(DATA_DIR, 'shelem-ledger.json');
+// Bounded per-channel JSON-lines logs (session / room / security / media / support / dev).
+const log = createLogger({ dataDir: DATA_DIR });
 // Custom (cropped) profile pictures are stored here and served from /assets.
 const AVATAR_UPLOAD_DIR = path.resolve(APP_ROOT, 'public/assets/uploads/avatars');
 const AVATAR_MAX_BYTES = 900_000;
@@ -820,6 +823,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!token) {
+    log.log('security', 'auth_missing_token', reqMeta(req), { throttleMs: 5000 });
     res.status(401).json({ error: 'نشست کاربری یافت نشد. لطفاً دوباره وارد شوید.' });
     return;
   }
@@ -829,11 +833,13 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
       delete db.sessions[token];
       saveDb(db);
     }
+    log.log('security', 'auth_invalid_token', { ...reqMeta(req), expired: Boolean(session) }, { throttleMs: 5000 });
     res.status(401).json({ error: 'نشست شما منقضی شده است.' });
     return;
   }
   const account = db.accounts[session.userId];
   if (!account) {
+    log.log('security', 'auth_account_missing', reqMeta(req), { throttleMs: 5000 });
     res.status(401).json({ error: 'حساب کاربری در سرور یافت نشد.' });
     return;
   }
@@ -885,6 +891,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
     if (!room || room.status === 'closed') {
       delete db.rooms[roomId];
       clearRoomBans(roomId);
+      log.log('room', 'room_deleted', { roomId, reason: 'closed' });
       changed = true;
       continue;
     }
@@ -894,6 +901,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
       if (!hasLiveMatch && now - (room.updatedAt || room.createdAt) > 45_000) {
         delete db.rooms[roomId];
         clearRoomBans(roomId);
+        log.log('room', 'room_deleted', { roomId, reason: 'playing_no_live_match', tierId: room.tierId });
         changed = true;
       }
       continue;
@@ -905,6 +913,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
         const lastSeen = seat.lastSeenAt || room.updatedAt || room.createdAt || 0;
         const accExists = Boolean(db.accounts[seat.userId]);
         if (!accExists || now - lastSeen > ROOM_SEAT_STALE_MS) {
+          const staleUid = seat.userId;
           if (room.seatInviters && seat.userId) {
             delete room.seatInviters[seat.userId];
           }
@@ -912,6 +921,13 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
           seat.ready = false;
           seat.lastSeenAt = undefined;
           seat.joinedAt = undefined;
+          log.log('room', 'room_seat_stale', {
+            roomId,
+            uid: staleUid,
+            seat: seat.seat,
+            ageMs: now - lastSeen,
+            accountMissing: !accExists,
+          });
           changed = true;
         }
       } else if (seat.invitedUserId) {
@@ -932,6 +948,10 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
     if (filledSeats.length === 4) {
       if (!room.readyDeadline) {
         room.readyDeadline = now + ROOM_READY_TIMEOUT_MS;
+        log.log('room', 'room_ready_deadline_armed', {
+          roomId,
+          deadline: new Date(room.readyDeadline).toISOString(),
+        });
         changed = true;
       } else if (now >= room.readyDeadline) {
         for (const seat of room.seats) {
@@ -939,6 +959,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
           const uid = seat.userId;
           const acc = db.accounts[uid];
           addRoomBan(roomId, uid);
+          log.log('room', 'room_ready_timeout_kick', { roomId, uid, seat: seat.seat });
           if (room.seatInviters && uid) delete room.seatInviters[uid];
           if (room.mediaVotes && room.mediaVotes[uid] !== undefined) delete room.mediaVotes[uid];
           seat.userId = null;
@@ -972,6 +993,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds?: Set<string>): boolean {
     if (occupiedSeats.length === 0) {
       delete db.rooms[roomId];
       clearRoomBans(roomId);
+      log.log('room', 'room_deleted', { roomId, reason: 'all_seats_empty', tierId: room.tierId });
       changed = true;
       continue;
     }
@@ -1001,6 +1023,7 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
     }
     entry.count += 1;
     if (entry.count > maxRequests) {
+      log.log('security', 'rate_limited', { ...reqMeta(req), count: entry.count, windowMs }, { throttleMs: 3000 });
       res.status(429).json({ error: 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی بعد تلاش کنید.' });
       return;
     }
@@ -1193,6 +1216,27 @@ async function startServer() {
   });
   app.use(express.json({ limit: '2mb' }));
 
+  // Response audit: suspicious responses -> security, server errors -> support, other 4xx -> dev.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      try {
+        const status = res.statusCode;
+        const meta = reqMeta(req);
+        if (status >= 500) {
+          log.log('support', 'http_5xx', { ...meta, status, ms: Date.now() - startedAt }, { throttleMs: 1000 });
+        } else if (status === 401 || status === 403 || status === 429) {
+          log.log('security', 'http_denied', { ...meta, status }, { throttleMs: 2000 });
+        } else if (status >= 400) {
+          log.log('dev', 'http_4xx', { ...meta, status }, { throttleMs: 2000 });
+        }
+      } catch {
+        // never let logging break a response
+      }
+    });
+    next();
+  });
+
   const authRateLimit = createRateLimiter(60_000, 30);
   const financeRateLimit = createRateLimiter(60_000, 45);
 
@@ -1229,6 +1273,12 @@ async function startServer() {
       message: `تیکت پشتیبانی شما با شماره ${ticket.id} ثبت شد و توسط پشتیبانی بررسی می‌شود.`,
     });
     saveDb(db);
+    log.log('support', 'ticket_created', {
+      ticketId: ticket.id,
+      uid: account.userId,
+      subject: cleanSubject,
+      messageLen: cleanMessage.length,
+    });
     res.json({
       ticket: { id: ticket.id, status: ticket.status, createdAt: ticket.createdAt },
       message: 'تیکت شما ثبت شد و توسط پشتیبانی بررسی می‌شود.',
@@ -1411,7 +1461,9 @@ async function startServer() {
           : null;
 
       let account = db.accounts[resolvedId];
+      let isNewAccount = false;
       if (!account) {
+        isNewAccount = true;
         const walletAddress = makeWalletAddress(resolvedId);
         account = {
           userId: resolvedId,
@@ -1478,6 +1530,11 @@ async function startServer() {
         expiresAt: now + 30 * 24 * 60 * 60 * 1000,
       };
       saveDb(db);
+      log.log('session', isNewAccount ? 'account_created' : 'session_created', {
+        ...reqMeta(req),
+        uid: account.userId,
+        handle: account.handle,
+      });
 
       res.json({
         token,
@@ -1544,6 +1601,7 @@ async function startServer() {
       delete db.sessions[req.authToken];
       saveDb(db);
     }
+    log.log('session', 'logout', { ...reqMeta(req), uid: req.authAccount?.userId });
     res.json({ ok: true });
   });
 
@@ -3749,6 +3807,7 @@ async function startServer() {
 
       if (room) {
         if (db.roomBans?.[room.id]?.[account.userId]) {
+          log.log('room', 'room_enter_banned', { ...reqMeta(req), roomId: room.id, uid: account.userId });
           res.status(403).json({
             error: 'شما به‌دلیل آماده‌نشدن از این اتاق اخراج شده‌اید؛ پس از شروع بازی در این اتاق، محدودیت شما برداشته می‌شود.',
           });
@@ -3776,6 +3835,14 @@ async function startServer() {
         seat.lastSeenAt = now;
         room.updatedAt = now;
         saveDb(db);
+        log.log('room', 'room_enter', {
+          ...reqMeta(req),
+          roomId: room.id,
+          tierId: room.tierId,
+          seat: seatIdx,
+          uid: account.userId,
+          occupied: room.seats.filter((s) => Boolean(s.userId)).length,
+        });
         res.json({ room: roomView(room), seat: seatIdx });
         return;
       }
@@ -3843,6 +3910,14 @@ async function startServer() {
       };
       db.rooms[newRoom.id] = newRoom;
       saveDb(db);
+      log.log('room', 'room_create', {
+        ...reqMeta(req),
+        roomId: newRoom.id,
+        tierId,
+        gameType: derivedGameType,
+        uid: account.userId,
+        private: derivedPrivate,
+      });
       res.json({ room: roomView(newRoom), seat: 0 });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'ورود به میز ناموفق بود.' });
@@ -3885,6 +3960,7 @@ async function startServer() {
     pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
     const room = db.rooms[roomId];
     if (!room) {
+      log.log('room', 'room_get_404', { ...reqMeta(req), roomId, uid: account.userId }, { throttleMs: 2000 });
       res.status(404).json({ error: 'اتاق یافت نشد یا بسته شده است.' });
       return;
     }
@@ -3930,6 +4006,13 @@ async function startServer() {
     }
     room.updatedAt = now;
     saveDb(db);
+    log.log('room', 'room_ready', {
+      roomId: room.id,
+      uid: account.userId,
+      ready: nextReady,
+      occupied,
+      status: room.status,
+    });
     res.json({ room: roomView(room) });
   });
 
@@ -3974,6 +4057,7 @@ async function startServer() {
     });
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_rule_set', { roomId: room.id, uid: account.userId, jokerMode: nextJoker });
     res.json({ room: roomView(room) });
   });
 
@@ -4009,6 +4093,7 @@ async function startServer() {
     });
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_media_permission', { roomId: room.id, uid: account.userId, allow });
     res.json({ room: roomView(room) });
   });
 
@@ -4093,6 +4178,14 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_vote_rule', {
+      roomId: room.id,
+      uid: account.userId,
+      vote,
+      joker: counts.joker,
+      classic: counts.classic,
+      locked: room.ruleLockedByMajority,
+    });
     res.json({ room: roomView(room) });
   });
 
@@ -4123,6 +4216,7 @@ async function startServer() {
     });
     room.updatedAt = now;
     saveDb(db);
+    log.log('room', 'room_chat', { roomId: room.id, uid: account.userId, text: text.slice(0, 120) });
     res.json({ room: roomView(room) });
   });
 
@@ -4173,6 +4267,13 @@ async function startServer() {
       room.updatedAt = Date.now();
     }
     saveDb(db);
+    log.log('room', 'room_leave', {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      occupiedAfter: occupied,
+      roomDeleted: occupied === 0,
+    });
     res.json({ ok: true });
   });
 
@@ -4279,6 +4380,14 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_invite', {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      targetUid: target.userId,
+      seat: seatIdx,
+      notified,
+    });
     res.json({
       ok: true,
       notified,
@@ -4309,6 +4418,7 @@ async function startServer() {
       }
     }
     saveDb(db);
+    log.log('room', 'room_invite_decline', { roomId: String(req.params.roomId || ''), uid: account.userId });
     res.json({ ok: true });
   });
 
@@ -4360,6 +4470,13 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_kick', {
+      ...reqMeta(req),
+      roomId: room.id,
+      uid: account.userId,
+      kickedUid: kickedAcc?.userId,
+      seat: seatIdx,
+    });
     res.json({ room: roomView(room) });
   });
 
@@ -4408,6 +4525,7 @@ async function startServer() {
     }
     room.updatedAt = Date.now();
     saveDb(db);
+    log.log('room', 'room_seat_move', { roomId: room.id, uid: account.userId, from: fromIdx, to: toIdx });
     res.json({ room: roomView(room) });
   });
 
@@ -4728,6 +4846,7 @@ async function startServer() {
     room.readyDeadline = undefined;
     clearRoomBans(room.id);
     room.updatedAt = Date.now();
+    log.log('room', 'match_started', { roomId: room.id, tierId: room.tierId, gameType, jokerMode });
     return match;
   };
 
@@ -4735,6 +4854,7 @@ async function startServer() {
     if (m.settled || !m.winnerTeam) return;
     m.settled = true;
     m.status = 'finished';
+    log.log('room', 'match_finished', { roomId: m.roomId, tierId: m.tierId, winnerTeam: m.winnerTeam, rounds: m.roundNumber });
     const isOfficial = Object.prototype.hasOwnProperty.call(DEFAULT_TABLE_XP_RULES, m.tierId);
     const today = new Date().toISOString().slice(0, 10);
     const entryFee = m.currency === 'USDT' ? m.entryUsdt : m.entryCoins;
@@ -6219,6 +6339,7 @@ async function startServer() {
       iceServers.push({ urls: ['stun:stun.l.google.com:19302'] });
     }
     res.json({ iceServers });
+    log.log('media', 'rtc_ice', { uid: req.authAccount?.userId, turnsConfigured: Boolean(secret) }, { throttleMs: 5000 });
   });
 
   // LiveKit SFU JWT token minting (standard HS256 JWT; zero hardcoded secrets).
@@ -6310,6 +6431,7 @@ async function startServer() {
       token,
       canPublish: mediaAllowed,
     });
+    log.log('media', 'livekit_token', { roomId, uid: account.userId, canPublish: mediaAllowed });
   });
 
   // Join a room: registers the peer and returns the peers already inside.
@@ -6358,6 +6480,12 @@ async function startServer() {
       }
     }
     res.json({ peerId, peers });
+    log.log('media', 'rtc_join', {
+      roomId,
+      uid: acc.userId,
+      peerId,
+      peers: peers.length,
+    });
   });
 
   // Relay one signaling message (offer / answer / ICE candidate).
@@ -6378,7 +6506,11 @@ async function startServer() {
       return;
     }
     sender.lastSeen = Date.now();
-    res.json({ ok: rtcDeliver(roomId, to, from, data) });
+    const delivered = rtcDeliver(roomId, to, from, data);
+    if (!delivered) {
+      log.log('media', 'rtc_signal_undelivered', { roomId, from, to, uid: req.authAccount!.userId }, { throttleMs: 1000 });
+    }
+    res.json({ ok: delivered });
   });
 
   // Long-poll: returns queued signaling messages + the current peer list.
@@ -6387,6 +6519,7 @@ async function startServer() {
     const peerId = String(req.query.peerId || '');
     const peer = rtcRooms.get(roomId)?.get(peerId);
     if (!peer) {
+      log.log('media', 'rtc_poll_gone', { roomId, peerId, uid: req.authAccount!.userId }, { throttleMs: 5000 });
       res.json({ messages: [], peers: [], gone: true });
       return;
     }
@@ -6454,6 +6587,7 @@ async function startServer() {
     for (const p of room.values()) {
       rtcDeliver(roomId, p.peerId, peerId, { type: 'peer-left', peerId });
     }
+    log.log('media', 'rtc_leave', { roomId, uid: req.authAccount!.userId, peerId }, { throttleMs: 1000 });
     res.json({ ok: true });
   });
 
@@ -6531,16 +6665,28 @@ async function startServer() {
       res.status(400).json({ error: 'ساختار داده ارسالی (JSON) معتبر نیست.' });
       return;
     }
-    console.error('Unhandled server error:', err instanceof Error ? err.message : 'unknown');
+    const msg = err instanceof Error ? err.message : 'unknown';
+    log.log('support', 'unhandled_error', {
+      ...reqMeta(_req),
+      message: msg,
+      stack: err instanceof Error && err.stack ? err.stack.split('\n').slice(0, 4).join(' | ') : undefined,
+    });
+    console.error('Unhandled server error:', msg);
     res.status(500).json({ error: 'خطای داخلی سرور. لطفاً دوباره تلاش کنید.' });
   });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Shelem Live server running on http://0.0.0.0:${PORT}`);
+    log.log('dev', 'server_started', {
+      port: PORT,
+      channels: log.config.channels,
+      logDir: log.dir,
+    });
   });
 }
 
 startServer().catch((err) => {
+  log.log('support', 'server_start_failed', { message: err instanceof Error ? err.message : String(err) });
   console.error('Failed to start server:', err);
   process.exit(1);
 });
