@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "eef14f5c8e35f3ee",
-  "generatedAt": "2026-12-26T14:45:58.028Z",
+  "id": "b4b9a87c8df65412",
+  "generatedAt": "2026-12-26T16:31:11.499Z",
   "base": "assets",
-  "count": 292,
-  "totalBytes": 31487622,
+  "count": 296,
+  "totalBytes": 31750618,
   "files": [
     {
       "p": "av-1.jpg",
@@ -27,6 +27,10 @@
       "s": 37079
     },
     {
+      "p": "brand/tjoker-coin-64.png",
+      "s": 9056
+    },
+    {
       "p": "brand/tjoker-coin.png",
       "s": 478957
     },
@@ -37,6 +41,14 @@
     {
       "p": "brand/tjoker-ingame-coin.png",
       "s": 91258
+    },
+    {
+      "p": "brand/tjoker-round.png",
+      "s": 126823
+    },
+    {
+      "p": "brand/tjoker-square.png",
+      "s": 117755
     },
     {
       "p": "cards/back-blue.png",
@@ -509,6 +521,10 @@
     {
       "p": "ui-h/kit8.txt",
       "s": 1812
+    },
+    {
+      "p": "ui-k/fp-tap.png",
+      "s": 9362
     },
     {
       "p": "ui-m/kit-m.txt",

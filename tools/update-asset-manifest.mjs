@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 
 const root = 'D:/shelem-live/public/assets';
 const manifestPath = path.join(root, 'asset-manifest.json');
-const dirs = ['brand', 'cards', 'gem', 'ui-g', 'ui-h', 'ui-m', 'ui-miz', 'ui-p', 'ui-s', 'ui-t'];
+const dirs = ['brand', 'cards', 'gem', 'ui-g', 'ui-h', 'ui-k', 'ui-m', 'ui-miz', 'ui-p', 'ui-s', 'ui-t'];
 const top = [
   'av-1.jpg',
   'av-2.jpg',

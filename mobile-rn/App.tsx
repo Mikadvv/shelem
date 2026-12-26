@@ -209,6 +209,11 @@ export default function App() {
   useEffect(() => {
     setBootSnapshot({ retryAssets: retryAssetPrep, skipAssets: skipAssetPrep });
   }, [retryAssetPrep, skipAssetPrep]);
+  // Publish the active route so the web shell knows when the player is in a match
+  // (exit-fullscreen gate button becomes "return to game" instead of "enter game").
+  useEffect(() => {
+    setBootSnapshot({ route });
+  }, [route]);
 
   // Restore persisted session + sync server config/language packs on launch.
   useEffect(() => {

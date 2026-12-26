@@ -6,6 +6,32 @@ import { useBootSnapshot } from '../mobile-rn/src/bootStatus';
 
 type PreviewMode = 'rn' | 'web';
 
+/** Fullscreen button geometry (CSS px). */
+const FS_BTN_SIZE = 36;
+/** Gap kept between the button and the viewport edge while dragging/clamping. */
+const FS_BTN_EDGE = 4;
+/** Default inset from the top-right corner when the user has not moved the button. */
+const FS_BTN_INSET = 10;
+
+/** Keep the button fully inside the viewport on any window size (desktop or mobile). */
+function clampFsBtn(x: number, y: number): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x, y };
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  const maxX = Math.max(FS_BTN_EDGE, vw - FS_BTN_SIZE - FS_BTN_EDGE);
+  const maxY = Math.max(FS_BTN_EDGE, vh - FS_BTN_SIZE - FS_BTN_EDGE);
+  return {
+    x: Math.min(Math.max(FS_BTN_EDGE, x), maxX),
+    y: Math.min(Math.max(FS_BTN_EDGE, y), maxY),
+  };
+}
+
+/** Default resting spot: top-right corner, fully inside the viewport. */
+function dockFsBtnTopRight(): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x: 12, y: FS_BTN_INSET };
+  return clampFsBtn(window.innerWidth - FS_BTN_SIZE - FS_BTN_INSET, FS_BTN_INSET);
+}
+
 function getInitialMode(): PreviewMode {
   if (typeof window === 'undefined') return 'rn';
   const param = new URLSearchParams(window.location.search).get('view');
@@ -29,18 +55,38 @@ export function RnPreviewShell() {
   const [mode] = useState<PreviewMode>(getInitialMode);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const boot = useBootSnapshot();
-  const [btnPos, setBtnPos] = useState<{ x: number; y: number }>(() => {
-    if (typeof window === 'undefined') return { x: 12, y: 96 };
-    return { x: Math.max(8, window.innerWidth - 54), y: Math.max(8, Math.round(window.innerHeight * 0.35)) };
-  });
+  // Default resting spot: top-right corner. Once the user drags it we keep their
+  // position (still clamped) instead of re-docking them on every resize.
+  const [btnPos, setBtnPos] = useState<{ x: number; y: number }>(dockFsBtnTopRight);
   const dragRef = useRef<{ id: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
   const movedRef = useRef(false);
+  /** True once the user has dragged the button somewhere themselves. */
+  const userPlacedRef = useRef(false);
+
+  // Keep the floating button inside the viewport: on resize / rotate / fullscreen
+  // enter-exit (the desktop viewport can shrink or grow a lot) re-dock it to the
+  // top-right when it was never moved, otherwise clamp the user's own position.
+  useEffect(() => {
+    const onResize = () => {
+      setBtnPos((p) => (userPlacedRef.current ? clampFsBtn(p.x, p.y) : dockFsBtnTopRight()));
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
+  }, []);
 
   // Track fullscreen: lock orientation to portrait inside fullscreen, release on exit.
   useEffect(() => {
     const onChange = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
+      setBtnPos((p) => (userPlacedRef.current ? clampFsBtn(p.x, p.y) : dockFsBtnTopRight()));
       if (fs) {
         try {
           (screen as unknown as { orientation?: { lock?: (o: string) => Promise<void> } }).orientation
@@ -109,10 +155,8 @@ export function RnPreviewShell() {
     if (!d.moved && Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
     if (!d.moved) return;
     movedRef.current = true;
-    const size = 36;
-    const nx = Math.min(Math.max(4, d.originX + dx), window.innerWidth - size - 4);
-    const ny = Math.min(Math.max(4, d.originY + dy), window.innerHeight - size - 4);
-    setBtnPos({ x: nx, y: ny });
+    userPlacedRef.current = true;
+    setBtnPos(clampFsBtn(d.originX + dx, d.originY + dy));
   };
 
   const onBtnUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -160,6 +204,7 @@ export function RnPreviewShell() {
             onRetryAssets={boot.retryAssets}
             onSkipAssets={boot.skipAssets}
             fullscreenHint={boot.ready}
+            fullscreenReturn={boot.route === 'GAME' || boot.route === 'WAITING_ROOM'}
             onEnterFullscreen={() => void enterFullscreen()}
             showLanguageSelector
           />
@@ -180,9 +225,9 @@ export function RnPreviewShell() {
           position: 'fixed',
           left: btnPos.x,
           top: btnPos.y,
-          width: 36,
-          height: 36,
-          borderRadius: 18,
+          width: FS_BTN_SIZE,
+          height: FS_BTN_SIZE,
+          borderRadius: FS_BTN_SIZE / 2,
           zIndex: 9999,
           display: 'flex',
           alignItems: 'center',

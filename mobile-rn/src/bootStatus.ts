@@ -12,6 +12,8 @@ export interface BootSnapshot {
   assetsDone: boolean;
   /** App finished booting (session + assets ready) — ready to show the game. */
   ready: boolean;
+  /** Current app route (e.g. 'LOGIN' | 'LOBBY' | 'TABLES' | 'WAITING_ROOM' | 'GAME'), used by the web shell. */
+  route: string;
   retryAssets: () => void;
   skipAssets: () => void;
 }
@@ -24,6 +26,7 @@ let snapshot: BootSnapshot = {
   assetPrep: null,
   assetsDone: false,
   ready: false,
+  route: 'LOGIN',
   retryAssets: () => {},
   skipAssets: () => {},
 };

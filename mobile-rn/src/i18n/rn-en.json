@@ -947,5 +947,8 @@
   "kwr_share_friend_btn": "Send",
   "kweb_fs_title": "Fullscreen mode",
   "kweb_fs_body": "Continue the game in fullscreen mode for the best experience on the full, bigger screen.",
-  "kweb_fs_btn": "Enter fullscreen"
+  "kweb_fs_btn": "Enter fullscreen",
+  "kboot_tagline": "Hokm & Shelem Online",
+  "kweb_enter_btn": "Enter game",
+  "kweb_return_btn": "Return to game"
 }

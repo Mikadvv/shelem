@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Image,
   Platform,
   StyleSheet,
   Text,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { ShelemNative } from '../native/ShelemNative';
 import { useI18n } from '../i18n';
+import { uiAsset } from '../data/tables';
 import type { AssetPrepProgress } from '../data/assetCache';
 
 export type SyncStageStatus = 'pending' | 'active' | 'done' | 'error';
@@ -23,10 +25,10 @@ export interface BootSyncScreenProps {
   statusLabel?: string;
   onRetryAssets: () => void;
   onSkipAssets: () => void;
-  /** Web fullscreen gate: replaces the loading panel with a "use fullscreen" hint. */
+  /** Web fullscreen gate: replaces the loading panel with the enter/return button. */
   fullscreenHint?: boolean;
-  hintTitle?: string;
-  hintBody?: string;
+  /** True when the app is mid-match (gate button reads "return to game"). */
+  fullscreenReturn?: boolean;
   onEnterFullscreen?: () => void;
   /** Shows a compact language picker (web loading / fullscreen screen). */
   showLanguageSelector?: boolean;
@@ -34,8 +36,8 @@ export interface BootSyncScreenProps {
 
 const BEST_SCORE_KEY = 'shelem_joker_jump_best';
 const GROUND_HEIGHT = 28;
-const ARENA_HEIGHT = 176;
-const PLAYER_SIZE = 34;
+const ARENA_HEIGHT = 200;
+const PLAYER_SIZE = 36;
 const PLAYER_LEFT = 36;
 const GRAVITY = 1520; // px/s^2
 const JUMP_VELOCITY = 535; // px/s
@@ -345,7 +347,7 @@ function JokerJumpMiniGame() {
           );
         })}
 
-        {/* Player: sleek golden Joker card */}
+        {/* Player: sleek golden Joker card — small Tjoker coin on top */}
         <View
           style={[
             styles.playerCard,
@@ -356,7 +358,11 @@ function JokerJumpMiniGame() {
             },
           ]}
         >
-          <Text style={styles.playerCrown}>♛</Text>
+          <Image
+            source={{ uri: uiAsset('/brand/tjoker-coin-64.png'), cache: 'force-cache' }}
+            style={styles.playerCoin}
+            resizeMode="contain"
+          />
           <Text style={styles.playerSuit}>♥</Text>
         </View>
 
@@ -385,6 +391,22 @@ function JokerJumpMiniGame() {
         ) : null}
         </TouchableOpacity>
       </View>
+
+      {/* Empty tap box: fingerprint / TAP hint — tapping it jumps like the arena */}
+      <TouchableOpacity
+        activeOpacity={0.9}
+        accessibilityRole="button"
+        accessibilityLabel="TAP"
+        onPress={handleTap}
+        style={styles.tapPad}
+      >
+        <Image
+          source={{ uri: uiAsset('/ui-k/fp-tap.png'), cache: 'force-cache' }}
+          style={styles.tapPadIcon}
+          resizeMode="contain"
+        />
+        <Text style={styles.tapPadTxt}>TAP</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -403,8 +425,7 @@ export function BootSyncScreen({
   onRetryAssets,
   onSkipAssets,
   fullscreenHint = false,
-  hintTitle,
-  hintBody,
+  fullscreenReturn = false,
   onEnterFullscreen,
   showLanguageSelector = false,
 }: BootSyncScreenProps) {
@@ -527,20 +548,23 @@ export function BootSyncScreen({
       ))}
 
       <View style={styles.content}>
-        {/* Animated royal emblem */}
+        {/* Round Tjoker emblem with a pulsing ring behind it */}
         <View style={styles.emblemWrap}>
           <Animated.View
             style={[
               styles.emblemRing,
-              { transform: [{ scale: ringScale }, { rotate: '45deg' }], opacity: ringOpacity },
+              { transform: [{ scale: ringScale }], opacity: ringOpacity },
             ]}
           />
-          <View style={styles.emblemCore}>
-            <Text style={styles.emblemCrown}>♛</Text>
-          </View>
+          <Image
+            source={{ uri: uiAsset('/brand/tjoker-round.png'), cache: 'force-cache' }}
+            style={styles.emblemMark}
+            resizeMode="contain"
+          />
         </View>
 
         <Text style={styles.brandTitle}>{t('kboot_brand')}</Text>
+        <Text style={styles.brandTagline}>{t('kboot_tagline')}</Text>
         <Text style={styles.brandSub}>{statusLabel || t('kboot_sub')}</Text>
 
         {showLanguageSelector ? (
@@ -564,15 +588,13 @@ export function BootSyncScreen({
         <JokerJumpMiniGame />
 
         {fullscreenHint ? (
-          <View style={styles.hintPanel}>
-            <Text style={styles.hintTitle}>{hintTitle || t('kweb_fs_title')}</Text>
-            <Text style={styles.hintBody}>{hintBody || t('kweb_fs_body')}</Text>
-            {onEnterFullscreen ? (
-              <TouchableOpacity style={styles.fsBtn} onPress={onEnterFullscreen}>
-                <Text style={styles.fsBtnTxt}>{t('kweb_fs_btn')}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+          onEnterFullscreen ? (
+            <TouchableOpacity style={styles.enterBtn} activeOpacity={0.9} onPress={onEnterFullscreen}>
+              <Text style={styles.enterBtnTxt}>
+                {fullscreenReturn ? t('kweb_return_btn') : t('kweb_enter_btn')}
+              </Text>
+            </TouchableOpacity>
+          ) : null
         ) : (
         /* Unified progress section */
         <View style={styles.progressPanel}>
@@ -655,41 +677,37 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   emblemWrap: {
-    width: 68,
-    height: 68,
+    width: 84,
+    height: 84,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
   },
   emblemRing: {
     position: 'absolute',
-    width: 52,
-    height: 52,
-    borderRadius: 12,
+    width: 76,
+    height: 76,
+    borderRadius: 38,
     borderWidth: 2,
     borderColor: '#e8c65a',
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    backgroundColor: 'rgba(16, 185, 129, 0.10)',
   },
-  emblemCore: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#093429',
-    borderWidth: 1.5,
-    borderColor: '#f5d87d',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emblemCrown: {
-    color: '#f5d87d',
-    fontSize: 22,
-    lineHeight: 25,
+  emblemMark: {
+    width: 68,
+    height: 68,
   },
   brandTitle: {
     color: '#f6df9d',
     fontSize: 21,
     fontWeight: '900',
     textAlign: 'center',
+  },
+  brandTagline: {
+    color: '#f5d87d',
+    fontSize: 13,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: -8,
   },
   brandSub: {
     color: '#b8d4c8',
@@ -769,17 +787,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playerCrown: {
-    color: '#92400e',
-    fontSize: 11,
-    fontWeight: '900',
-    lineHeight: 11,
+  playerCoin: {
+    width: 15,
+    height: 15,
+    marginBottom: 1,
   },
   playerSuit: {
     color: '#dc2626',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '900',
-    lineHeight: 15,
+    lineHeight: 14,
+  },
+  tapPad: {
+    marginHorizontal: 10,
+    marginVertical: 8,
+    height: 58,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(245, 216, 125, 0.35)',
+    backgroundColor: 'transparent',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  tapPadIcon: {
+    width: 30,
+    height: 30,
+    opacity: 0.85,
+  },
+  tapPadTxt: {
+    color: 'rgba(245, 216, 125, 0.78)',
+    fontSize: 13,
+    fontWeight: '900',
+    letterSpacing: 3,
   },
   obsWrap: {
     position: 'absolute',
@@ -1045,41 +1087,18 @@ const styles = StyleSheet.create({
     color: '#f5d87d',
     fontWeight: '900',
   },
-  hintPanel: {
+  enterBtn: {
     width: '100%',
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(232, 198, 90, 0.45)',
-    backgroundColor: '#06221b',
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    gap: 8,
-  },
-  hintTitle: {
-    color: '#f5d87d',
-    fontSize: 15,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-  hintBody: {
-    color: '#cfe3da',
-    fontSize: 12,
-    lineHeight: 19,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  fsBtn: {
-    marginTop: 4,
+    marginTop: 2,
     backgroundColor: '#f5d87d',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 26,
+    borderRadius: 14,
+    paddingVertical: 14,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  fsBtnTxt: {
+  enterBtnTxt: {
     color: '#211404',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
 });
