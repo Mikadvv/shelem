@@ -1,10 +1,10 @@
 {
   "v": 1,
   "id": "wr-tog2-my3d07kw",
-  "generatedAt": "2026-12-25T19:04:12.895Z",
+  "generatedAt": "2026-12-26T02:23:29.711Z",
   "base": "assets",
-  "count": 282,
-  "totalBytes": 29121452,
+  "count": 286,
+  "totalBytes": 29184439,
   "files": [
     {
       "p": "av-1.jpg",
@@ -293,6 +293,10 @@
     {
       "p": "league-silver-cut.png",
       "s": 102722
+    },
+    {
+      "p": "shelem_core.wasm",
+      "s": 17241
     },
     {
       "p": "ui-g/g-btn-google-clean.png",
@@ -611,6 +615,10 @@
       "s": 6268
     },
     {
+      "p": "ui-miz/mz-bar-kb.png",
+      "s": 38226
+    },
+    {
       "p": "ui-miz/mz-bar.png",
       "s": 68173
     },
@@ -673,6 +681,14 @@
     {
       "p": "ui-miz/mz-ic-mic.png",
       "s": 5833
+    },
+    {
+      "p": "ui-miz/mz-ic-send-on.png",
+      "s": 3645
+    },
+    {
+      "p": "ui-miz/mz-ic-share-on.png",
+      "s": 3875
     },
     {
       "p": "ui-miz/mz-ic-smile-on.png",

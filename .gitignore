@@ -21,3 +21,4 @@ android/local.properties
 .kotlin/
 local.properties
 *.zip
+rust-core/target/

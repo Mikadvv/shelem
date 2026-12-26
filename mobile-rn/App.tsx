@@ -350,7 +350,7 @@ export default function App() {
       if (alive) void pingServerMs();
     };
     tick();
-    const pingTimer = setInterval(tick, 5000);
+    const pingTimer = setInterval(tick, 3000);
     return () => {
       alive = false;
       clearInterval(pingTimer);
@@ -518,6 +518,27 @@ export default function App() {
     setActiveRoomId(res.room.id);
     setRoute('WAITING_ROOM');
   };
+  // Web: deep link `?join=SHLM-XXXX` from a shared room link → jump straight into that room.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || route !== 'LOBBY' || user.isGuest) return;
+    let code = '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      code = (params.get('join') || '').trim().toUpperCase();
+    } catch {
+      return;
+    }
+    if (!code) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('join');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore
+    }
+    void handleJoinCode(code).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, user.isGuest, user.userId]);
   const handleAcceptTableInvite = async (item: NotificationItem) => {
     if (!item.roomId) return;
     await markNotificationRead(item.id).catch(() => {});

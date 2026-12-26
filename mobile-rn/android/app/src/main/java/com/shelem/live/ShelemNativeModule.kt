@@ -441,6 +441,93 @@ class ShelemNativeModule(reactContext: ReactApplicationContext) : ReactContextBa
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Room-link sharing: installed messengers + share intent + clipboard
+  // ---------------------------------------------------------------------------
+  @ReactMethod
+  fun getShareTargets(promise: Promise) {
+    try {
+      val pm = reactApplicationContext.packageManager
+      val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain" }
+      val resolved = pm.queryIntentActivities(intent, 0)
+      val out = Arguments.createArray()
+      val seen = HashSet<String>()
+      val selfPkg = reactApplicationContext.packageName
+      for (ri in resolved) {
+        val pkg = ri.activityInfo?.packageName ?: continue
+        if (pkg == selfPkg || !seen.add(pkg)) continue
+        val label = try {
+          pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+          pkg
+        }
+        var iconUrl: String? = null
+        try {
+          val d = pm.getApplicationIcon(pkg)
+          val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+          val canvas = Canvas(bmp)
+          d.setBounds(0, 0, 64, 64)
+          d.draw(canvas)
+          val baos = ByteArrayOutputStream()
+          bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+          iconUrl = "data:image/png;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+        }
+        val map = Arguments.createMap()
+        map.putString("packageName", pkg)
+        map.putString("label", label)
+        if (iconUrl != null) map.putString("icon", iconUrl) else map.putNull("icon")
+        out.pushMap(map)
+        if (out.size() >= 16) break
+      }
+      promise.resolve(out)
+    } catch (e: Exception) {
+      promise.resolve(Arguments.createArray())
+    }
+  }
+
+  @ReactMethod
+  fun shareText(packageName: String?, title: String, text: String, promise: Promise) {
+    try {
+      val activity = currentActivity
+      if (activity == null) {
+        promise.resolve(false)
+        return
+      }
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+        if (!title.isNullOrEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
+      }
+      val launch = if (!packageName.isNullOrEmpty()) {
+        Intent(intent).apply { setPackage(packageName) }
+      } else {
+        Intent.createChooser(intent, title ?: "")
+      }
+      activity.runOnUiThread {
+        try {
+          activity.startActivity(launch)
+          promise.resolve(true)
+        } catch (e: Exception) {
+          promise.resolve(false)
+        }
+      }
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun setClipboard(text: String, promise: Promise) {
+    try {
+      val cm = reactApplicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+      cm.setPrimaryClip(android.content.ClipData.newPlainText("shelem-room", text))
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
   companion object {
     private val downloadPool = Executors.newFixedThreadPool(6)
     private val imagePool = Executors.newSingleThreadExecutor()

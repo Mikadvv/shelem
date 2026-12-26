@@ -1,7 +1,9 @@
 import { useI18n } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Image, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
-import { fetchFriendsPresence, fetchRoom, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, moveRoomSeat, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
+import { ActivityIndicator, Animated, Easing, Image, Keyboard, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { fetchFriendsPresence, fetchRoom, getLatestServerPingAt, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, moveRoomSeat, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
+import { APP_CONFIG } from '../config/env';
+import { ShelemNative, type ShareTarget } from '../native/ShelemNative';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
@@ -51,6 +53,63 @@ function nowTimeLabel(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
+
+/**
+ * Single-line text that stays clipped to its box when short, and smoothly
+ * scrolls horizontally (right -> left, RTL friendly) when it does not fit so
+ * the whole string can be read.
+ */
+function MarqueeText({
+  text,
+  containerStyle,
+  textStyle
+}: {
+  text: string;
+  containerStyle?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+}) {
+  const [boxW, setBoxW] = useState(0);
+  const [contentW, setContentW] = useState(0);
+  const shift = useRef(new Animated.Value(0)).current;
+  const overflow = boxW > 0 && contentW > boxW + 1;
+  const dist = Math.max(0, contentW - boxW);
+  useEffect(() => {
+    if (!overflow) {
+      shift.stopAnimation();
+      shift.setValue(0);
+      return;
+    }
+    const anim = Animated.loop(Animated.sequence([
+      Animated.delay(650),
+      Animated.timing(shift, {
+        toValue: dist,
+        duration: Math.max(2000, dist * 42),
+        easing: Easing.linear,
+        useNativeDriver: USE_NATIVE_DRIVER
+      }),
+      Animated.delay(700),
+      Animated.timing(shift, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: USE_NATIVE_DRIVER
+      })
+    ]));
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [overflow, dist, shift]);
+  return (
+    <View style={[styles.marqueeBox, containerStyle]} onLayout={e => setBoxW(e.nativeEvent.layout.width)}>
+      <Animated.View style={{ transform: [{ translateX: shift }] }}>
+        <Text numberOfLines={1} style={textStyle} onLayout={e => setContentW(e.nativeEvent.layout.width)}>
+          {text}
+        </Text>
+      </Animated.View>
+    </View>
+  );
+}
 export function WaitingRoomScreen({
   room,
   user,
@@ -93,11 +152,41 @@ export function WaitingRoomScreen({
   const [mediaPermBusy, setMediaPermBusy] = useState(false);
   const mediaAllowed = true;
   const [myPingMs, setMyPingMs] = useState<number | null>(() => getLatestServerPingMs());
+  const [pingAt, setPingAt] = useState<number>(() => getLatestServerPingAt());
   useEffect(() => {
-    const id = setInterval(() => setMyPingMs(getLatestServerPingMs()), 5000);
+    const id = setInterval(() => {
+      setMyPingMs(getLatestServerPingMs());
+      setPingAt(getLatestServerPingAt());
+    }, 500);
     return () => clearInterval(id);
   }, []);
+  const pingDisconnected = !pingAt || Date.now() - pingAt > 5000;
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  // Keyboard (chat): keep the page fixed; only the chat box + tray slide above the keyboard.
+  const [kbHeight, setKbHeight] = useState(0);
+  const kbAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', e => {
+      const h = e && e.endCoordinates ? e.endCoordinates.height : 0;
+      setKbHeight(Math.max(0, Math.round(h || 0)));
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => setKbHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+  useEffect(() => {
+    Animated.timing(kbAnim, {
+      toValue: kbHeight > 0 ? 1 : 0,
+      duration: 190,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: USE_NATIVE_DRIVER
+    }).start();
+  }, [kbHeight, kbAnim]);
+  // Room-link sharing (friends + installed messengers)
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareTargets, setShareTargets] = useState<ShareTarget[]>([]);
   const {
     localDisplayStream,
     remotePeerByUserId,
@@ -469,16 +558,7 @@ export function WaitingRoomScreen({
     }
   };
   const handleCopyInviteCode = () => {
-    if (Platform.OS === 'web') {
-      const nav = (globalThis as {
-        navigator?: {
-          clipboard?: {
-            writeText?: (s: string) => Promise<void>;
-          };
-        };
-      }).navigator;
-      nav?.clipboard?.writeText?.(room.inviteCode).catch(() => {});
-    }
+    void ShelemNative.setClipboard(room.inviteCode);
     showToast(t("kji48ta", {
       a0: room.inviteCode
     }));
@@ -488,6 +568,24 @@ export function WaitingRoomScreen({
         a0: room.inviteCode
       })
     });
+  };
+  const roomLink = `${APP_CONFIG.WEB_APP_URL}/?join=${encodeURIComponent(room.inviteCode)}`;
+  const shareMessage = `بیا شلم بازی کنیم! 🃏\nکد اتاق: ${room.inviteCode}\n${roomLink}`;
+  const openShareSheet = () => {
+    setShareOpen(true);
+    void ShelemNative.getShareTargets().then(list => setShareTargets(list)).catch(() => {});
+  };
+  const shareRoomTo = async (packageName?: string | null) => {
+    const ok = await ShelemNative.shareText({
+      packageName: packageName || null,
+      title: t('kwr_share_title'),
+      text: shareMessage
+    });
+    if (!ok) showToast('اشتراک‌گذاری ممکن نشد.');
+  };
+  const copyRoomLink = async () => {
+    const ok = await ShelemNative.setClipboard(shareMessage);
+    showToast(ok ? t('kwr_share_copied') : 'کپی لینک ممکن نشد.');
   };
 
   // Invite / lookup logic matching web MatchmakingScreen.tsx lines 638-761
@@ -651,7 +749,20 @@ export function WaitingRoomScreen({
   const antiCheatActive = Boolean(tier?.antiCheat ?? room.antiCheat);
   const totalPot = entryFee * 4;
   const totalPotLabel = entryFee <= 0 ? t("k1tkaix1") : currency === 'USDT' ? `${formatDigits(formatUsdt(totalPot))} ₮` : formatDigits(formatCoins(totalPot));
-  const headerStatusTitle = allFourReady ? t("kss7ng3") : isFourJoined ? t("kp7jzb1") : t("k19am6ex");
+  const headerStatusTitle = allFourReady
+    ? t("kss7ng3")
+    : isFourJoined
+      ? `${t("kp7jzb1")} · ${formatDigits(readyCountdown)}s`
+      : t("k19am6ex");
+  const headerSubText = `${t("k9j8n7f")} ${
+    currency === 'USDT'
+      ? `${formatDigits(entryFee.toFixed(2))} ₮`
+      : t("k199eqa9", { a0: formatDigits(entryFee) })
+  }${
+    roomGameType === 'hokm'
+      ? t('kwr_hokm_sub_rounds')
+      : `${t("k1wmxwjh")}${formatDigits(targetScore)}`
+  }${antiCheatActive ? t("khrthf0") : ''} · ${formatDigits(readyCount)}/${formatDigits(4)}${t("kcivj5s")}`;
 
   // Responsive Geometry — bigger table (90% max width), compact [Joker]-[RoundedSquareCam]-[Classic] bar + meter, taller chat under profile pill
   const hdrH = Math.round(W * (196 / 864));
@@ -767,18 +878,16 @@ export function WaitingRoomScreen({
       }
     }
   }}>
-      {/* Full-bleed Waiting Room Background (wr-bg.jpg) — never stretches or distorts */}
+      {/* Waiting Room Background (wr-bg.jpg) — fit the whole image width to the screen, no side crop */}
       <Image source={{
         uri: uiAsset('/ui-m/wr-bg.jpg'),
         cache: 'force-cache'
       }} style={{
         position: 'absolute',
         left: 0,
-        right: 0,
         top: 0,
-        bottom: 0,
         width: '100%',
-        height: '100%'
+        aspectRatio: 756 / 1344
       }} resizeMode="cover" />
 
       {/* Top Layered Header (.m-tophdr: 864x196) */}
@@ -806,26 +915,32 @@ export function WaitingRoomScreen({
           <View style={[styles.hdrTierTx, {
           gap: W * 0.004
         }]}>
-            <Text style={[styles.hdrTierTitle, {
-            fontSize: W * 0.025
-          }]} numberOfLines={1}>
-              {titleShort}
-            </Text>
-            <Text style={[styles.hdrTierSub, {
-            fontSize: W * 0.021
-          }]} numberOfLines={1}>
-              {subShort}
-            </Text>
+            <MarqueeText
+              text={titleShort}
+              containerStyle={styles.hdrTierTextWrap}
+              textStyle={[styles.hdrTierTitle, { fontSize: W * 0.025 }]}
+            />
+            <MarqueeText
+              text={subShort}
+              containerStyle={styles.hdrTierTextWrap}
+              textStyle={[styles.hdrTierSub, { fontSize: W * 0.021 }]}
+            />
           </View>
         </View>
 
         {/* .m-hdr-status (left 36.5%, top 4%, width 49%, height 56%) */}
         <View style={[styles.hdrStatus, {
-        gap: W * 0.018
+        gap: W * 0.012
       }]} pointerEvents="none">
+          <MarqueeText
+            text={headerStatusTitle}
+            containerStyle={styles.hdrStatusTextWrap}
+            textStyle={[styles.hdrStatusTitle, { fontSize: W * 0.032 }]}
+          />
           {!allFourReady && <Animated.View style={{
           width: W * 0.058,
           height: W * 0.058,
+          flexShrink: 0,
           transform: [{
             rotate: spinDeg
           }]
@@ -848,11 +963,6 @@ export function WaitingRoomScreen({
             }} />;
           })}
             </Animated.View>}
-          <Text style={[styles.hdrStatusTitle, {
-          fontSize: W * 0.032
-        }]} numberOfLines={1}>
-            {headerStatusTitle}
-          </Text>
         </View>
 
         {/* .m-hdr-sub (left 46.5%, top 65%, width 51%, height 27%) */}
@@ -864,14 +974,11 @@ export function WaitingRoomScreen({
               {room.inviteCode}
             </Text>
           </TouchableOpacity>
-          <Text style={[styles.hdrSubText, {
-          fontSize: W * 0.024
-        }]} numberOfLines={1}>{t("k9j8n7f")}{' '}
-            {currency === 'USDT' ? `${formatDigits(entryFee.toFixed(2))} ₮` : t("k199eqa9", {
-            a0: formatDigits(entryFee)
-          })}{roomGameType === 'hokm' ? t('kwr_hokm_sub_rounds') : `${t("k1wmxwjh")}${formatDigits(targetScore)}`}
-            {antiCheatActive ? t("khrthf0") : ''} · {formatDigits(readyCount)}/{formatDigits(4)}{t("kcivj5s")}{' '}
-          </Text>
+          <MarqueeText
+            text={headerSubText}
+            containerStyle={styles.hdrSubTextWrap}
+            textStyle={[styles.hdrSubText, { fontSize: W * 0.024 }]}
+          />
         </View>
 
         {/* .m-back (left 88.2%, top 11%, width 9.8%, aspectRatio 84/80) */}
@@ -1572,12 +1679,12 @@ export function WaitingRoomScreen({
               />
             </View>
 
-            {/* ping chip over the camera / avatar */}
-            {typeof myPingMs === 'number' && myPingMs > 0 ? <SeatPingBadge pingMs={myPingMs} fontSize={Math.max(7.2, W * 0.0175)} style={{
+            {/* ping chip over the camera / avatar (shows "قطع" when no ping for 5s) */}
+            <SeatPingBadge pingMs={myPingMs} disconnected={pingDisconnected} fontSize={Math.max(7.2, W * 0.0175)} style={{
             position: 'absolute',
             left: (meBoxW - meRingSize) / 2 + meRingSize * 0.62,
             top: meRingSize * 0.02
-          }} /> : null}
+          }} />
 
             {/* .m-me-lv (diamond badge) */}
             <View style={{
@@ -1659,7 +1766,7 @@ export function WaitingRoomScreen({
               <Text style={[styles.waitPillText, {
             fontSize: W * 0.021
           }]}>
-                {mustSelectRuleFirst ? t('kwr_pick_mode_short') : isFourJoined ? t("kzw9706") : t("k19am6ex")}
+                {mustSelectRuleFirst ? t('kwr_pick_mode_short') : isFourJoined ? t("kzw9706") : t('kwr_me_wait_ready')}
               </Text>
             </View>}
         </View>
@@ -1672,7 +1779,8 @@ export function WaitingRoomScreen({
       });
     }} style={[styles.chatToggleBtn, {
       right: frameLeft + W * 0.045,
-      top: toggleTop,
+      top: kbHeight > 0 ? undefined : toggleTop,
+      bottom: kbHeight > 0 ? kbHeight + trayH + 8 : undefined,
       paddingVertical: W * 0.01,
       paddingHorizontal: W * 0.024,
       gap: W * 0.012
@@ -1689,8 +1797,8 @@ export function WaitingRoomScreen({
       {chatOpen && <View style={[styles.logBox, {
       left: frameLeft + W * 0.045,
       right: frameLeft + W * 0.045,
-      top: logTop,
-      bottom: logBottom,
+      top: kbHeight > 0 ? Math.round(hdrH + 8) : logTop,
+      bottom: kbHeight + logBottom,
       borderRadius: W * 0.036,
       paddingVertical: W * 0.022,
       paddingHorizontal: W * 0.03
@@ -1738,7 +1846,7 @@ export function WaitingRoomScreen({
       {/* Quick Emote Popover (.m-emote-pop) */}
       {emoteOpen && <View style={[styles.emotePop, {
       right: frameLeft + W * 0.045,
-      bottom: trayH + 8,
+      bottom: trayH + 8 + kbHeight,
       borderRadius: W * 0.028,
       padding: W * 0.02,
       gap: W * 0.014
@@ -1763,66 +1871,114 @@ export function WaitingRoomScreen({
       left: frameLeft,
       right: undefined,
       width: W,
-      height: trayH
+      height: trayH,
+      bottom: kbHeight
     }]}>
         <Image source={{
         uri: uiAsset('/ui-miz/mz-bar.png'),
         cache: 'force-cache'
       }} style={styles.full} resizeMode="stretch" />
 
+        {/* Keyboard-open variant: the same bar without the action buttons (cross-fades in) */}
+        <Animated.Image source={{
+        uri: uiAsset('/ui-miz/mz-bar-kb.png'),
+        cache: 'force-cache'
+      }} style={[styles.full, {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        opacity: kbAnim
+      }]} resizeMode="stretch" />
+
         <TextInput value={chatText} onChangeText={setChatText} placeholder={t("k14140w6")} placeholderTextColor="#8ba79b" onSubmitEditing={() => void submitChatMessage(chatText)} style={[styles.ctInput, {
         paddingHorizontal: W * 0.02,
         fontSize: W * 0.025
       }]} />
 
-        {/* #dshChatMic: left 59.877% */}
-        <TouchableOpacity onPress={async () => {
-        const next = !micOn;
-        setMicOn(next);
-        if (next) {
-          await requestMedia({
-            wantAudio: true,
-            wantVideo: camOn
-          });
-        }
-      }} style={[styles.ctBtn, {
-        left: '59.877%',
-        opacity: 1
-      }]} accessibilityLabel={t("k1rtnkjr")}>
-          {!micOn && <View style={styles.ctSlash} />}
-        </TouchableOpacity>
+        {/* Action buttons (collapse while the keyboard is open) */}
+        <Animated.View pointerEvents={kbHeight > 0 ? 'none' : 'auto'} style={[styles.full, {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        opacity: kbAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+      }]}>
+          {/* #dshChatMic: left 59.877% */}
+          <TouchableOpacity onPress={async () => {
+          const next = !micOn;
+          setMicOn(next);
+          if (next) {
+            await requestMedia({
+              wantAudio: true,
+              wantVideo: camOn
+            });
+          }
+        }} style={[styles.ctBtn, {
+          left: '59.877%',
+          opacity: 1
+        }]} accessibilityLabel={t("k1rtnkjr")}>
+            {!micOn && <View style={styles.ctSlash} />}
+          </TouchableOpacity>
 
-        {/* #dshChatCam: left 69.599% */}
-        <TouchableOpacity onPress={async () => {
-        const next = !camOn;
-        setCamOn(next);
-        if (next) {
-          await requestMedia({
-            wantVideo: true,
-            wantAudio: micOn
-          });
-        }
-      }} style={[styles.ctBtn, {
-        left: '69.599%',
-        opacity: 1
-      }]} accessibilityLabel={t("k1stlalj")}>
-          {!camOn && <View style={styles.ctSlash} />}
-        </TouchableOpacity>
+          {/* #dshChatCam: left 69.599% */}
+          <TouchableOpacity onPress={async () => {
+          const next = !camOn;
+          setCamOn(next);
+          if (next) {
+            await requestMedia({
+              wantVideo: true,
+              wantAudio: micOn
+            });
+          }
+        }} style={[styles.ctBtn, {
+          left: '69.599%',
+          opacity: 1
+        }]} accessibilityLabel={t("k1stlalj")}>
+            {!camOn && <View style={styles.ctSlash} />}
+          </TouchableOpacity>
 
-        {/* #dshChatEmoji: left 79.321% */}
-        <TouchableOpacity onPress={() => setEmoteOpen(p => !p)} style={[styles.ctBtn, {
-        left: '79.321%'
-      }]} accessibilityLabel={t("khe210k")} />
+          {/* #dshChatEmoji: left 79.321% */}
+          <TouchableOpacity onPress={() => setEmoteOpen(p => !p)} style={[styles.ctBtn, {
+          left: '79.321%'
+        }]} accessibilityLabel={t("khe210k")} />
 
-        {/* #dshChatGift: left 89.043% -> copy invite code */}
-        <TouchableOpacity onPress={handleCopyInviteCode} style={[styles.ctBtn, {
-        left: '89.043%'
-      }]} accessibilityLabel={t("k1isi5e2")} />
+          {/* Share button (replaces the old gift / copy-code button) */}
+          <TouchableOpacity onPress={openShareSheet} style={[styles.ctBtn, {
+          left: '89.043%'
+        }]} accessibilityLabel={t('kwr_share_title')}>
+            <Image source={{
+            uri: uiAsset('/ui-miz/mz-ic-share-on.png'),
+            cache: 'force-cache'
+          }} style={styles.shareIconOverlay} resizeMode="contain" />
+          </TouchableOpacity>
+        </Animated.View>
+
+        {/* Send button (paper-plane icon) while the keyboard is open */}
+        <Animated.View pointerEvents={kbHeight > 0 ? 'auto' : 'none'} style={{
+        position: 'absolute',
+        left: '84.5%',
+        top: '17%',
+        width: '13%',
+        height: '66%',
+        opacity: kbAnim,
+        transform: [{
+          scale: kbAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0.7, 1]
+          })
+        }]
+      }}>
+          <TouchableOpacity onPress={() => void submitChatMessage(chatText)} style={styles.full} accessibilityLabel="ارسال">
+            <Image source={{
+            uri: uiAsset('/ui-miz/mz-ic-send-on.png'),
+            cache: 'force-cache'
+          }} style={styles.full} resizeMode="contain" />
+          </TouchableOpacity>
+        </Animated.View>
       </View>
 
       {/* Toast (.hnotice) */}
       {toastMsg && <View style={[styles.toastWrap, {
-      bottom: trayH + 14
+      bottom: trayH + 14 + kbHeight
     }]} pointerEvents="none">
           <View style={styles.toastCard}>
             <Text style={styles.toastText}>{toastMsg}</Text>
@@ -1943,12 +2099,70 @@ export function WaitingRoomScreen({
           </View>
         </View>
       </Modal>
+
+      {/* Room share sheet: installed messengers + copy link at the top, friends list below */}
+      <Modal visible={shareOpen} transparent animationType="fade" onRequestClose={() => setShareOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <TouchableOpacity onPress={() => setShareOpen(false)} style={styles.modalCloseBox} accessibilityLabel={t("kzh0hg0")}>
+                <Text style={styles.modalCloseX}>✕</Text>
+              </TouchableOpacity>
+              <Text style={styles.modalTitle}>{t('kwr_share_title')}</Text>
+            </View>
+
+            <View style={styles.shareSection}>
+              <Text style={styles.shareSectionTitle}>{t('kwr_share_messengers')}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shareTargetsRow}>
+                {shareTargets.map(target => <TouchableOpacity key={target.packageName} onPress={() => void shareRoomTo(target.packageName)} style={styles.shareTargetBtn}>
+                    {target.icon ? <Image source={{
+                  uri: target.icon
+                }} style={styles.shareTargetIcon} /> : <View style={[styles.shareTargetIcon, styles.shareTargetFallback]}>
+                        <Text style={styles.shareTargetFallbackText}>{target.label.slice(0, 1)}</Text>
+                      </View>}
+                    <Text style={styles.shareTargetLabel} numberOfLines={1}>{target.label}</Text>
+                  </TouchableOpacity>)}
+                <TouchableOpacity onPress={() => void copyRoomLink()} style={styles.shareTargetBtn}>
+                  <View style={[styles.shareTargetIcon, styles.shareCopyIcon]}>
+                    <Text style={styles.shareCopyGlyph}>⧉</Text>
+                  </View>
+                  <Text style={styles.shareTargetLabel} numberOfLines={1}>{t('kwr_share_copy')}</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+
+            <Text style={styles.shareSectionTitle}>{t('kwr_share_friends')}</Text>
+            {friends.length === 0 ? <Text style={styles.shareEmptyText}>هنوز دوستی ندارید.</Text> : <ScrollView style={{
+            maxHeight: 210
+          }} showsVerticalScrollIndicator={false} contentContainerStyle={{
+            gap: 6
+          }}>
+                {friends.map(f => <View key={f.id || f.handle} style={styles.inviteRow}>
+                    <TouchableOpacity onPress={() => void shareRoomTo(null)} style={styles.inviteGoldBtn}>
+                      <Text style={styles.inviteGoldText}>{t('kwr_share_friend_btn')}</Text>
+                    </TouchableOpacity>
+                    <View style={styles.inviteInfo}>
+                      <Text style={styles.inviteName} numberOfLines={1}>
+                        {f.status === 'in_game' ? '🟡 ' : f.status === 'online' ? '🟢 ' : '⚪ '}
+                        {f.name}
+                      </Text>
+                      <Text style={styles.inviteSub} numberOfLines={1}>{f.handle}</Text>
+                    </View>
+                  </View>)}
+              </ScrollView>}
+
+            <TouchableOpacity onPress={() => void shareRoomTo(null)} style={styles.shareAllBtn}>
+              <Text style={styles.shareAllBtnText}>{t('kwr_share_send')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>;
 }
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#051319',
+    backgroundColor: '#081a28',
     overflow: 'hidden'
   },
   full: {
@@ -2030,6 +2244,22 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#f5d87d',
     textDecorationLine: 'underline'
+  },
+  marqueeBox: {
+    overflow: 'hidden',
+    alignItems: 'flex-end'
+  },
+  hdrStatusTextWrap: {
+    flex: 1,
+    minWidth: 0
+  },
+  hdrTierTextWrap: {
+    width: '100%'
+  },
+  hdrSubTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: 6
   },
   hdrBackBtn: {
     position: 'absolute',
@@ -2664,6 +2894,10 @@ const styles = StyleSheet.create({
       rotate: '-45deg'
     }]
   },
+  shareIconOverlay: {
+    width: '100%',
+    height: '100%'
+  },
   /* Toast */
   toastWrap: {
     position: 'absolute',
@@ -2881,5 +3115,77 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#8fb3a6'
+  },
+  shareSection: {
+    gap: 8
+  },
+  shareSectionTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#f5d87d',
+    textAlign: 'right'
+  },
+  shareTargetsRow: {
+    gap: 10,
+    paddingVertical: 2,
+    paddingHorizontal: 2,
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  shareTargetBtn: {
+    width: 64,
+    alignItems: 'center',
+    gap: 5
+  },
+  shareTargetIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12
+  },
+  shareTargetFallback: {
+    backgroundColor: '#0d3b31',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  shareTargetFallbackText: {
+    color: '#f5d87d',
+    fontWeight: '900',
+    fontSize: 16
+  },
+  shareCopyIcon: {
+    backgroundColor: '#0d3b31',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  shareCopyGlyph: {
+    color: '#f5d87d',
+    fontWeight: '900',
+    fontSize: 18
+  },
+  shareTargetLabel: {
+    color: '#e6f3ef',
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center'
+  },
+  shareEmptyText: {
+    color: '#9fb7ac',
+    fontSize: 11,
+    textAlign: 'right'
+  },
+  shareAllBtn: {
+    backgroundColor: '#d4af37',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center'
+  },
+  shareAllBtnText: {
+    color: '#211404',
+    fontWeight: '900',
+    fontSize: 13
   }
 });

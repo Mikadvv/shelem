@@ -12,11 +12,19 @@ const getPermissionsAndroid = (): any => {
     return null;
   }
 };
+export interface ShareTarget {
+  packageName: string;
+  label: string;
+  icon?: string | null;
+}
 interface ShelemNativeModule {
   getContacts(): Promise<Array<{
     name: string;
     phone: string;
   }>>;
+  getShareTargets(): Promise<ShareTarget[]>;
+  shareText(packageName: string, title: string, text: string): Promise<boolean>;
+  setClipboard(text: string): Promise<boolean>;
   getPref(key: string): Promise<string | null>;
   setPref(key: string, value: string): Promise<boolean>;
   removePref(key: string): Promise<boolean>;
@@ -191,5 +199,67 @@ export const ShelemNative = {
     } catch {
       return null;
     }
+  },
+  /**
+   * Messengers / apps installed on the device that can receive plain text
+   * (via ACTION_SEND). Empty on web / when unavailable.
+   */
+  async getShareTargets(): Promise<ShareTarget[]> {
+    if (!native || Platform.OS !== 'android') return [];
+    try {
+      const list = await native.getShareTargets();
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  },
+  /**
+   * Opens the Android share sheet (or a specific messenger when packageName is
+   * given) with the text. Falls back to the Web Share API / clipboard on web.
+   */
+  async shareText(options: { packageName?: string | null; title?: string; text: string }): Promise<boolean> {
+    if (native && Platform.OS === 'android') {
+      try {
+        return (await native.shareText(options.packageName || '', options.title || '', options.text)) === true;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      const nav = (globalThis as {
+        navigator?: { share?: (d: { title?: string; text?: string }) => Promise<void>; clipboard?: { writeText?: (s: string) => Promise<void> } };
+      }).navigator;
+      if (nav && typeof nav.share === 'function') {
+        await nav.share({ title: options.title, text: options.text });
+        return true;
+      }
+      if (nav?.clipboard?.writeText) {
+        await nav.clipboard.writeText(options.text);
+        return true;
+      }
+    } catch {
+      // user dismissed or unsupported
+    }
+    return false;
+  },
+  /** Copies text to the system clipboard (Android native or browser clipboard). */
+  async setClipboard(text: string): Promise<boolean> {
+    if (native && Platform.OS === 'android') {
+      try {
+        return (await native.setClipboard(text)) === true;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      const nav = (globalThis as { navigator?: { clipboard?: { writeText?: (s: string) => Promise<void> } } }).navigator;
+      if (nav?.clipboard?.writeText) {
+        await nav.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
   }
 };

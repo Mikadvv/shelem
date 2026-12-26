@@ -4,11 +4,17 @@ import { ShelemNative } from '../native/ShelemNative';
 import type { ActiveMatchSummary, BaseSuit, Card, DirectMessage, FriendItem, GameType, LiveMatchView, NotificationItem, PublicProfile, RoomView, RuleVoteChoice, TierSummary, TransactionItem, UserAccount, VipSkinId } from '../types';
 let authToken: string | null = null;
 let latestServerPingMs: number | null = null;
+let latestServerPingAt = 0;
 const TOKEN_PREF_KEY = 'shelem_auth_token';
 
 /** Last measured round-trip to the server (ms), used for the seat ping chips. */
 export function getLatestServerPingMs(): number | null {
   return latestServerPingMs;
+}
+
+/** Timestamp (ms) of the last successful ping — 0 after a failed probe. */
+export function getLatestServerPingAt(): number {
+  return latestServerPingAt;
 }
 
 export interface AppConfigResponse {
@@ -119,17 +125,24 @@ export async function pingServerMs(): Promise<number | null> {
         method: 'GET',
         cache: 'no-store'
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        latestServerPingAt = 0;
+        return null;
+      }
       ms = Date.now() - start;
     } catch {
+      latestServerPingAt = 0;
       return null;
     }
   }
-  // Readings above 1.5s mean the probe was queued/blocked, not the network:
-  // keep the last good value instead of publishing nonsense.
-  if (!isFinite(ms) || ms <= 0 || ms > 1500) return latestServerPingMs;
-  const clamped = Math.max(5, Math.min(999, Math.round(ms)));
+  if (!isFinite(ms) || ms <= 0) {
+    latestServerPingAt = 0;
+    return null;
+  }
+  // Keep the full reading (the badge shows 3/2/1 bars by <500ms / <1s / above).
+  const clamped = Math.max(5, Math.min(9999, Math.round(ms)));
   latestServerPingMs = clamped;
+  latestServerPingAt = Date.now();
   return clamped;
 }
 export async function loginOrResumeSession(payload: {

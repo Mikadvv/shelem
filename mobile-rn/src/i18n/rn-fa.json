@@ -725,7 +725,7 @@
   "k1tkaix1": "رایگان",
   "kss7ng3": "همه آماده! جمع‌آوری پات...",
   "kp7jzb1": "تکمیل ۴ نفر · تایید وسط میز",
-  "k19am6ex": "در انتظار آماده شدن سایر بازیکنان",
+  "k19am6ex": "در انتظار پر شدن میز",
   "k1wmxwjh": "·\n            هدف",
   "khrthf0": " · ضدتقلب ✓",
   "kcivj5s": "آماده ·",
@@ -936,5 +936,13 @@
   "kg_live_eyewear_cam_off": "خاموش کردن دوربین",
   "kg_live_media_vote_on": "تایید دوربین ثبت شد ({a0}/۳ نفر)",
   "kg_live_media_vote_off": "تایید دوربین برداشته شد ({a0}/۳ نفر)",
-  "kg_live_media_unlocked": "دوربین و میکروفون میز بازی فعال شد! ({a0} تایید)"
+  "kg_live_media_unlocked": "دوربین و میکروفون میز بازی فعال شد! ({a0} تایید)",
+  "kwr_me_wait_ready": "در انتظار آماده شدن",
+  "kwr_share_title": "اشتراک‌گذاری اتاق",
+  "kwr_share_copy": "کپی لینک اتاق",
+  "kwr_share_copied": "لینک اتاق کپی شد ✓",
+  "kwr_share_messengers": "ارسال در پیام‌رسان‌ها",
+  "kwr_share_friends": "دوستان",
+  "kwr_share_send": "ارسال لینک اتاق",
+  "kwr_share_friend_btn": "ارسال"
 }
