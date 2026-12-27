@@ -67,7 +67,7 @@ const SUIT_FLOATERS = [
  * Lightweight, zero-image-bloat Chrome Dino-style mini-game themed for Shelem & Hokm.
  * Pure React Native Views + requestAnimationFrame physics loop.
  */
-function JokerJumpMiniGame() {
+export function JokerJumpMiniGame() {
   const { t, formatDigits } = useI18n();
   const win = useWindowDimensions();
   const [arenaW, setArenaW] = useState(Math.min(372, Math.max(280, win.width - 48)));

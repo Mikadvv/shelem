@@ -1,8 +1,7 @@
-import { t } from "../i18n";
-import React, { useState } from 'react';
-import { Image, ImageBackground, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { formatDigits, useI18n } from "../i18n";
+import React, { useEffect, useRef, useState } from 'react';
+import { ImageBackground, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { uiAsset } from '../data/tables';
-import { toFa } from '../theme';
 import type { ActiveMatchSummary, UserAccount } from '../types';
 interface LobbyScreenProps {
   user: UserAccount;
@@ -15,26 +14,35 @@ interface LobbyScreenProps {
   onOpenMarket?: () => void;
   onOpenRewards: () => void;
   onOpenWheel: () => void;
-  onOpenReferral: () => void;
+  onOpenDaily: () => void;
+  onOpenMiniGame: () => void;
   onOpenPractice: () => void;
   onJoinPrivateCode: (code: string) => Promise<void>;
   onRequestAuth: () => void;
+  /** Called when the UTC day rolls over while the lobby is open (clears the daily overlays). */
+  onRefreshAccount?: () => void;
 }
-function getSLides(): any[] {
+type TFn = (key: string, vars?: Record<string, string | number>) => string;
+function getSLides(t: TFn): { id: string; title: string; prize: string }[] {
   return [{
-  id: 'weekly',
-  title: t('k1pskmbx'),
-  prize: t('kcj60tx')
-}, {
-  id: 'monthly',
-  title: t('km2prhg'),
-  prize: t('k7zyda3')
-}, {
-  id: 'seasonal',
-  title: t('kndjs2b'),
-  prize: t('k1vbla5a')
-}];
+    id: 'weekly',
+    title: t('k1pskmbx'),
+    prize: t('kcj60tx')
+  }, {
+    id: 'monthly',
+    title: t('km2prhg'),
+    prize: t('k7zyda3')
+  }, {
+    id: 'seasonal',
+    title: t('kndjs2b'),
+    prize: t('k1vbla5a')
+  }];
 }
+/** Aspect ratios of the lobby plates (width / height). */
+const PLATE_RATIO = 178 / 606; // h-p1..h-p3
+const RESUME_RATIO = 197 / 824; // h-plate-resume
+const CARD_RATIO = 191 / 379; // h-card-*
+const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
 export function LobbyScreen({
   user,
   activeMatch = null,
@@ -42,11 +50,14 @@ export function LobbyScreen({
   onOpenTables,
   onOpenLeagues,
   onOpenWheel,
-  onOpenReferral,
+  onOpenDaily,
+  onOpenMiniGame,
   onOpenPractice,
   onJoinPrivateCode,
-  onRequestAuth
+  onRequestAuth,
+  onRefreshAccount
 }: LobbyScreenProps) {
+  const { t } = useI18n();
   const win = useWindowDimensions();
   const [boxSize, setBoxSize] = useState<{
     w: number;
@@ -59,26 +70,66 @@ export function LobbyScreen({
   const estH = Math.max(340, win.height - Math.max(74, Math.round(Math.min(win.height, W * 2.1674) * 0.105)) - Math.max(60, Math.round(Math.min(win.height, W * 2.1674) * 0.0825)));
   const H = boxSize.h > 0 ? boxSize.h : estH;
 
+  // Live UTC day (the server resets daily gift + wheel at UTC midnight) and the
+  // reverse countdown to that reset, shown on the used daily / wheel cards.
+  const [nowTs, setNowTs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const nowDate = new Date(nowTs);
+  const todayKey = nowDate.toISOString().slice(0, 10);
+  const nextResetMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() + 1);
+  const remainSec = Math.max(0, Math.floor((nextResetMs - nowTs) / 1000));
+  const countdown = `${pad2(Math.floor(remainSec / 3600))}:${pad2(Math.floor((remainSec % 3600) / 60))}:${pad2(remainSec % 60)}`;
+  const dayKeyRef = useRef(todayKey);
+  useEffect(() => {
+    if (dayKeyRef.current !== todayKey) {
+      dayKeyRef.current = todayKey;
+      onRefreshAccount?.();
+    }
+  }, [todayKey, onRefreshAccount]);
+  const dailyClaimed = !user.isGuest && (Boolean(user.dailyClaimedToday) || user.lastDailyClaimDate === todayKey);
+  const wheelUsed = !user.isGuest && user.canSpinToday === false;
+
   // Base item sizes proportional to width; clamp softly if container height is compact
   const baseBannerW = W * 0.74;
   const baseBannerH = baseBannerW * (315 / 1150);
   const basePlateW = W * 0.82;
-  const basePlateH = basePlateW * (178 / 606);
-  const baseWheelH = W * 0.208;
-  const baseQImgH = W * 0.158;
-  // Minimum content height of all items + text labels (~86px for dots + captions)
-  const rawItemsH = baseBannerH + basePlateH * 3 + baseWheelH + baseQImgH + 86;
-  const k = Math.max(0.58, Math.min(1, H * 0.88 / rawItemsH));
+  const basePlateH = basePlateW * PLATE_RATIO;
+  const baseResumeH = basePlateW * RESUME_RATIO;
+  const baseCardGap = Math.max(5, W * 0.02);
+  const baseCardW = (basePlateW - baseCardGap) / 2;
+  const baseCardH = baseCardW * CARD_RATIO;
+  const dotsH = 22;
+  const baseGap = Math.max(5, Math.min(14, H * 0.014));
+  const rawItemsH = baseBannerH + dotsH + basePlateH * 3 + baseResumeH + baseCardH * 2 + baseGap * 6;
+  const k = Math.max(0.55, Math.min(1.06, H * 0.94 / rawItemsH));
   const bannerW = baseBannerW * k;
   const bannerH = baseBannerH * k;
   const plateW = basePlateW * k;
   const plateH = basePlateH * k;
-  const platesGap = Math.max(4, Math.min(16, H * 0.018));
+  const resumeH = baseResumeH * k;
+  const cardGap = Math.max(4, Math.floor(baseCardGap * k));
+  const cardW = (plateW - cardGap) / 2;
+  const cardH = cardW * CARD_RATIO;
+  const cardRadius = Math.max(6, Math.round(cardH * 0.11));
+  const platesGap = baseGap;
+  const plateTitleFs = Math.max(11.5, W * 0.044 * k);
+  const plateSubFs = Math.max(8.5, W * 0.026 * k);
+  const resumeTitleFs = Math.max(11.5, W * 0.043 * k);
+  const resumeSubFs = Math.max(8.5, W * 0.025 * k);
+  const cardTitleFs = Math.max(9, W * 0.028 * k);
+  const cardSubFs = Math.max(7.4, W * 0.021 * k);
+  const usedLabelFs = Math.max(8, W * 0.022 * k);
+  const usedTimerFs = Math.max(11, W * 0.032 * k);
+  const usedNextFs = Math.max(7, W * 0.019 * k);
   const [slideIdx, setSlideIdx] = useState(0);
   const [privateOpen, setPrivateOpen] = useState(false);
   const [privateCode, setPrivateCode] = useState('');
   const [privateErr, setPrivateErr] = useState<string | null>(null);
-  const slide = getSLides()[slideIdx];
+  const slides = getSLides(t);
+  const slide = slides[slideIdx];
   const submitPrivate = async () => {
     const clean = privateCode.trim().toUpperCase();
     if (clean.length < 4) {
@@ -94,9 +145,73 @@ export function LobbyScreen({
       setPrivateErr(err instanceof Error ? err.message : t("k1ltoaek"));
     }
   };
+  const plates = [{
+    id: 'tables',
+    asset: '/ui-h/h-p1.webp',
+    title: t('k1wnefd6'),
+    sub: t('k10mwymf'),
+    left: '36%',
+    right: '11%',
+    onPress: onOpenTables
+  }, {
+    id: 'leagues',
+    asset: '/ui-h/h-p2.webp',
+    title: t('k195m7jx'),
+    sub: t('k1e5vs6i'),
+    left: '38%',
+    right: '9%',
+    onPress: onOpenLeagues
+  }, {
+    id: 'private',
+    asset: '/ui-h/h-p3.webp',
+    title: t('k5it2ph'),
+    sub: t('k1kza81e'),
+    left: '38%',
+    right: '8%',
+    onPress: () => {
+      if (user.isGuest) onRequestAuth();else {
+        setPrivateErr(null);
+        setPrivateOpen(true);
+      }
+    }
+  }];
+  const cards = [{
+    id: 'mini',
+    asset: '/ui-h/h-card-mini.webp',
+    title: t('kmini_title'),
+    sub: t('kmini_sub'),
+    left: '45%',
+    used: false,
+    onPress: onOpenMiniGame
+  }, {
+    id: 'practice',
+    asset: '/ui-h/h-card-practice.webp',
+    title: t('k183e4on'),
+    sub: t('k7a9rqj'),
+    left: '43%',
+    used: false,
+    onPress: onOpenPractice
+  }, {
+    id: 'wheel',
+    asset: '/ui-h/h-card-wheel.webp',
+    title: t('kaq1c3h'),
+    sub: t('kwheel_sub'),
+    left: '44%',
+    used: wheelUsed,
+    onPress: onOpenWheel
+  }, {
+    id: 'daily',
+    asset: '/ui-h/h-card-daily.webp',
+    title: t('kdaily_title'),
+    sub: t('kdaily_sub'),
+    left: '39%',
+    used: dailyClaimed,
+    onPress: onOpenDaily
+  }];
+  const resumeDisabled = !activeMatch || !onResumeActiveMatch;
   return <View style={[styles.root, {
-    paddingTop: Math.max(4, H * 0.016),
-    paddingBottom: Math.max(6, H * 0.024)
+    paddingTop: Math.max(4, H * 0.012),
+    paddingBottom: Math.max(6, H * 0.02)
   }]} onLayout={e => {
     const {
       width,
@@ -107,10 +222,10 @@ export function LobbyScreen({
       h: height
     });
   }}>
-      {/* Top Carousel League Banner (h-banner.png) + Dots */}
+      {/* Top Carousel League Banner + Dots */}
       <View style={styles.topGroup}>
         <View style={styles.centerRow}>
-          <TouchableOpacity onPress={() => setSlideIdx(p => (p - 1 + getSLides().length) % getSLides().length)} style={styles.arrowBtn}>
+          <TouchableOpacity onPress={() => setSlideIdx(p => (p - 1 + slides.length) % slides.length)} style={styles.arrowBtn}>
             <Text style={styles.arrowText}>‹</Text>
           </TouchableOpacity>
 
@@ -142,213 +257,129 @@ export function LobbyScreen({
             </ImageBackground>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={() => setSlideIdx(p => (p + 1) % getSLides().length)} style={styles.arrowBtn}>
+          <TouchableOpacity onPress={() => setSlideIdx(p => (p + 1) % slides.length)} style={styles.arrowBtn}>
             <Text style={styles.arrowText}>›</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.dotsRow}>
-          {getSLides().map((s, idx) => <TouchableOpacity key={s.id} onPress={() => setSlideIdx(idx)}>
+          {slides.map((s, idx) => <TouchableOpacity key={s.id} onPress={() => setSlideIdx(idx)}>
               <View style={[styles.dot, idx === slideIdx && styles.dotActive]} />
             </TouchableOpacity>)}
         </View>
       </View>
 
-      {/* Main 3 Lobby Plates (h-p1, h-p2, h-p3) */}
+      {/* Four full-width plates: 4-player online / champions league / private table / resume game */}
       <View style={[styles.platesStack, {
       gap: platesGap
     }]}>
-        <TouchableOpacity activeOpacity={0.88} onPress={onOpenTables}>
-          <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p1.webp'),
+        {plates.map(p => <TouchableOpacity key={p.id} activeOpacity={0.88} onPress={p.onPress}>
+            <ImageBackground source={{
+          uri: uiAsset(p.asset),
           cache: 'force-cache'
         }} style={{
           width: plateW,
           height: plateH
         }} resizeMode="stretch">
-            <View style={[styles.plateTextBox, {
-            left: '36%',
-            right: '11%'
+              <View style={[styles.plateTextBox, {
+            left: p.left,
+            right: p.right
           }]}>
-              <Text style={[styles.plateTitle, {
-              fontSize: Math.max(11.5, W * 0.044 * k)
-            }]}>{t("k1wnefd6")}</Text>
-              <Text style={[styles.plateSub, {
-              fontSize: Math.max(8.5, W * 0.026 * k)
-            }]}>{t("k10mwymf")}</Text>
-            </View>
-          </ImageBackground>
-        </TouchableOpacity>
+                <Text style={[styles.plateTitle, {
+              fontSize: plateTitleFs
+            }]}>{p.title}</Text>
+                <Text style={[styles.plateSub, {
+              fontSize: plateSubFs
+            }]}>{p.sub}</Text>
+              </View>
+            </ImageBackground>
+          </TouchableOpacity>)}
 
-        <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
-          <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p2.webp'),
-          cache: 'force-cache'
-        }} style={{
-          width: plateW,
-          height: plateH
-        }} resizeMode="stretch">
-            <View style={[styles.plateTextBox, {
-            left: '38%',
-            right: '9%'
-          }]}>
-              <Text style={[styles.plateTitle, {
-              fontSize: Math.max(11.5, W * 0.044 * k)
-            }]}>{t("k195m7jx")}</Text>
-              <Text style={[styles.plateSub, {
-              fontSize: Math.max(8.5, W * 0.026 * k)
-            }]}>{t("k1e5vs6i")}</Text>
-            </View>
-          </ImageBackground>
-        </TouchableOpacity>
-
-        <TouchableOpacity activeOpacity={0.88} onPress={() => {
-        if (user.isGuest) onRequestAuth();else {
-          setPrivateErr(null);
-          setPrivateOpen(true);
-        }
+        <TouchableOpacity activeOpacity={resumeDisabled ? 1 : 0.88} disabled={resumeDisabled} onPress={() => {
+        if (activeMatch && onResumeActiveMatch) onResumeActiveMatch(activeMatch);
       }}>
           <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p3.webp'),
+          uri: uiAsset('/ui-h/h-plate-resume.webp'),
           cache: 'force-cache'
         }} style={{
           width: plateW,
-          height: plateH
+          height: resumeH
+        }} imageStyle={{
+          opacity: resumeDisabled ? 0.55 : 1
         }} resizeMode="stretch">
-            <View style={[styles.plateTextBox, {
-            left: '38%',
-            right: '8%'
+            <View style={[styles.resumeTextBox, {
+            left: '35%',
+            right: '5%'
           }]}>
-              <Text style={[styles.plateTitle, {
-              fontSize: Math.max(11.5, W * 0.044 * k)
-            }]}>{t("k5it2ph")}</Text>
-              <Text style={[styles.plateSub, {
-              fontSize: Math.max(8.5, W * 0.026 * k)
-            }]}>{t("k1kza81e")}</Text>
+              <Text numberOfLines={1} style={[styles.resumeTitle, {
+              fontSize: resumeTitleFs
+            }, resumeDisabled && styles.resumeTextDisabled]}>
+                {t('klobby_resume_title')}
+              </Text>
+              <Text numberOfLines={1} style={[styles.resumeSub, {
+              fontSize: resumeSubFs
+            }, resumeDisabled && styles.resumeTextDisabled]}>
+                {activeMatch ? t('klobby_resume_caption') : t('klobby_resume_none')}
+              </Text>
             </View>
           </ImageBackground>
         </TouchableOpacity>
       </View>
 
-      {/* Wheel + Free Practice Plate (h-wheel + h-p4) */}
-      <View style={[styles.midRow, {
-      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k))
+      {/* 2x2 grid: mini game / free practice / lucky wheel / daily reward */}
+      <View style={[styles.grid, {
+      width: plateW,
+      gap: cardGap
     }]}>
-        <TouchableOpacity activeOpacity={0.88} onPress={onOpenWheel} style={styles.wheelBtn}>
-          <Image source={{
-          uri: uiAsset('/ui-h/h-wheel.webp'),
+        {cards.map(c => <TouchableOpacity key={c.id} activeOpacity={0.88} onPress={c.onPress} style={{
+        width: cardW,
+        height: cardH
+      }}>
+            <ImageBackground source={{
+          uri: uiAsset(c.asset),
           cache: 'force-cache'
         }} style={{
-          width: W * 0.175 * k,
-          height: baseWheelH * k
-        }} resizeMode="contain" />
-          <Text style={[styles.wheelCap, {
-          fontSize: Math.max(9.5, 11 * k)
-        }]}>{t("kaq1c3h")}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity activeOpacity={0.88} onPress={onOpenPractice}>
-          <ImageBackground source={{
-          uri: uiAsset('/ui-h/h-p4.webp'),
-          cache: 'force-cache'
-        }} style={{
-          width: W * 0.51 * k,
-          height: W * 0.20 * k
+          width: cardW,
+          height: cardH
         }} resizeMode="stretch">
-            <View style={styles.lp4Text}>
-              <Text style={[styles.lp4Title, {
-              fontSize: Math.max(9.5, W * 0.034 * k)
-            }]}>{t("k183e4on")}</Text>
-              <Text style={[styles.lp4Sub, {
-              fontSize: Math.max(8, W * 0.025 * k)
-            }]}>{t("k7a9rqj")}</Text>
-            </View>
-          </ImageBackground>
-        </TouchableOpacity>
-      </View>
-
-      {/* Invite Friends (left, under Spin Wheel) + Resume Active Game (right, under Free Practice) */}
-      <View style={[styles.midRow, {
-      width: Math.max(plateW, W * 0.82 * Math.max(0.75, k)),
-      alignItems: 'center'
-    }]}>
-        <TouchableOpacity activeOpacity={0.85} onPress={onOpenReferral} style={styles.inviteLeftItem}>
-          <Image source={{
-          uri: uiAsset('/ui-h/h-q2.webp'),
-          cache: 'force-cache'
-        }} style={{
-          width: W * 0.195 * k,
-          height: baseQImgH * 0.92 * k
-        }} resizeMode="contain" />
-          <Text style={[styles.qTitle, {
-          fontSize: Math.max(9.5, 11 * k)
-        }]}>{t("keyhc4g")}</Text>
-          <Text style={[styles.qSub, {
-          fontSize: Math.max(8, 9.8 * k)
-        }]}>{t("k1cgvd80")}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          activeOpacity={activeMatch ? 0.88 : 1}
-          disabled={!activeMatch || !onResumeActiveMatch}
-          onPress={() => {
-            if (activeMatch && onResumeActiveMatch) onResumeActiveMatch(activeMatch);
-          }}
-          style={[
-            styles.resumePlate,
-            {
-              width: W * 0.51 * k,
-              height: W * 0.185 * k,
-              borderRadius: Math.max(12, W * 0.035 * k),
-            },
-            !activeMatch && styles.resumePlateDisabled,
-          ]}>
-          <View
-            style={[
-              styles.resumeIconBadge,
-              {
-                width: Math.max(32, W * 0.11 * k),
-                height: Math.max(32, W * 0.11 * k),
-                borderRadius: Math.max(16, W * 0.055 * k),
-              },
-              !activeMatch && styles.resumeIconBadgeDisabled,
-            ]}>
-            <Text
-              style={[
-                styles.resumeIconText,
-                { fontSize: Math.max(15, W * 0.052 * k) },
-                !activeMatch && styles.resumeIconTextDisabled,
-              ]}>
-              ↺
-            </Text>
-          </View>
-          <View style={styles.resumeTextCol}>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.lp4Title,
-                { fontSize: Math.max(9.5, W * 0.033 * k) },
-                !activeMatch && styles.resumeTextDisabled,
-              ]}>
-              {t('klobby_resume_title')}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.resumeSub,
-                { fontSize: Math.max(7.8, W * 0.0235 * k) },
-                !activeMatch && styles.resumeSubDisabled,
-              ]}>
-              {activeMatch
-                ? t('klobby_resume_meta', {
-                    a0: activeMatch.gameType === 'hokm' ? t('kgame_hokm') : t('kgame_shelem'),
-                    a1: toFa(activeMatch.roundNumber || 1),
-                    a2: activeMatch.isMyTurn ? t('klobby_resume_turn') : '',
-                  })
-                : t('klobby_resume_none')}
-            </Text>
-          </View>
-        </TouchableOpacity>
+              {c.used ? <View style={[styles.usedOverlay, {
+            borderRadius: cardRadius
+          }]}>
+                  <View style={[styles.usedTextBox, {
+              left: c.left,
+              right: '6%'
+            }]}>
+                    <Text numberOfLines={1} style={[styles.usedLabel, {
+                fontSize: usedLabelFs
+              }]}>
+                      {t('kused_label')}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.usedTimer, {
+                fontSize: usedTimerFs
+              }]}>
+                      {formatDigits(countdown)}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.usedNext, {
+                fontSize: usedNextFs
+              }]}>
+                      {t('kused_next')}
+                    </Text>
+                  </View>
+                </View> : <View style={[styles.cardTextBox, {
+            left: c.left,
+            right: '6%'
+          }]}>
+                  <Text numberOfLines={2} style={[styles.cardTitle, {
+              fontSize: cardTitleFs,
+              lineHeight: cardTitleFs * 1.24
+            }]}>{c.title}</Text>
+                  <Text numberOfLines={2} style={[styles.cardSub, {
+              fontSize: cardSubFs,
+              lineHeight: cardSubFs * 1.3
+            }]}>{c.sub}</Text>
+                </View>}
+            </ImageBackground>
+          </TouchableOpacity>)}
       </View>
 
       {/* Private Room Code Modal */}
@@ -443,112 +474,92 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 2
   },
-  midRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  wheelBtn: {
-    alignItems: 'center'
-  },
-  wheelCap: {
-    color: '#fdf8ef',
-    fontSize: 11,
-    fontWeight: '800',
-    marginTop: 2
-  },
-  lp4Text: {
+  resumeTextBox: {
     position: 'absolute',
-    left: '47%',
-    right: '5%',
-    top: '18%',
-    bottom: '16%',
+    top: '12%',
+    bottom: '12%',
     justifyContent: 'center',
     alignItems: 'center'
   },
-  lp4Title: {
-    color: '#fdf8ef',
+  resumeTitle: {
+    color: '#fff7e4',
     fontWeight: '900',
-    textAlign: 'center'
-  },
-  lp4Sub: {
-    color: '#f6ddb0',
-    fontWeight: '700',
     textAlign: 'center',
-    marginTop: 2
-  },
-  inviteLeftItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '28%',
-  },
-  resumePlate: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    gap: 10,
-    backgroundColor: '#0c3b2e',
-    borderWidth: 2,
-    borderColor: '#e8bd63',
-    shadowColor: '#e8bd63',
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
-  },
-  resumePlateDisabled: {
-    backgroundColor: 'rgba(10, 28, 24, 0.72)',
-    borderColor: 'rgba(148, 163, 184, 0.32)',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  resumeIconBadge: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(232, 189, 99, 0.2)',
-    borderWidth: 1.5,
-    borderColor: '#f5d87d',
-  },
-  resumeIconBadgeDisabled: {
-    backgroundColor: 'rgba(148, 163, 184, 0.1)',
-    borderColor: 'rgba(148, 163, 184, 0.28)',
-  },
-  resumeIconText: {
-    color: '#ffe8a3',
-    fontWeight: '900',
-  },
-  resumeIconTextDisabled: {
-    color: '#64748b',
-  },
-  resumeTextCol: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  resumeTextDisabled: {
-    color: '#94a3b8',
+    textShadowColor: 'rgba(70, 28, 0, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2
   },
   resumeSub: {
-    color: '#a7f3d0',
+    color: '#ffe9c4',
     fontWeight: '700',
     textAlign: 'center',
     marginTop: 2,
+    textShadowColor: 'rgba(70, 28, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2
   },
-  resumeSubDisabled: {
-    color: '#64748b',
+  resumeTextDisabled: {
+    color: 'rgba(255, 244, 224, 0.62)',
+    textShadowColor: 'transparent'
   },
-  qTitle: {
-    color: '#fdf8ef',
-    fontSize: 11.5,
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center'
+  },
+  cardTextBox: {
+    position: 'absolute',
+    top: '10%',
+    bottom: '10%',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  cardTitle: {
+    color: '#fffaf0',
+    fontWeight: '900',
+    textAlign: 'center',
+    textShadowColor: 'rgba(0, 16, 28, 0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2
+  },
+  cardSub: {
+    color: '#e6d8b4',
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 1,
+    textShadowColor: 'rgba(0, 16, 28, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2
+  },
+  usedOverlay: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(2, 10, 16, 0.68)'
+  },
+  usedTextBox: {
+    position: 'absolute',
+    top: '8%',
+    bottom: '8%',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  usedLabel: {
+    color: '#ffd98a',
     fontWeight: '800',
-    marginTop: 2,
     textAlign: 'center'
   },
-  qSub: {
-    color: '#e8bd63',
-    fontSize: 10.5,
-    fontWeight: '800',
+  usedTimer: {
+    color: '#ffffff',
+    fontWeight: '900',
+    textAlign: 'center',
+    letterSpacing: 0.4
+  },
+  usedNext: {
+    color: 'rgba(226, 232, 240, 0.82)',
+    fontWeight: '700',
     textAlign: 'center'
   },
   modalBackdrop: {

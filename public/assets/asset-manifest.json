@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "746569e449a8714d",
-  "generatedAt": "2026-12-27T11:35:46.287Z",
+  "id": "dae56c61633980bc",
+  "generatedAt": "2026-12-27T14:02:55.678Z",
   "base": "assets",
-  "count": 154,
-  "totalBytes": 2059797,
+  "count": 159,
+  "totalBytes": 2151773,
   "files": [
     {
       "p": "av-1.webp",
@@ -351,6 +351,22 @@
       "s": 12636
     },
     {
+      "p": "ui-h/h-card-daily.webp",
+      "s": 15444
+    },
+    {
+      "p": "ui-h/h-card-mini.webp",
+      "s": 18392
+    },
+    {
+      "p": "ui-h/h-card-practice.webp",
+      "s": 14796
+    },
+    {
+      "p": "ui-h/h-card-wheel.webp",
+      "s": 18836
+    },
+    {
       "p": "ui-h/h-ic-bell.webp",
       "s": 1600
     },
@@ -397,6 +413,10 @@
     {
       "p": "ui-h/h-p4.webp",
       "s": 6954
+    },
+    {
+      "p": "ui-h/h-plate-resume.webp",
+      "s": 24508
     },
     {
       "p": "ui-h/h-q2.webp",

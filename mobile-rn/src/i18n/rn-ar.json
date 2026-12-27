@@ -890,7 +890,7 @@
   "klogin_sync_err": "خطأ في تحميل ملفات اللعبة",
   "klogin_sync_prog": "تجهيز الملفات ({a0}/{a1})",
   "klogin_sync_check": "جارٍ فحص ملفات اللعبة...",
-  "klobby_resume_title": "متابعة المباراة",
+  "klobby_resume_title": "متابعة المباراة الجارية",
   "klobby_resume_none": "لا توجد مباراة نشطة",
   "klobby_resume_meta": "{a0} · جولة {a1}{a2}",
   "klobby_resume_turn": " (دورك)",
@@ -950,5 +950,14 @@
   "kweb_fs_btn": "الدخول إلى ملء الشاشة",
   "kboot_tagline": "حكم وشلم أونلاين",
   "kweb_enter_btn": "ادخل إلى اللعبة",
-  "kweb_return_btn": "العودة إلى اللعبة"
+  "kweb_return_btn": "العودة إلى اللعبة",
+  "klobby_resume_caption": "العودة السريعة إلى طاولتك",
+  "kmini_title": "ألعاب مصغرة فردية وثنائية",
+  "kmini_sub": "ألعاب فردية وتنافسية",
+  "kwheel_sub": "مرة واحدة يوميًا",
+  "kdaily_title": "الجائزة اليومية",
+  "kdaily_sub": "استلم مكافأة اليوم",
+  "kused_label": "تم الاستخدام",
+  "kused_next": "حتى التصفير اليومي",
+  "kmini_modal_title": "لعبة مصغرة"
 }

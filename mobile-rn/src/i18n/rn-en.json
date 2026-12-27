@@ -890,7 +890,7 @@
   "klogin_sync_err": "Failed to fetch game files",
   "klogin_sync_prog": "Preparing files ({a0}/{a1})",
   "klogin_sync_check": "Checking game files...",
-  "klobby_resume_title": "Resume Match",
+  "klobby_resume_title": "Continue Match in Progress",
   "klobby_resume_none": "No active match",
   "klobby_resume_meta": "{a0} · Round {a1}{a2}",
   "klobby_resume_turn": " (Your turn)",
@@ -950,5 +950,14 @@
   "kweb_fs_btn": "Enter fullscreen",
   "kboot_tagline": "Hokm & Shelem Online",
   "kweb_enter_btn": "Enter game",
-  "kweb_return_btn": "Return to game"
+  "kweb_return_btn": "Return to game",
+  "klobby_resume_caption": "Jump right back to your table",
+  "kmini_title": "Single & Two-Player Mini Game",
+  "kmini_sub": "Solo & competitive games",
+  "kwheel_sub": "Once a day",
+  "kdaily_title": "Daily Reward",
+  "kdaily_sub": "Claim today's reward",
+  "kused_label": "Used today",
+  "kused_next": "Until daily reset",
+  "kmini_modal_title": "Mini Game"
 }

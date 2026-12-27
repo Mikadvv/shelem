@@ -890,7 +890,7 @@
   "klogin_sync_err": "خطا در دریافت فایل‌های بازی",
   "klogin_sync_prog": "آماده‌سازی فایل‌ها ({a0}/{a1})",
   "klogin_sync_check": "در حال بررسی فایل‌های بازی...",
-  "klobby_resume_title": "ادامه بازی قبلی",
+  "klobby_resume_title": "ادامه بازی در جریان",
   "klobby_resume_none": "بازی فعالی وجود ندارد",
   "klobby_resume_meta": "{a0} · دست {a1}{a2}",
   "klobby_resume_turn": " (نوبت شما)",
@@ -950,5 +950,14 @@
   "kweb_fs_btn": "ورود به حالت تمام‌صفحه",
   "kboot_tagline": "حکم و شلم آنلاین",
   "kweb_enter_btn": "ورود به بازی",
-  "kweb_return_btn": "برگشت به بازی"
+  "kweb_return_btn": "برگشت به بازی",
+  "klobby_resume_caption": "بازگشت سریع به میز بازی",
+  "kmini_title": "مینی‌گیم تک و دو نفره",
+  "kmini_sub": "بازی‌های تک‌نفره و رقابتی",
+  "kwheel_sub": "یک بار در روز",
+  "kdaily_title": "جایزه روزانه",
+  "kdaily_sub": "دریافت پاداش امروز",
+  "kused_label": "استفاده شد",
+  "kused_next": "تا ریست روزانه",
+  "kmini_modal_title": "مینی‌گیم"
 }

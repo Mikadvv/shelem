@@ -7,6 +7,7 @@ import { setBootSnapshot } from './src/bootStatus';
 import { BootSyncScreen, type SyncStageStatus } from './src/components/BootSyncScreen';
 import { CheatReportModal, CoinFlyOverlay, MatchReplayModal, type PublicPlayerInspectPayload, type ReplayModalPayload, UserProfileModal } from './src/components/ExtraModals';
 import { MenuDrawerModal, NotificationsModal } from './src/components/MenuAndNotifications';
+import { MiniGameModal } from './src/components/MiniGameModal';
 import { DailyRewardModal, LuckyWheelModal, PracticeModeModal, ReferralModal, RulesModal, SettingsModal, WalletModal } from './src/components/RoyalModals';
 import { RoyalShell } from './src/components/RoyalShell';
 import type { CardBackId, TableThemeId } from './src/data/tables';
@@ -85,6 +86,7 @@ export default function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
   const [dailyOpen, setDailyOpen] = useState(false);
+  const [miniGameOpen, setMiniGameOpen] = useState(false);
   const [referralOpen, setReferralOpen] = useState(false);
   const [practiceOpen, setPracticeOpen] = useState(false);
   const [inspectPlayer, setInspectPlayer] = useState<PublicPlayerInspectPayload | null>(null);
@@ -440,6 +442,10 @@ export default function App() {
         setWheelOpen(false);
         return true;
       }
+      if (miniGameOpen) {
+        setMiniGameOpen(false);
+        return true;
+      }
       if (rulesOpen) {
         setRulesOpen(false);
         return true;
@@ -467,7 +473,7 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [route, menuOpen, notifOpen, walletOpen, settingsOpen, rulesOpen, wheelOpen, dailyOpen, referralOpen, practiceOpen, inspectPlayer, replayPayload, cheatReportTable]);
+  }, [route, menuOpen, notifOpen, walletOpen, settingsOpen, rulesOpen, wheelOpen, dailyOpen, miniGameOpen, referralOpen, practiceOpen, inspectPlayer, replayPayload, cheatReportTable]);
   const handleLogin = async (displayName: string, handle: string) => {
     const res = await loginOrResumeSession({
       displayName,
@@ -634,7 +640,7 @@ export default function App() {
           setPracticeJoker(joker);
           setGameMode('practice');
           setRoute('GAME');
-        }} onOpenFriends={() => setRoute('FRIENDS')} onOpenMarket={() => setRoute('MARKET')} onOpenRewards={() => setRoute('REWARDS')} onOpenWheel={() => setWheelOpen(true)} onOpenReferral={() => setReferralOpen(true)} onOpenPractice={() => setPracticeOpen(true)} onJoinPrivateCode={handleJoinCode} onRequestAuth={() => setRoute('LOGIN')} />}
+        }} onOpenFriends={() => setRoute('FRIENDS')} onOpenMarket={() => setRoute('MARKET')} onOpenRewards={() => setRoute('REWARDS')} onOpenWheel={() => setWheelOpen(true)} onOpenDaily={() => setDailyOpen(true)} onOpenMiniGame={() => setMiniGameOpen(true)} onOpenPractice={() => setPracticeOpen(true)} onRefreshAccount={refreshWallet} onJoinPrivateCode={handleJoinCode} onRequestAuth={() => setRoute('LOGIN')} />}
 
               {route === 'LEAGUES' && <LeaguesScreen user={user} onOpenTables={() => setRoute('TABLES')} onWalletUpdated={applyWalletUpdate} />}
 
@@ -713,6 +719,8 @@ export default function App() {
       ...prev,
       ...partial
     }))} />
+
+      <MiniGameModal visible={miniGameOpen} onClose={() => setMiniGameOpen(false)} />
 
       <PracticeModeModal visible={practiceOpen} onClose={() => setPracticeOpen(false)} onStart={({
       gameType: nextGameType,
