@@ -362,7 +362,7 @@ export function JokerJumpMiniGame() {
           ]}
         >
           <Image
-            source={{ uri: uiAsset('/brand/tjoker-player.webp'), cache: 'force-cache' }}
+            source={{ uri: uiAsset('/brand/tjoker-game-player.webp'), cache: 'force-cache' }}
             style={styles.playerSprite}
             resizeMode="contain"
           />
