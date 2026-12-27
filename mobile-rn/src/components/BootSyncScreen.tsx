@@ -36,7 +36,6 @@ export interface BootSyncScreenProps {
 
 const BEST_SCORE_KEY = 'shelem_joker_jump_best';
 const GROUND_HEIGHT = 28;
-const FULL_GROUND_HEIGHT = 44;
 const ARENA_HEIGHT = 200;
 const PLAYER_SIZE = 44;
 /** Player sprite aspect (128 x 151 px asset: 100 px coin + crown resting on its rim). */
@@ -111,7 +110,7 @@ export function JokerJumpMiniGame({
   arenaWRef.current = arenaW;
   arenaHRef.current = arenaH;
 
-  const activeGroundH = isFullFrame ? FULL_GROUND_HEIGHT : GROUND_HEIGHT;
+  const activeGroundH = isFullFrame ? Math.round(arenaH * 0.44) : GROUND_HEIGHT;
 
   useEffect(() => {
     void ShelemNative.getPref(BEST_SCORE_KEY).then((val) => {
@@ -350,6 +349,7 @@ export function JokerJumpMiniGame({
               return (
                 <View
                   key={obs.id}
+                  pointerEvents="none"
                   style={[
                     styles.gemWrap,
                     {
@@ -369,6 +369,7 @@ export function JokerJumpMiniGame({
               return (
                 <View
                   key={obs.id}
+                  pointerEvents="none"
                   style={[
                     styles.obsWrap,
                     styles.obsCardBadge,
@@ -391,6 +392,7 @@ export function JokerJumpMiniGame({
             return (
               <View
                 key={obs.id}
+                pointerEvents="none"
                 style={[
                   styles.obsWrap,
                   styles.obsCardBadge,
@@ -417,6 +419,7 @@ export function JokerJumpMiniGame({
 
           {/* Player: crowned Tjoker coin */}
           <View
+            pointerEvents="none"
             style={[
               styles.playerSpriteWrap,
               {
@@ -433,8 +436,8 @@ export function JokerJumpMiniGame({
             />
           </View>
 
-          {/* Full Emerald felt ground track with scrolling gold dashes */}
-          <View style={styles.fullGround}>
+          {/* Full Emerald felt ground track with scrolling gold dashes positioned in middle */}
+          <View pointerEvents="none" style={[styles.fullGround, { height: activeGroundH }]}>
             <View style={styles.groundRail} />
             <View style={[styles.stripeRow, { left: -stripeOffset }]}>
               {Array.from({ length: 24 }).map((_, i) => (
@@ -442,6 +445,21 @@ export function JokerJumpMiniGame({
               ))}
             </View>
           </View>
+
+          {/* Ergonomic Fingerprint / TAP Pad at bottom for thumb access */}
+          <TouchableOpacity
+            activeOpacity={0.88}
+            accessibilityLabel="TAP"
+            onPress={handleTap}
+            style={styles.fullTapPad}
+          >
+            <Image
+              source={{ uri: uiAsset('/ui-k/fp-tap.webp'), cache: 'force-cache' }}
+              style={styles.fullTapPadIcon}
+              resizeMode="contain"
+            />
+            <Text style={styles.fullTapPadTxt}>TAP</Text>
+          </TouchableOpacity>
 
           {/* Start instruction banner */}
           {!started && !gameOver ? (
@@ -681,7 +699,6 @@ export function JokerJumpMiniGame({
       {/* Empty tap box: fingerprint / TAP hint — tapping it jumps like the arena */}
       <TouchableOpacity
         activeOpacity={0.9}
-        accessibilityRole="button"
         accessibilityLabel="TAP"
         onPress={handleTap}
         style={styles.tapPad}
@@ -1107,15 +1124,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   obsCardBadge: {
-    backgroundColor: 'rgba(5, 36, 28, 0.95)',
+    backgroundColor: '#fffdf5',
     borderRadius: 8,
     borderWidth: 1.5,
-    borderColor: '#f5d87d',
+    borderColor: '#d4af37',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#f5d87d',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.7,
+    shadowOpacity: 0.85,
     shadowRadius: 8,
     elevation: 6,
   },
@@ -1130,16 +1147,16 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   redSuit: {
-    color: '#ef4444',
-    textShadowColor: '#fca5a5',
+    color: '#dc2626',
+    textShadowColor: 'rgba(220, 38, 38, 0.45)',
     textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 8,
+    textShadowRadius: 6,
   },
   blackSuit: {
     color: '#0f172a',
-    textShadowColor: '#fef08a',
+    textShadowColor: 'rgba(15, 23, 42, 0.4)',
     textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 9,
+    textShadowRadius: 4,
   },
   gemWrap: {
     position: 'absolute',
@@ -1419,7 +1436,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: FULL_GROUND_HEIGHT,
     backgroundColor: '#041914',
     overflow: 'hidden',
   },
@@ -1485,11 +1501,39 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '800',
   },
+  fullTapPad: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: 20,
+    height: 58,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(245, 216, 125, 0.45)',
+    backgroundColor: 'rgba(4, 28, 22, 0.85)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    zIndex: 15,
+  },
+  fullTapPadIcon: {
+    width: 32,
+    height: 32,
+    opacity: 0.92,
+  },
+  fullTapPadTxt: {
+    color: '#fde68a',
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: 4,
+  },
   fullStartBannerWrap: {
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 58,
+    bottom: 92,
     alignItems: 'center',
     gap: 4,
     zIndex: 16,
