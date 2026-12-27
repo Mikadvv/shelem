@@ -74,6 +74,8 @@ export interface PinWheelRoomView {
   turnStartedAt: number;
   turnDeadlineAt: number;
   roundStartsAt: number;
+  roundOverEndsAt: number;
+  nextRoundVotes: string[];
   roundWinnerId: string | null;
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
@@ -114,6 +116,8 @@ interface PinWheelRoom {
   turnStartedAt: number;
   turnDeadlineAt: number;
   roundStartsAt: number;
+  roundOverEndsAt: number;
+  nextRoundVotes: string[];
   roundWinnerId: string | null;
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
@@ -157,7 +161,7 @@ const PIN_BOT_AVATAR = '/assets/brand/tjoker-player.webp';
 const MAX_ROUNDS = 4;
 const ROTATION_LIMIT = 3;
 const COUNTDOWN_MS = 3000;
-const ROUND_OVER_MS = 4200;
+const ROUND_OVER_MS = 15000;
 const ROOM_TTL_MS = 25 * 60 * 1000;
 const TWO_PI = Math.PI * 2;
 const LAUNCH_ANGLE = Math.PI / 2; // bottom arrow (6 o'clock)
@@ -313,6 +317,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     turnStartedAt: room.turnStartedAt,
     turnDeadlineAt: room.turnDeadlineAt,
     roundStartsAt: room.roundStartsAt,
+    roundOverEndsAt: room.roundOverEndsAt,
+    nextRoundVotes: room.nextRoundVotes,
     roundWinnerId: room.roundWinnerId,
     roundLoserId: room.roundLoserId,
     roundEndReason: room.roundEndReason,
@@ -405,6 +411,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       turnStartedAt: 0,
       turnDeadlineAt: 0,
       roundStartsAt: 0,
+      roundOverEndsAt: 0,
+      nextRoundVotes: [],
       roundWinnerId: null,
       roundLoserId: null,
       roundEndReason: null,
@@ -474,6 +482,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     }
 
     room.phase = 'round_over';
+    room.nextRoundVotes = [];
+    room.roundOverEndsAt = Date.now() + ROUND_OVER_MS;
     broadcast(room);
     const roomId = room.id;
     const nextRound = room.round + 1;
@@ -671,6 +681,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     room.blades = generateRoundBlades(roundNum);
     room.pins = [];
     room.roundWinnerId = null;
+    room.roundOverEndsAt = 0;
+    room.nextRoundVotes = [];
     room.roundLoserId = null;
     room.roundEndReason = null;
     room.lastCollisionAngle = null;
@@ -949,6 +961,40 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
         p.pinsPlaced = 0;
       }
       startRoundCountdown(room, 1);
+    } else {
+      broadcast(room);
+    }
+    res.json({ room: serialize(room) });
+  });
+
+  // 9b) Vote to skip the 15s round rest and advance immediately when both players agree
+  app.post('/api/pinwheel/rooms/:roomId/next-round', requireAuth, (req: PinWheelAuthedRequest, res: Response) => {
+    const room = rooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق بازی پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: 'دسترسی مجاز نیست.' });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== 'round_over' || room.round >= room.maxRounds || room.players.length < 2) {
+      res.json({ room: serialize(room) });
+      return;
+    }
+    if (!room.nextRoundVotes.includes(acc.userId)) {
+      room.nextRoundVotes.push(acc.userId);
+    }
+    const bot = room.players.find((p) => isPinBotId(p.userId));
+    if (bot && !room.nextRoundVotes.includes(bot.userId)) {
+      room.nextRoundVotes.push(bot.userId);
+    }
+    if (room.nextRoundVotes.length >= 2) {
+      clearPhaseTimer(room);
+      startRoundCountdown(room, room.round + 1);
     } else {
       broadcast(room);
     }

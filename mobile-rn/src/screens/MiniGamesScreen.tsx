@@ -485,7 +485,7 @@ export function MiniGamesScreen({
                     <View pointerEvents="none" style={[styles.iconBackHalo, styles.iconBackHaloGold]} />
                     <Image
                       source={{ uri: uiAsset('/brand/tjoker-card-duel.webp'), cache: 'force-cache' }}
-                      style={[styles.popCharImg, { width: 116, height: 102 }]}
+                      style={{ zIndex: 4, width: 88, height: 78, marginTop: -2 }}
                       resizeMode="contain"
                     />
                   </View>

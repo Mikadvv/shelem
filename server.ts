@@ -6649,6 +6649,8 @@ async function startServer() {
     sequence: string[];
     players: DuelPlayerState[];
     roundStartsAt: number;
+    roundOverEndsAt: number;
+    nextRoundVotes: string[];
     roundWinnerId: string | null;
     winnerId: string | null; // null = draw or unfinished
     forfeitById: string | null;
@@ -6664,6 +6666,7 @@ async function startServer() {
   const DUEL_SUITS_ORDER: DuelSuit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
   const DUEL_RANKS_ORDER: DuelRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
   const DUEL_MAX_ROUNDS = 4;
+  const DUEL_ROUND_OVER_MS = 15_000;
   const duelRooms = new Map<string, DuelRoom>();
   const duelCodeIndex = new Map<string, string>(); // inviteCode -> roomId
 
@@ -6777,6 +6780,8 @@ async function startServer() {
       lastTapAt: p.lastTapAt,
     })),
     roundStartsAt: room.roundStartsAt,
+    roundOverEndsAt: room.roundOverEndsAt,
+    nextRoundVotes: room.nextRoundVotes,
     roundWinnerId: room.roundWinnerId,
     winnerId: room.winnerId,
     forfeitById: room.forfeitById,
@@ -6816,6 +6821,8 @@ async function startServer() {
     room.cards = cards;
     room.sequence = sequence;
     room.roundWinnerId = null;
+    room.roundOverEndsAt = 0;
+    room.nextRoundVotes = [];
     room.phase = 'countdown';
     room.roundStartsAt = Date.now() + 3000;
     for (const p of room.players) {
@@ -6889,6 +6896,8 @@ async function startServer() {
         broadcastDuel(room);
       } else {
         room.phase = 'round_over';
+        room.nextRoundVotes = [];
+        room.roundOverEndsAt = Date.now() + DUEL_ROUND_OVER_MS;
         const nextRound = room.round + 1;
         const rid = room.id;
         broadcastDuel(room);
@@ -6896,7 +6905,7 @@ async function startServer() {
           const active = duelRooms.get(rid);
           if (!active || active.phase !== 'round_over' || active.players.length < 2) return;
           startDuelRoundCountdown(active, nextRound);
-        }, 3400);
+        }, DUEL_ROUND_OVER_MS);
         if (typeof room.timer.unref === 'function') room.timer.unref();
       }
       return { accepted: true, roundWon: true };
@@ -6965,6 +6974,8 @@ async function startServer() {
       sequence: [],
       players: [makeDuelPlayer(host)],
       roundStartsAt: 0,
+      roundOverEndsAt: 0,
+      nextRoundVotes: [],
       roundWinnerId: null,
       winnerId: null,
       forfeitById: null,
@@ -7231,6 +7242,42 @@ async function startServer() {
         p.wrongTaps = 0;
       }
       startDuelRoundCountdown(room, 1);
+    } else {
+      broadcastDuel(room);
+    }
+    res.json({ room: serializeDuelRoom(room) });
+  });
+
+  // 8b) Vote to skip the 15s round rest and advance immediately when both players agree.
+  app.post('/api/duel/rooms/:roomId/next-round', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: 'دسترسی مجاز نیست.' });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== 'round_over' || room.round >= DUEL_MAX_ROUNDS || room.players.length < 2) {
+      res.json({ room: serializeDuelRoom(room) });
+      return;
+    }
+    if (!room.nextRoundVotes.includes(acc.userId)) {
+      room.nextRoundVotes.push(acc.userId);
+    }
+    // [DUEL-TEST-BOT START] Practice bot agrees immediately once the player opts to skip rest
+    const botInRoom = room.players.find((p) => isDuelBotUserId(p.userId));
+    if (botInRoom && !room.nextRoundVotes.includes(botInRoom.userId)) {
+      room.nextRoundVotes.push(botInRoom.userId);
+    }
+    // [DUEL-TEST-BOT END]
+    if (room.nextRoundVotes.length >= 2) {
+      clearDuelTimer(room);
+      startDuelRoundCountdown(room, room.round + 1);
     } else {
       broadcastDuel(room);
     }

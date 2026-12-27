@@ -595,7 +595,7 @@ var PIN_BOT_AVATAR = "/assets/brand/tjoker-player.webp";
 var MAX_ROUNDS = 4;
 var ROTATION_LIMIT = 3;
 var COUNTDOWN_MS = 3e3;
-var ROUND_OVER_MS = 4200;
+var ROUND_OVER_MS = 15e3;
 var ROOM_TTL_MS = 25 * 60 * 1e3;
 var TWO_PI = Math.PI * 2;
 var LAUNCH_ANGLE = Math.PI / 2;
@@ -720,6 +720,8 @@ function registerPinWheelRoutes(app, deps) {
     turnStartedAt: room.turnStartedAt,
     turnDeadlineAt: room.turnDeadlineAt,
     roundStartsAt: room.roundStartsAt,
+    roundOverEndsAt: room.roundOverEndsAt,
+    nextRoundVotes: room.nextRoundVotes,
     roundWinnerId: room.roundWinnerId,
     roundLoserId: room.roundLoserId,
     roundEndReason: room.roundEndReason,
@@ -805,6 +807,8 @@ function registerPinWheelRoutes(app, deps) {
       turnStartedAt: 0,
       turnDeadlineAt: 0,
       roundStartsAt: 0,
+      roundOverEndsAt: 0,
+      nextRoundVotes: [],
       roundWinnerId: null,
       roundLoserId: null,
       roundEndReason: null,
@@ -862,6 +866,8 @@ function registerPinWheelRoutes(app, deps) {
       return;
     }
     room.phase = "round_over";
+    room.nextRoundVotes = [];
+    room.roundOverEndsAt = Date.now() + ROUND_OVER_MS;
     broadcast(room);
     const roomId = room.id;
     const nextRound = room.round + 1;
@@ -1004,6 +1010,8 @@ function registerPinWheelRoutes(app, deps) {
     room.blades = generateRoundBlades(roundNum);
     room.pins = [];
     room.roundWinnerId = null;
+    room.roundOverEndsAt = 0;
+    room.nextRoundVotes = [];
     room.roundLoserId = null;
     room.roundEndReason = null;
     room.lastCollisionAngle = null;
@@ -1247,6 +1255,38 @@ function registerPinWheelRoutes(app, deps) {
         p.pinsPlaced = 0;
       }
       startRoundCountdown(room, 1);
+    } else {
+      broadcast(room);
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/next-round", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "round_over" || room.round >= room.maxRounds || room.players.length < 2) {
+      res.json({ room: serialize(room) });
+      return;
+    }
+    if (!room.nextRoundVotes.includes(acc.userId)) {
+      room.nextRoundVotes.push(acc.userId);
+    }
+    const bot = room.players.find((p) => isPinBotId(p.userId));
+    if (bot && !room.nextRoundVotes.includes(bot.userId)) {
+      room.nextRoundVotes.push(bot.userId);
+    }
+    if (room.nextRoundVotes.length >= 2) {
+      clearPhaseTimer(room);
+      startRoundCountdown(room, room.round + 1);
     } else {
       broadcast(room);
     }
@@ -7284,6 +7324,7 @@ async function startServer() {
   const DUEL_SUITS_ORDER = ["spades", "hearts", "clubs", "diamonds"];
   const DUEL_RANKS_ORDER = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
   const DUEL_MAX_ROUNDS = 4;
+  const DUEL_ROUND_OVER_MS = 15e3;
   const duelRooms = /* @__PURE__ */ new Map();
   const duelCodeIndex = /* @__PURE__ */ new Map();
   const duelSuitsForRound = (round) => {
@@ -7390,6 +7431,8 @@ async function startServer() {
       lastTapAt: p.lastTapAt
     })),
     roundStartsAt: room.roundStartsAt,
+    roundOverEndsAt: room.roundOverEndsAt,
+    nextRoundVotes: room.nextRoundVotes,
     roundWinnerId: room.roundWinnerId,
     winnerId: room.winnerId,
     forfeitById: room.forfeitById,
@@ -7425,6 +7468,8 @@ async function startServer() {
     room.cards = cards;
     room.sequence = sequence;
     room.roundWinnerId = null;
+    room.roundOverEndsAt = 0;
+    room.nextRoundVotes = [];
     room.phase = "countdown";
     room.roundStartsAt = Date.now() + 3e3;
     for (const p of room.players) {
@@ -7483,6 +7528,8 @@ async function startServer() {
         broadcastDuel(room);
       } else {
         room.phase = "round_over";
+        room.nextRoundVotes = [];
+        room.roundOverEndsAt = Date.now() + DUEL_ROUND_OVER_MS;
         const nextRound = room.round + 1;
         const rid = room.id;
         broadcastDuel(room);
@@ -7490,7 +7537,7 @@ async function startServer() {
           const active = duelRooms.get(rid);
           if (!active || active.phase !== "round_over" || active.players.length < 2) return;
           startDuelRoundCountdown(active, nextRound);
-        }, 3400);
+        }, DUEL_ROUND_OVER_MS);
         if (typeof room.timer.unref === "function") room.timer.unref();
       }
       return { accepted: true, roundWon: true };
@@ -7550,6 +7597,8 @@ async function startServer() {
       sequence: [],
       players: [makeDuelPlayer(host)],
       roundStartsAt: 0,
+      roundOverEndsAt: 0,
+      nextRoundVotes: [],
       roundWinnerId: null,
       winnerId: null,
       forfeitById: null,
@@ -7780,6 +7829,38 @@ async function startServer() {
         p.wrongTaps = 0;
       }
       startDuelRoundCountdown(room, 1);
+    } else {
+      broadcastDuel(room);
+    }
+    res.json({ room: serializeDuelRoom(room) });
+  });
+  app.post("/api/duel/rooms/:roomId/next-round", requireAuth, (req, res) => {
+    const room = duelRooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u062F\u0648\u0626\u0644 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "round_over" || room.round >= DUEL_MAX_ROUNDS || room.players.length < 2) {
+      res.json({ room: serializeDuelRoom(room) });
+      return;
+    }
+    if (!room.nextRoundVotes.includes(acc.userId)) {
+      room.nextRoundVotes.push(acc.userId);
+    }
+    const botInRoom = room.players.find((p) => isDuelBotUserId(p.userId));
+    if (botInRoom && !room.nextRoundVotes.includes(botInRoom.userId)) {
+      room.nextRoundVotes.push(botInRoom.userId);
+    }
+    if (room.nextRoundVotes.length >= 2) {
+      clearDuelTimer(room);
+      startDuelRoundCountdown(room, room.round + 1);
     } else {
       broadcastDuel(room);
     }

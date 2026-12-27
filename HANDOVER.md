@@ -1,6 +1,6 @@
 # Tjoker — Agent & Developer Handover
 
-Last updated: 2026-12-19
+Last updated: 2026-12-27
 App display name: **شاه شلم لایو** (`com.shahshelem.live`)
 
 > **Brand rule:** Always use **شاه** (never «سلطان»). Verified zero occurrences in `src/` and `server.ts`.
@@ -184,40 +184,99 @@ npm run build:apk
 - Server data additions: `db.rooms`, `db.notifications` (stored in `.data/shelem-ledger.json`).
 - Note: the card-game play state itself is still client-side vs bots; the waiting room, seats, invites and the live WebRTC camera/voice room are real now.
 
-### Card Speed Duel — Practice Bot Note (Updated 2026-12-27)
-> **Status update:** The user requested to **KEEP** the solo practice bot (`بازی تمرینی با بات`) enabled permanently for both **Card Speed Duel** and **Spinning Pin Wheel Duel** (`POST /api/pinwheel/bot` in `server/pinWheelDuel.ts`). For production deployment, set `DUEL_TEST_BOT_ENABLED=true` if you want the Card Speed Duel practice bot active in `NODE_ENV=production` as well (the Pin Wheel practice bot is already always enabled). Only follow the removal steps below if you later decide to remove the Card Speed Duel bot.
+---
 
-1. **Optional Runtime Kill-Switch (No Code Change Needed)**:
-   - Set environment variable `DUEL_TEST_BOT_ENABLED=false` (or simply run with `NODE_ENV=production` without setting `DUEL_TEST_BOT_ENABLED=true`).
-   - When disabled, `POST /api/duel/test-bot` returns `404` and no bot timers run.
+## 6. Production Go-Live & Backend Deployment Handover (2026-12-27 — Agent Playbook)
 
-2. **Delete the Isolated Bot Module**:
-   - Delete `server/duelTestBot.ts`.
+> **CRITICAL PRODUCT RULE — DO NOT REMOVE PRACTICE BOTS:**
+> The user explicitly requires keeping **Practice Bot** (`بازی تمرینی با بات`) enabled permanently in production for **both** 2-player mini-games:
+> 1. **Card Speed Duel (`دوئل سرعت کارت`)**: `server/duelTestBot.ts` + `POST /api/duel/test-bot`. Keep `DUEL_TEST_BOT_ENABLED=true` in `/etc/shelem/shelem-api.env` (note: `isDuelTestBotEnabled()` defaults to `true` unless explicitly set to `false`). Do **not** strip `[DUEL-TEST-BOT]` blocks.
+> 2. **Tjoker Archer (`توکر کماندار`)**: `POST /api/pinwheel/bot` inside `server/pinWheelDuel.ts`. Always enabled; keep untouched.
 
-3. **Remove Every Marked Code Block**:
-   Run `grep -rn "DUEL-TEST-BOT" server.ts mobile-rn/src/` and delete every block between `// [DUEL-TEST-BOT START]` and `// [DUEL-TEST-BOT END]`:
-   - `server.ts`:
-     - Lines ~15–26: Imports from `./server/duelTestBot.ts`
-     - Lines ~6833–6835 & ~6874–6876: `clearDuelBotTimer(...)` hooks inside `applyDuelTap` / `duelPrune`
-     - Lines ~6908–6925 & ~6933–6935: `kickDuelBotIfPresent(roomId)` helper and call on `countdown → playing`
-     - Lines ~7149–7176: `POST /api/duel/test-bot` endpoint
-     - Lines ~7216–7221: Bot rematch auto-vote in `/api/duel/rooms/:roomId/rematch`
-     - Lines ~7246–7248: `clearDuelBotTimer(roomId)` inside `/api/duel/rooms/:roomId/leave`
-   - `mobile-rn/src/api/client.ts`:
-     - `duelStartTestBot()` helper
-   - `mobile-rn/src/components/CardSpeedDuelGame.tsx`:
-     - `duelStartTestBot` import
-     - `handleStartTestBot()` callback
-     - `opp.userId.startsWith('bot_duel_')` short-circuit inside `handleInspectOpponent()`
-     - Lobby **"بازی تستی با بات"** button (`testBotWrap`) and its styles (`testBotWrap`, `testBotBtn`, `testBotBtnTxt`, `testBotNote`)
+### 6.1 Mini-Games Architecture & Route Inventory (Live-Ready on `server.ts`)
 
-4. **Remove Temporary i18n Keys** from `mobile-rn/src/i18n/rn-fa.json`, `rn-en.json`, `rn-ar.json`:
-   - `kduel_btn_test_bot`
-   - `kduel_test_bot_note`
-   - `kduel_bot_bio`
+| Game / Feature | Backend Module | Client Component(s) | Live API Endpoints | State Store (Current -> Production Scale) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Card Speed Duel** (`دوئل سرعت کارت`, 4 rounds: ♠ + ♥ + ♣ + ♦; 1/2/3/4 pts) | `server.ts` (`duelRooms`, `duelWaiters`, `duelQueue`) + `server/duelTestBot.ts` | `mobile-rn/src/components/CardSpeedDuelGame.tsx` | `POST /api/duel/matchmake`, `/create`, `/join`, `GET /rooms/:roomId`, `GET /rooms/:roomId/wait` (long-poll 14s), `POST /rooms/:roomId/tap`, `POST /api/duel/test-bot`, `POST /rooms/:roomId/mic`, `POST /rooms/:roomId/next-round`, `POST /rooms/:roomId/rematch`, `POST /rooms/:roomId/invite`, `POST /rooms/:roomId/leave` | Single-node `Map` in `server.ts` -> Move to **Redis** (`duel:room:{id}`, `duel:queue`) or **Go + Redis** when horizontally scaling >1 Node worker |
+| **Tjoker Archer** (`توکر کماندار`, rotating wheel + suit wedges, 3-rotation turn clock, 4 escalating rounds, 2.8s circular collision zoom) | `server/pinWheelDuel.ts` (`registerPinWheelDuelRoutes`) | `mobile-rn/src/components/PinWheelDuelGame.tsx` | `POST /api/pinwheel/matchmake`, `/create`, `/join`, `/bot`, `GET /rooms/:roomId`, `GET /rooms/:roomId/wait` (long-poll 14s), `POST /rooms/:roomId/shoot`, `POST /rooms/:roomId/mic`, `POST /rooms/:roomId/next-round`, `POST /rooms/:roomId/rematch`, `POST /rooms/:roomId/invite`, `POST /rooms/:roomId/leave` | Single-node `Map` in `server/pinWheelDuel.ts` -> Move to **Redis** or Go worker with monotonic server clock |
+| **Mutual 15s Round Rest + Early Skip** | `server.ts` & `server/pinWheelDuel.ts` | Both 2P components (`round_over` phase) | `POST /api/duel/rooms/:roomId/next-round` & `POST /api/pinwheel/rooms/:roomId/next-round` (`roundOverEndsAt = now + 15_000`, `nextRoundVotes: string[]`; both votes skip timer immediately; Practice Bot auto-agrees only after human votes) | Server timer per room + version bump broadcast |
+| **Live Voice Chat (WebRTC Audio)** | `server.ts` (`/api/rtc/*`) + `coturn` | `mobile-rn/src/media/LiveMediaBridge.tsx` (`duel_${roomId}`, `pinwheel_${roomId}`) | `GET /api/rtc/ice`, `POST /api/rtc/join`, `POST /api/rtc/signal`, `GET /api/rtc/poll`, `POST /api/rtc/leave` | In-memory `rtcRooms` (move to Redis Pub/Sub for multi-instance) |
+| **Deep Links & Friend Invites** | `server.ts` (`notifications`) | `MiniGamesScreen.tsx`, `CardSpeedDuelGame.tsx`, `PinWheelDuelGame.tsx` | `/?duel=DUEL-XXXX`, `/?pinwheel=PIN-XXXX`, `GET /api/notifications` (`DUEL_INVITE`, `PINWHEEL_INVITE`) | Persisted in ledger JSON / PostgreSQL `notifications` |
+| **Solo Mini-Games** (`توکر دونده` & `پرواز توکر`) | Client-side + best score persistence | `JokerJumpMiniGame.tsx`, `FlappyTjokerMiniGame.tsx`, `MiniGamesScreen.tsx` | `localStorage` best scores + brand assets (`public/assets/brand/tjoker-*.webp`) | Static CDN / Vite `dist/assets/brand/` |
 
-5. **Production Backend Check (Keep Real Endpoints Intact)**:
-   - Keep `/api/duel/matchmake`, `/api/duel/create`, `/api/duel/join`, `/api/duel/rooms/:roomId`, `/api/duel/rooms/:roomId/wait`, `/api/duel/rooms/:roomId/tap`, `/api/duel/rooms/:roomId/mic`, `/api/duel/rooms/:roomId/rematch`, `/api/duel/rooms/:roomId/leave`, `/api/duel/rooms/:roomId/invite`.
-   - Note: Current duel room state lives in memory inside `server.ts`. For multi-instance scaling on the production backend, move duel rooms and matchmaking queue into Redis/PostgreSQL (or Go backend) with atomic round-win checks.
-   - Verify after removal: rebuild with `npm run build:all`, confirm `grep -rn "DUEL-TEST-BOT" server.ts mobile-rn/src/` returns nothing, confirm `POST /api/duel/test-bot` returns `404`, and confirm only real matchmaking / friend challenge buttons remain in the lobby.
+### 6.2 Immediate Production Deploy Steps (Node.js Single-Instance VPS — Live Now)
+
+Use this procedure to push the latest repository build live on the VPS (`40.233.70.119`, `shelem-web.service`):
+
+1. **Pull, Install & Compile Both Bundles (`dist/` + `dist-server/server.mjs`)**:
+   ```bash
+   ssh -p 35757 ubuntu@40.233.70.119
+   cd /opt/shelem
+   git pull origin main
+   npm ci --omit=dev || npm install
+   npm run build:all
+   ```
+   > **Important:** `npm run build:all` runs `vite build` (outputs client bundle & `public/assets/brand/*.webp` into `dist/`) AND `esbuild server.ts` (outputs `dist-server/server.mjs`). Verify `dist-server/server.mjs` and `dist/assets/brand/tjoker-card-duel.webp`, `tjoker-archer.webp`, `tjoker-archer-aim.webp` exist before restarting.
+
+2. **Environment Variables (`/etc/shelem/shelem-api.env` or systemd `EnvironmentFile`)**:
+   ```ini
+   NODE_ENV=production
+   PORT=8100
+   DATA_DIR=/opt/shelem/.data
+   APP_PUBLIC_URL=https://shelem.ccmaker.ir
+   DUEL_TEST_BOT_ENABLED=true
+   # WebRTC coturn credentials for 4P Shelem & 2P Mini-Game voice chat:
+   TURN_SECRET=<strong-coturn-shared-secret>
+   TURN_HOST=shelem.ccmaker.ir
+   TURN_TLS_HOST=turn.ccmaker.ir
+   TURN_PUBLIC_IP=40.233.70.119
+   ```
+
+3. **Systemd Service (`/etc/systemd/system/shelem-web.service`) & Sticky Single Worker**:
+   - Run **1 process** (`ExecStart=/usr/local/bin/node /opt/shelem/dist-server/server.mjs`) until in-memory maps (`duelRooms`, `pinWheelRooms`, `rtcRooms`, `rooms`) are migrated to Redis. Multiple Node workers behind round-robin would split long-poll `/wait` and matchmaking state.
+   - Restart & inspect logs:
+     ```bash
+     sudo systemctl daemon-reload
+     sudo systemctl restart shelem-web
+     sudo journalctl -u shelem-web -n 60 --no-pager
+     ```
+
+4. **Reverse Proxy (Caddy) & Firewall Checklist**:
+   - Ensure Caddy proxies `https://shelem.ccmaker.ir` -> `127.0.0.1:8100` with response streaming / long-poll idle timeouts `>= 60s` so `/api/duel/rooms/:id/wait`, `/api/pinwheel/rooms/:id/wait`, and `/api/rtc/poll` (12–14s holds) never get `504 Gateway Timeout`.
+   - Confirm firewall/cloud security list allows:
+     - `TCP 80, 443` (HTTPS web + WebView wrapper)
+     - `TCP/UDP 3478`, `TCP 5349`, `UDP 49160-49200` (coturn STUN/TURN for live duel microphone audio across mobile NAT/carrier CGNAT)
+
+### 6.3 Backend Engineering Tasks for Horizontal Scaling & Go Migration (`go-backend/`)
+
+When ready to scale beyond a single Node instance or move mini-games into `go-backend/`:
+
+1. **Externalize Ephemeral Room State to Redis**:
+   - Replace in-memory `Map`s (`duelRooms`, `duelQueue`, `pinWheelRooms`, `pinWheelQueue`, `rtcRooms`) with Redis keys + TTL (`EX 1800`) and Redis Pub/Sub (`room:{id}:events`) so multiple Go/Node instances can serve any `/wait` long-poll or WebSocket upgrade seamlessly.
+2. **Match History, Anti-Abuse & Optional Coin Rewards**:
+   - Persist completed 2P duel results (`winnerId`, `roundHistory`, timestamps) into PostgreSQL `minigame_matches` table (idempotent by `roomId + round`).
+   - Add per-IP / per-user token-bucket rate limiting on `/matchmake`, `/create`, `/tap` (min ~35ms), and `/shoot` (min ~60ms), plus account-level concurrent room limit (1 active room per user).
+   - If awarding coins/XP for 2P mini-game wins later, exclude rooms where `opponent.userId` starts with `bot_duel_` or `bot_pin_` so Practice Bots cannot be farmed for rewards.
+3. **Time Synchronization (Critical for Tjoker Archer)**:
+   - Both client and server use RTT-filtered offset (`serverOffsetRef`) + monotonic `performance.now()` phase anchoring. Ensure NTP (`chrony` / `systemd-timesyncd`) is active on all backend hosts and include `serverTime: Date.now()` in every room payload so rotating wheel collision checks remain deterministic and jump-free.
+4. **WebSocket Upgrade Option (Optional Optimization)**:
+   - Long-poll `/wait` already gives sub-50ms LAN turn updates and survives restrictive proxies cleanly. If moving to Go/WebSockets later, keep `/wait` as fallback or migrate `CardSpeedDuelGame.tsx` / `PinWheelDuelGame.tsx` + `LiveMediaBridge` together.
+
+### 6.4 Post-Deploy Smoke Test Checklist (Run After Going Live)
+
+- [ ] **Health & Static Assets**:
+  - `curl -fsS https://shelem.ccmaker.ir/api/market/config` -> `200`
+  - `curl -I https://shelem.ccmaker.ir/assets/brand/tjoker-card-duel.webp` -> `200 image/webp`
+  - `curl -I https://shelem.ccmaker.ir/assets/brand/tjoker-archer-aim.webp` -> `200 image/webp`
+- [ ] **Card Speed Duel (2P Live + Practice Bot)**:
+  - Open **مینی‌گیم‌ها -> دونفره -> دوئل سرعت کارت**.
+  - Start **بازی تمرینی با بات**: verify 3-2-1 countdown, tap `A`..`K` spades in Round 1, confirm 15s rest timer + clicking **«برو راند بعد»** immediately starts Round 2.
+  - Test 2 real devices via **بازی با حریف تصادفی** AND **ایجاد میز** (`?duel=DUEL-XXXX` invite code), confirm Round 1–4 progression (`1 / 2 / 3 / 4` pts), and verify tapping the opponent's avatar opens their public profile.
+  - Verify clicking **«برو راند بعد»** on device A shows `(۱/۲)` waiting state until device B also clicks (or 15s elapses).
+- [ ] **Tjoker Archer (2P Live + Practice Bot)**:
+  - Open **مینی‌گیم‌ها -> دونفره -> توکر کماندار**.
+  - Verify wheel rotates smoothly without jumping, pins land right at the 6 o'clock golden arrow tip, colliding triggers the ~2.8s circular zoomed collision lens, followed by the 15s rest + **«برو راند بعد»** card.
+  - Test 2 real devices over mobile data + Wi-Fi with microphone toggled **ON** to confirm `coturn` TURN relay audio works both ways.
+- [ ] **Solo Games**:
+  - Verify **توکر دونده** and **پرواز توکر** launch, persist personal best records, and show crisp 3D icons cleanly framed on `MiniGamesScreen`.
 

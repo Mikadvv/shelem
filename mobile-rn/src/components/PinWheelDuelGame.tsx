@@ -19,6 +19,7 @@ import {
   pinWheelJoinRoom,
   pinWheelLeaveRoom,
   pinWheelMatchmake,
+  pinWheelReadyNextRound,
   pinWheelRequestRematch,
   pinWheelSetMic,
   pinWheelShoot,
@@ -161,6 +162,8 @@ export function PinWheelDuelGame({
   const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
   const [micOn, setMicOn] = useState(false);
   const [countdownSec, setCountdownSec] = useState(3);
+  const [roundOverSec, setRoundOverSec] = useState(15);
+  const [nextRoundBusy, setNextRoundBusy] = useState(false);
   const [wheelAngleRad, setWheelAngleRad] = useState(0);
   const [rotationsLeft, setRotationsLeft] = useState(3);
   const [arenaSize, setArenaSize] = useState({ w: 360, h: 420 });
@@ -342,6 +345,22 @@ export function PinWheelDuelGame({
     return () => clearInterval(id);
   }, [room?.phase, room?.roundStartsAt]);
 
+  // 15s between-round rest countdown synced with server timestamp
+  useEffect(() => {
+    if (!room || room.phase !== 'round_over' || !room.roundOverEndsAt) {
+      setNextRoundBusy(false);
+      return;
+    }
+    const tick = () => {
+      const serverNow = Date.now() + serverOffsetRef.current;
+      const leftMs = room.roundOverEndsAt - serverNow;
+      setRoundOverSec(Math.max(0, Math.ceil(leftMs / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [room?.phase, room?.roundOverEndsAt]);
+
   // Smooth 60fps monotonic wheel rotation anchored via performance.now()
   // so network latency spikes or new pin packets NEVER jump or teleport the wheel!
   useEffect(() => {
@@ -433,7 +452,7 @@ export function PinWheelDuelGame({
     return () => cancelAnimationFrame(rafId);
   }, [room?.id, room?.phase, room?.round, room?.roundStartsAt, room?.baseAngle, room?.speedRadPerSec, room?.lastCollisionAngle, room?.rotationLimit]);
 
-  // Show circular zoomed collision view for ~1.55s before presenting round/match result card
+  // Show circular zoomed collision view for ~2.8s before presenting round/match result card
   useEffect(() => {
     if (!room) {
       setRevealResultOverlay(true);
@@ -457,7 +476,7 @@ export function PinWheelDuelGame({
 
     const timer = setTimeout(() => {
       if (mountedRef.current) setRevealResultOverlay(true);
-    }, 1550);
+    }, 2800);
     return () => clearTimeout(timer);
   }, [room?.id, room?.phase, room?.round, room?.lastCollisionAngle, zoomScaleAnim]);
 
@@ -652,6 +671,20 @@ export function PinWheelDuelGame({
       showToast(e instanceof Error ? e.message : t('kpin_err_generic'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleNextRound = async () => {
+    if (!room || room.phase !== 'round_over' || nextRoundBusy) return;
+    setNextRoundBusy(true);
+    try {
+      const sentAtMs = Date.now();
+      const res = await pinWheelReadyNextRound(room.id);
+      applyRoom(res.room, sentAtMs);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : t('kpin_err_generic'));
+    } finally {
+      if (mountedRef.current) setNextRoundBusy(false);
     }
   };
 
@@ -1091,6 +1124,8 @@ export function PinWheelDuelGame({
   const urgentTimer = room.phase === 'playing' && rotationsLeft < 0.9;
   const lastRoundRes = room.roundHistory[room.roundHistory.length - 1];
   const iVotedRematch = room.rematchVotes.includes(user.userId);
+  const nextRoundVotes = room.nextRoundVotes || [];
+  const iVotedNextRound = nextRoundVotes.includes(user.userId);
   const isDraw = room.phase === 'finished' && !room.winnerId;
   const iWonMatch = room.phase === 'finished' && room.winnerId === user.userId;
   const spinDeg = radToDeg(wheelAngleRad);
@@ -1521,6 +1556,7 @@ export function PinWheelDuelGame({
             </TouchableOpacity>
           </Animated.View>
         </View>
+        </TouchableOpacity>
 
         {/* 3-2-1 Countdown Overlay */}
         {room.phase === 'countdown' ? (
@@ -1679,7 +1715,7 @@ export function PinWheelDuelGame({
           </View>
         ) : null}
 
-        {/* Round Over Overlay */}
+        {/* Round Over Overlay (15s rest + mutual Next Round skip) */}
         {revealResultOverlay && room.phase === 'round_over' && lastRoundRes ? (
           <View style={styles.phaseOverlay}>
             <View style={styles.roundOverCard}>
@@ -1700,6 +1736,23 @@ export function PinWheelDuelGame({
                     })}
               </Text>
               <Text style={styles.roundOverSub}>{t('kpin_next_round_hint')}</Text>
+              <View style={styles.restTimerPill}>
+                <Text style={styles.restTimerTxt}>
+                  {t('kpin_next_round_timer', { a0: formatDigits(roundOverSec) })}
+                </Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.88}
+                disabled={nextRoundBusy || iVotedNextRound}
+                onPress={() => void handleNextRound()}
+                style={[styles.primaryGoldBtn, iVotedNextRound && { opacity: 0.72 }]}
+              >
+                <Text style={styles.primaryGoldBtnTxt}>
+                  {iVotedNextRound
+                    ? t('kpin_next_round_waiting', { a0: formatDigits(nextRoundVotes.length) })
+                    : t('kpin_next_round_btn')}
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         ) : null}
@@ -1766,7 +1819,6 @@ export function PinWheelDuelGame({
             </View>
           </View>
         ) : null}
-        </TouchableOpacity>
       </View>
 
       {toast ? (
@@ -2552,7 +2604,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#e8c45b',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   roundOverEmoji: {
     fontSize: 40,
@@ -2572,6 +2624,20 @@ const styles = StyleSheet.create({
     color: '#cfe3da',
     fontSize: 11.5,
     fontWeight: '700',
+  },
+  restTimerPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(212, 175, 55, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.45)',
+    marginVertical: 2,
+  },
+  restTimerTxt: {
+    color: '#fef08a',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
   finishCard: {
     width: '92%',

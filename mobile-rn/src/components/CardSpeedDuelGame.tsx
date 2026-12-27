@@ -17,6 +17,7 @@ import {
   duelJoinRoom,
   duelLeaveRoom,
   duelMatchmake,
+  duelReadyNextRound,
   duelRequestRematch,
   duelSetMic,
   // [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md)
@@ -90,6 +91,8 @@ export function CardSpeedDuelGame({
   const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
   const [micOn, setMicOn] = useState(false);
   const [countdownSec, setCountdownSec] = useState(3);
+  const [roundOverSec, setRoundOverSec] = useState(15);
+  const [nextRoundBusy, setNextRoundBusy] = useState(false);
   const [wrongCardId, setWrongCardId] = useState<string | null>(null);
   const [lastFlashId, setLastFlashId] = useState<string | null>(null);
   const [boardSize, setBoardSize] = useState({ w: 360, h: 420 });
@@ -243,6 +246,22 @@ export function CardSpeedDuelGame({
     const id = setInterval(tick, 120);
     return () => clearInterval(id);
   }, [room?.phase, room?.roundStartsAt]);
+
+  // 15s between-round rest countdown synced with server timestamp
+  useEffect(() => {
+    if (!room || room.phase !== 'round_over' || !room.roundOverEndsAt) {
+      setNextRoundBusy(false);
+      return;
+    }
+    const tick = () => {
+      const serverNow = Date.now() + serverOffsetRef.current;
+      const leftMs = room.roundOverEndsAt - serverNow;
+      setRoundOverSec(Math.max(0, Math.ceil(leftMs / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [room?.phase, room?.roundOverEndsAt]);
 
   const handleCloseAndLeave = useCallback(() => {
     const currentRoomId = roomRef.current?.id;
@@ -435,6 +454,19 @@ export function CardSpeedDuelGame({
     }
   };
 
+  const handleNextRound = async () => {
+    if (!room || room.phase !== 'round_over' || nextRoundBusy) return;
+    setNextRoundBusy(true);
+    try {
+      const res = await duelReadyNextRound(room.id);
+      applyRoom(res.room);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : t('kduel_err_generic'));
+    } finally {
+      if (mountedRef.current) setNextRoundBusy(false);
+    }
+  };
+
   const openShareSheet = () => {
     setShareOpen(true);
     void ShelemNative.getShareTargets()
@@ -590,7 +622,7 @@ export function CardSpeedDuelGame({
           <View style={styles.heroCard}>
             <Image
               source={{ uri: uiAsset('/brand/tjoker-card-duel.webp'), cache: 'force-cache' }}
-              style={{ width: 118, height: 104, marginBottom: 2 }}
+              style={{ width: 102, height: 90, marginBottom: 2 }}
               resizeMode="contain"
             />
             <View style={styles.heroSuitRow}>
@@ -895,6 +927,8 @@ export function CardSpeedDuelGame({
   const oppPct = room.totalCards > 0 ? (oppProgressDisplay / room.totalCards) * 100 : 0;
   const lastRoundRes = room.roundHistory[room.roundHistory.length - 1];
   const iVotedRematch = room.rematchVotes.includes(user.userId);
+  const nextRoundVotes = room.nextRoundVotes || [];
+  const iVotedNextRound = nextRoundVotes.includes(user.userId);
   const isDraw = room.phase === 'finished' && !room.winnerId;
   const iWonMatch = room.phase === 'finished' && room.winnerId === user.userId;
 
@@ -1162,7 +1196,7 @@ export function CardSpeedDuelGame({
           </View>
         ) : null}
 
-        {/* Round Over Banner */}
+        {/* Round Over Banner (15s rest + mutual Next Round skip) */}
         {room.phase === 'round_over' && lastRoundRes ? (
           <View style={styles.phaseOverlay}>
             <View style={styles.roundOverCard}>
@@ -1182,6 +1216,23 @@ export function CardSpeedDuelGame({
                     })}
               </Text>
               <Text style={styles.roundOverSub}>{t('kduel_next_round_hint')}</Text>
+              <View style={styles.restTimerPill}>
+                <Text style={styles.restTimerTxt}>
+                  {t('kduel_next_round_timer', { a0: formatDigits(roundOverSec) })}
+                </Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.88}
+                disabled={nextRoundBusy || iVotedNextRound}
+                onPress={() => void handleNextRound()}
+                style={[styles.primaryGoldBtn, iVotedNextRound && { opacity: 0.72 }]}
+              >
+                <Text style={styles.primaryGoldBtnTxt}>
+                  {iVotedNextRound
+                    ? t('kduel_next_round_waiting', { a0: formatDigits(nextRoundVotes.length) })
+                    : t('kduel_next_round_btn')}
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         ) : null}
@@ -1980,14 +2031,16 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   roundOverCard: {
-    paddingHorizontal: 24,
+    width: '90%',
+    maxWidth: 320,
+    paddingHorizontal: 22,
     paddingVertical: 18,
     borderRadius: 20,
     backgroundColor: '#062c24',
     borderWidth: 2,
     borderColor: '#e8c45b',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   roundOverEmoji: {
     fontSize: 38,
@@ -2002,6 +2055,20 @@ const styles = StyleSheet.create({
     color: '#b7d4c8',
     fontSize: 12,
     fontWeight: '700',
+  },
+  restTimerPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(212, 175, 55, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.45)',
+    marginVertical: 2,
+  },
+  restTimerTxt: {
+    color: '#fef08a',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
   finishCard: {
     width: '100%',

@@ -1253,6 +1253,8 @@ export interface DuelRoomView {
   totalCards: number;
   players: DuelPlayerState[];
   roundStartsAt: number;
+  roundOverEndsAt: number;
+  nextRoundVotes: string[];
   roundWinnerId: string | null;
   winnerId: string | null;
   forfeitById: string | null;
@@ -1314,6 +1316,10 @@ export async function duelSetMic(roomId: string, micOn: boolean): Promise<{ ok: 
 
 export async function duelRequestRematch(roomId: string): Promise<{ room: DuelRoomView }> {
   return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/rematch`, { method: 'POST' });
+}
+
+export async function duelReadyNextRound(roomId: string): Promise<{ room: DuelRoomView }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/next-round`, { method: 'POST' });
 }
 
 export async function duelLeaveRoom(roomId: string): Promise<{ ok: boolean }> {
@@ -1396,6 +1402,8 @@ export interface PinWheelRoomView {
   turnStartedAt: number;
   turnDeadlineAt: number;
   roundStartsAt: number;
+  roundOverEndsAt: number;
+  nextRoundVotes: string[];
   roundWinnerId: string | null;
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
@@ -1463,6 +1471,10 @@ export async function pinWheelSetMic(roomId: string, micOn: boolean): Promise<{ 
 
 export async function pinWheelRequestRematch(roomId: string): Promise<{ room: PinWheelRoomView }> {
   return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/rematch`, { method: 'POST' });
+}
+
+export async function pinWheelReadyNextRound(roomId: string): Promise<{ room: PinWheelRoomView }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/next-round`, { method: 'POST' });
 }
 
 export async function pinWheelLeaveRoom(roomId: string): Promise<{ ok: boolean }> {
