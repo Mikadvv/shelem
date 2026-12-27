@@ -537,16 +537,21 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       return { accepted: false, outcome: 'ignored', angle: null };
     }
 
-    // Use client tap angle when within realistic network-latency window so pins land
-    // EXACTLY where the archer's arrow tip pointed at the instant of tap!
+    // Use the exact angle under the archer's arrow tip when the player tapped.
+    // Allow a generous real-world ping/jitter window so mobile latency never causes
+    // false teleported shots or unfair losses; if the client clock is wildly stale
+    // (e.g. tab backgrounded), safely ignore instead of firing into a random wedge.
     const serverWheelAngle = getWheelAngleAt(room, now);
     const serverLocalAngle = normalizeAngle(LAUNCH_ANGLE - serverWheelAngle);
     let localAngle = serverLocalAngle;
     if (typeof clientShotAngle === 'number' && Number.isFinite(clientShotAngle)) {
       const normalizedClient = normalizeAngle(clientShotAngle);
-      const maxDriftRad = Math.abs(room.speedRadPerSec) * 0.95 + 0.14;
+      const maxDriftRad = Math.min(Math.PI * 0.95, Math.abs(room.speedRadPerSec) * 1.6 + 0.25);
       if (angularDist(normalizedClient, serverLocalAngle) <= maxDriftRad) {
         localAngle = normalizedClient;
+      } else {
+        // Resync client cleanly without registering an unfair false collision
+        return { accepted: false, outcome: 'ignored', angle: null };
       }
     }
 

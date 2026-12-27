@@ -73,9 +73,10 @@ function wedgeSvgPath(cx: number, cy: number, r: number, centerAngle: number, ha
 }
 
 // High-contrast colors matching the reference wheel (Seat 0 = Orange, Seat 1 = Sky Blue)
+// Ball border matches shaft/head color cleanly with zero contrasting outline.
 const SEAT_COLORS = [
-  { shaft: '#f97316', head: '#f97316', border: '#ffedd5', glow: 'rgba(249, 115, 22, 0.7)' },
-  { shaft: '#0ea5e9', head: '#0ea5e9', border: '#e0f2fe', glow: 'rgba(14, 165, 233, 0.7)' },
+  { shaft: '#f97316', head: '#f97316', border: '#f97316', glow: 'rgba(249, 115, 22, 0.7)' },
+  { shaft: '#0ea5e9', head: '#0ea5e9', border: '#0ea5e9', glow: 'rgba(14, 165, 233, 0.7)' },
 ] as const;
 
 export function PinWheelDuelGame({
@@ -110,6 +111,15 @@ export function PinWheelDuelGame({
   roomRef.current = room;
   const versionRef = useRef(0);
   const serverOffsetRef = useRef(0);
+  const bestRttRef = useRef(Infinity);
+  const clockRoomIdRef = useRef<string | null>(null);
+  const wheelAnchorRef = useRef<{
+    roomId: string;
+    round: number;
+    startPerfMs: number;
+    startAngle: number;
+    speed: number;
+  } | null>(null);
   const mountedRef = useRef(true);
   const waitAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -124,14 +134,47 @@ export function PinWheelDuelGame({
     toastTimerRef.current = setTimeout(() => setToast(null), 2200);
   }, []);
 
-  const applyRoom = useCallback((next: PinWheelRoomView) => {
-    if (next.serverTime) {
-      serverOffsetRef.current = next.serverTime - Date.now();
+  const syncClockOffset = useCallback((serverTime: number | undefined, sentAtMs?: number) => {
+    if (!serverTime || !Number.isFinite(serverTime)) return;
+    const now = Date.now();
+    if (typeof sentAtMs === 'number' && Number.isFinite(sentAtMs)) {
+      const rtt = Math.max(0, now - sentAtMs);
+      // Ignore severely jittered packets so the clock never jumps backward/forward mid-match
+      if (bestRttRef.current < Infinity && rtt > Math.max(bestRttRef.current * 2.2, 650)) {
+        return;
+      }
+      const estimatedOffset = serverTime - (sentAtMs + rtt / 2);
+      if (bestRttRef.current === Infinity || rtt <= bestRttRef.current) {
+        bestRttRef.current = rtt;
+        serverOffsetRef.current = estimatedOffset;
+      } else {
+        // Gentle smoothing toward fresher good samples (prevents sudden jumps)
+        serverOffsetRef.current = serverOffsetRef.current * 0.85 + estimatedOffset * 0.15;
+      }
+    } else if (bestRttRef.current === Infinity) {
+      serverOffsetRef.current = serverTime - now;
     }
-    versionRef.current = Math.max(versionRef.current, next.version || 0);
+  }, []);
+
+  const applyRoom = useCallback((next: PinWheelRoomView, sentAtMs?: number) => {
+    const prev = roomRef.current;
+    const isNewRoom = !prev || prev.id !== next.id;
+    if (!isNewRoom && (next.version || 0) < versionRef.current) {
+      // Drop stale out-of-order responses so wheel/state never roll back
+      return;
+    }
+    if (isNewRoom) {
+      clockRoomIdRef.current = next.id;
+      bestRttRef.current = Infinity;
+      wheelAnchorRef.current = null;
+      versionRef.current = next.version || 0;
+    } else {
+      versionRef.current = Math.max(versionRef.current, next.version || 0);
+    }
+    syncClockOffset(next.serverTime, sentAtMs);
     roomRef.current = next;
     setRoom(next);
-  }, []);
+  }, [syncClockOffset]);
 
   // Real WebRTC audio-only voice chat shared between the two players
   const voiceRoomId = room && room.players.length >= 2 ? `pinwheel_${room.id}` : null;
@@ -236,11 +279,13 @@ export function PinWheelDuelGame({
     return () => clearInterval(id);
   }, [room?.phase, room?.roundStartsAt]);
 
-  // Smooth 60fps wheel rotation loop synced with exact server clock
+  // Smooth 60fps monotonic wheel rotation anchored via performance.now()
+  // so network latency spikes or new pin packets NEVER jump or teleport the wheel!
   useEffect(() => {
     if (!room) return;
     if (room.phase === 'countdown') {
       setPendingPin(null);
+      wheelAnchorRef.current = null;
       setWheelAngleRad(room.baseAngle);
       frozenAngleRef.current = room.baseAngle;
       liveWheelAngleRef.current = room.baseAngle;
@@ -249,30 +294,73 @@ export function PinWheelDuelGame({
     }
     if (room.phase === 'round_over' || room.phase === 'finished') {
       setPendingPin(null);
+      wheelAnchorRef.current = null;
       if (room.lastCollisionAngle !== null) {
-        const snap = Math.PI / 2 - room.lastCollisionAngle;
-        setWheelAngleRad(snap);
-        frozenAngleRef.current = snap;
-        liveWheelAngleRef.current = snap;
-      } else {
-        setWheelAngleRad(frozenAngleRef.current);
+        const target = Math.PI / 2 - room.lastCollisionAngle;
+        const start = frozenAngleRef.current;
+        // Ease along the shortest angular delta instead of teleporting instantaneously
+        let delta = (target - start) % TWO_PI;
+        if (delta > Math.PI) delta -= TWO_PI;
+        if (delta < -Math.PI) delta += TWO_PI;
+        if (Math.abs(delta) < 0.01) {
+          setWheelAngleRad(target);
+          frozenAngleRef.current = target;
+          liveWheelAngleRef.current = target;
+          return;
+        }
+        const animStart = performance.now();
+        const animMs = 180;
+        let settleRaf = 0;
+        const settleTick = (nowPerf: number) => {
+          const p = Math.min(1, (nowPerf - animStart) / animMs);
+          const eased = 1 - (1 - p) * (1 - p);
+          const cur = start + delta * eased;
+          frozenAngleRef.current = cur;
+          liveWheelAngleRef.current = cur;
+          setWheelAngleRad(cur);
+          if (p < 1) {
+            settleRaf = requestAnimationFrame(settleTick);
+          }
+        };
+        settleRaf = requestAnimationFrame(settleTick);
+        return () => cancelAnimationFrame(settleRaf);
       }
+      setWheelAngleRad(frozenAngleRef.current);
       return;
     }
     if (room.phase !== 'playing') return;
 
-    let rafId = 0;
-    const tick = () => {
-      const r = roomRef.current;
-      if (!r || r.phase !== 'playing') return;
+    // Establish monotonic phase anchor ONCE per (roomId, round) — never reset mid-round
+    if (
+      !wheelAnchorRef.current ||
+      wheelAnchorRef.current.roomId !== room.id ||
+      wheelAnchorRef.current.round !== room.round
+    ) {
       const serverNow = Date.now() + serverOffsetRef.current;
-      const elapsedSec = Math.max(0, (serverNow - r.roundStartsAt) / 1000);
-      const nextAngle = r.baseAngle + r.speedRadPerSec * elapsedSec;
+      const elapsedSec = Math.max(0, (serverNow - room.roundStartsAt) / 1000);
+      const startAngle = room.baseAngle + room.speedRadPerSec * elapsedSec;
+      wheelAnchorRef.current = {
+        roomId: room.id,
+        round: room.round,
+        startPerfMs: performance.now(),
+        startAngle,
+        speed: room.speedRadPerSec,
+      };
+    }
+
+    let rafId = 0;
+    const tick = (nowPerf: number) => {
+      const r = roomRef.current;
+      const anchor = wheelAnchorRef.current;
+      if (!r || r.phase !== 'playing' || !anchor) return;
+      const dtSec = Math.max(0, (nowPerf - anchor.startPerfMs) / 1000);
+      const nextAngle = anchor.startAngle + anchor.speed * dtSec;
       frozenAngleRef.current = nextAngle;
       liveWheelAngleRef.current = nextAngle;
       setWheelAngleRad(nextAngle);
 
-      const oneTurnMs = (TWO_PI / Math.max(0.4, Math.abs(r.speedRadPerSec))) * 1000;
+      const serverNow = Date.now() + serverOffsetRef.current;
+      const oneTurnMs = (TWO_PI / Math.max(0.4, Math.abs(anchor.speed))) * 1000;
       const leftMs = Math.max(0, r.turnDeadlineAt - serverNow);
       setRotationsLeft(Math.min(r.rotationLimit, leftMs / oneTurnMs));
 
@@ -280,7 +368,7 @@ export function PinWheelDuelGame({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [room?.phase, room?.round, room?.roundStartsAt, room?.baseAngle, room?.speedRadPerSec, room?.turnDeadlineAt, room?.lastCollisionAngle, room?.rotationLimit]);
+  }, [room?.id, room?.phase, room?.round, room?.roundStartsAt, room?.baseAngle, room?.speedRadPerSec, room?.lastCollisionAngle, room?.rotationLimit]);
 
   const triggerShake = useCallback(() => {
     shakeAnim.setValue(0);
@@ -334,8 +422,9 @@ export function PinWheelDuelGame({
     setBusy(true);
     setErrorMsg(null);
     try {
+      const sentAtMs = Date.now();
       const res = await pinWheelMatchmake();
-      applyRoom(res.room);
+      applyRoom(res.room, sentAtMs);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : t('kpin_err_generic'));
     } finally {
@@ -351,8 +440,9 @@ export function PinWheelDuelGame({
     setBusy(true);
     setErrorMsg(null);
     try {
+      const sentAtMs = Date.now();
       const res = await pinWheelCreateRoom();
-      applyRoom(res.room);
+      applyRoom(res.room, sentAtMs);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : t('kpin_err_generic'));
     } finally {
@@ -368,8 +458,9 @@ export function PinWheelDuelGame({
     setBusy(true);
     setErrorMsg(null);
     try {
+      const sentAtMs = Date.now();
       const res = await pinWheelStartPracticeBot();
-      applyRoom(res.room);
+      applyRoom(res.room, sentAtMs);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : t('kpin_err_generic'));
     } finally {
@@ -390,8 +481,9 @@ export function PinWheelDuelGame({
     setBusy(true);
     setErrorMsg(null);
     try {
+      const sentAtMs = Date.now();
       const res = await pinWheelJoinRoom({ inviteCode: clean });
-      applyRoom(res.room);
+      applyRoom(res.room, sentAtMs);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : t('kpin_err_generic'));
     } finally {
@@ -410,9 +502,10 @@ export function PinWheelDuelGame({
       }
     }
     setMicOn(next);
+    const sentAtMs = Date.now();
     void pinWheelSetMic(room.id, next)
       .then((res) => {
-        if (mountedRef.current) applyRoom(res.room);
+        if (mountedRef.current) applyRoom(res.room, sentAtMs);
       })
       .catch(() => {});
   };
@@ -435,11 +528,12 @@ export function PinWheelDuelGame({
     } catch {
       // ignore
     }
+    const sentAtMs = Date.now();
     void pinWheelShoot(r.id, r.round, exactLocalAngle)
       .then((res) => {
         if (!mountedRef.current) return;
         setPendingPin(null);
-        applyRoom(res.room);
+        applyRoom(res.room, sentAtMs);
         if (res.outcome === 'hit_blade' || res.outcome === 'hit_pin') {
           triggerShake();
           try {
@@ -1098,17 +1192,39 @@ export function PinWheelDuelGame({
                 style={{ display: 'block', pointerEvents: 'none' }}
               >
                 <defs>
-                  {/* Diagonal stripe texture clearly distinguishing blocked wedges */}
+                  {/* Seamless repeating card-suit pattern (♠ ♥ ♣ ♦) filling blocked wedges & center hub */}
                   <pattern
                     id="pinBlockedTex"
-                    width="10"
-                    height="10"
+                    width="32"
+                    height="32"
                     patternUnits="userSpaceOnUse"
-                    patternTransform="rotate(45)"
                   >
-                    <rect width="10" height="10" fill="#14532d" />
-                    <line x1="0" y1="0" x2="0" y2="10" stroke="#166534" strokeWidth="4" />
-                    <line x1="5" y1="0" x2="5" y2="10" stroke="#22c55e" strokeWidth="0.9" strokeOpacity="0.28" />
+                    <rect width="32" height="32" fill="#14532d" />
+                    {/* Spade (top-left) */}
+                    <path
+                      d="M8 3.2 C6.4 5.3 3.8 6.8 3.8 8.9 C3.8 10.2 4.8 11 5.9 11 C6.6 11 7.2 10.6 7.5 10.1 L6.7 12.6 L9.3 12.6 L8.5 10.1 C8.8 10.6 9.4 11 10.1 11 C11.2 11 12.2 10.2 12.2 8.9 C12.2 6.8 9.6 5.3 8 3.2 Z"
+                      fill="#22c55e"
+                      fillOpacity="0.42"
+                    />
+                    {/* Heart (top-right) */}
+                    <path
+                      d="M24 12.5 C24 12.5 19.6 9.6 19.6 6.7 C19.6 5.1 20.8 4 22.1 4 C23 4 23.6 4.5 24 5.2 C24.4 4.5 25 4 25.9 4 C27.2 4 28.4 5.1 28.4 6.7 C28.4 9.6 24 12.5 24 12.5 Z"
+                      fill="#22c55e"
+                      fillOpacity="0.42"
+                    />
+                    {/* Club (bottom-left) */}
+                    <g fill="#22c55e" fillOpacity="0.42">
+                      <circle cx="8" cy="21.4" r="2" />
+                      <circle cx="5.7" cy="24.2" r="2" />
+                      <circle cx="10.3" cy="24.2" r="2" />
+                      <path d="M7.3 24.4 L6.7 28.6 L9.3 28.6 L8.7 24.4 Z" />
+                    </g>
+                    {/* Diamond (bottom-right) */}
+                    <path
+                      d="M24 19.2 L28.1 24 L24 28.8 L19.9 24 Z"
+                      fill="#22c55e"
+                      fillOpacity="0.42"
+                    />
                   </pattern>
                 </defs>
 
@@ -1120,87 +1236,70 @@ export function PinWheelDuelGame({
                   fill="#020c09"
                 />
 
-                {/* Rotating wheel group: sharp pie-slice wedges + thin pins with rim tail circles */}
+                {/* Rotating wheel group: seamless suit-textured wedges & hub, thin shafts, rim ring, balls on top */}
                 <g transform={`rotate(${spinDeg.toFixed(3)} ${SVG_C} ${SVG_C})`}>
-                  {/* Sharp blocked wedges reaching ALL the way to the outer rim (zero rounded corners) */}
+                  {/* Sharp blocked wedges reaching flush to outer rim (no seam stroke) */}
                   {room.blades.map((blade, idx) => (
                     <path
                       key={`wedge_${idx}`}
                       d={wedgeSvgPath(SVG_C, SVG_C, SVG_RIM_R, blade.angle, blade.halfAngle)}
                       fill="url(#pinBlockedTex)"
-                      stroke="#22c55e"
-                      strokeWidth="1.2"
-                      strokeLinejoin="miter"
+                      stroke="none"
                     />
                   ))}
 
-                  {/* Stuck player pins: thin shaft from center hub to outer circumference + tail ball ON rim */}
+                  {/* Pin shafts from center hub to outer circumference */}
                   {room.pins.map((pin) => {
                     const c = SEAT_COLORS[pin.seat];
                     const tx = SVG_C + SVG_RIM_R * Math.cos(pin.angle);
                     const ty = SVG_C + SVG_RIM_R * Math.sin(pin.angle);
                     return (
-                      <g key={pin.id}>
-                        <line
-                          x1={SVG_C}
-                          y1={SVG_C}
-                          x2={tx}
-                          y2={ty}
-                          stroke={c.shaft}
-                          strokeWidth="2.3"
-                        />
-                        <circle
-                          cx={tx}
-                          cy={ty}
-                          r={SVG_BALL_R}
-                          fill={c.head}
-                          stroke={c.border}
-                          strokeWidth="1.4"
-                        />
-                      </g>
+                      <line
+                        key={`shaft_${pin.id}`}
+                        x1={SVG_C}
+                        y1={SVG_C}
+                        x2={tx}
+                        y2={ty}
+                        stroke={c.shaft}
+                        strokeWidth="2.3"
+                      />
                     );
                   })}
 
-                  {/* Optimistic pending shot pin for zero-latency feel */}
+                  {/* Optimistic pending shot shaft for zero-latency feel */}
                   {pendingPin ? (
-                    (() => {
-                      const c = SEAT_COLORS[pendingPin.seat];
-                      const tx = SVG_C + SVG_RIM_R * Math.cos(pendingPin.angle);
-                      const ty = SVG_C + SVG_RIM_R * Math.sin(pendingPin.angle);
-                      return (
-                        <g opacity={0.9}>
-                          <line x1={SVG_C} y1={SVG_C} x2={tx} y2={ty} stroke={c.shaft} strokeWidth="2.3" />
-                          <circle cx={tx} cy={ty} r={SVG_BALL_R} fill={c.head} stroke={c.border} strokeWidth="1.4" />
-                        </g>
-                      );
-                    })()
+                    <line
+                      x1={SVG_C}
+                      y1={SVG_C}
+                      x2={SVG_C + SVG_RIM_R * Math.cos(pendingPin.angle)}
+                      y2={SVG_C + SVG_RIM_R * Math.sin(pendingPin.angle)}
+                      stroke={SEAT_COLORS[pendingPin.seat].shaft}
+                      strokeWidth="2.3"
+                      opacity={0.92}
+                    />
                   ) : null}
 
-                  {/* Losing colliding shot pin + crisp red impact ring */}
+                  {/* Colliding losing shaft */}
                   {room.lastCollisionAngle !== null && (room.phase === 'round_over' || room.phase === 'finished') ? (
-                    (() => {
-                      const colSeat: 0 | 1 = room.lastCollisionSeat ?? 0;
-                      const c = SEAT_COLORS[colSeat];
-                      const tx = SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle);
-                      const ty = SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle);
-                      return (
-                        <g>
-                          <line
-                            x1={SVG_C}
-                            y1={SVG_C}
-                            x2={tx}
-                            y2={ty}
-                            stroke="#ef4444"
-                            strokeWidth="2.8"
-                          />
-                          <circle cx={tx} cy={ty} r={SVG_BALL_R + 1} fill={c.head} stroke="#ef4444" strokeWidth="2.5" />
-                          <circle cx={tx} cy={ty} r={16} fill="rgba(239,68,68,0.28)" stroke="#fef08a" strokeWidth="2.2" />
-                        </g>
-                      );
-                    })()
+                    <line
+                      x1={SVG_C}
+                      y1={SVG_C}
+                      x2={SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle)}
+                      y2={SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle)}
+                      stroke="#ef4444"
+                      strokeWidth="2.8"
+                    />
                   ) : null}
 
-                  {/* Outer circumference ring drawn flush on top */}
+                  {/* Seamless center hub sharing the EXACT same suit pattern texture (no border, no text) */}
+                  <circle
+                    cx={SVG_C}
+                    cy={SVG_C}
+                    r={SVG_HUB_R}
+                    fill="url(#pinBlockedTex)"
+                  />
+
+                  {/* Outer circumference ring drawn BELOW the pin tail balls */}
                   <circle
                     cx={SVG_C}
                     cy={SVG_C}
@@ -1210,24 +1309,52 @@ export function PinWheelDuelGame({
                     strokeWidth="2.4"
                   />
 
-                  {/* Sleek center hub circle */}
-                  <circle
-                    cx={SVG_C}
-                    cy={SVG_C}
-                    r={SVG_HUB_R}
-                    fill="#14532d"
-                    stroke="#22c55e"
-                    strokeWidth="2"
-                  />
-                  {/* Subtle rotation tick on hub rim */}
-                  <line
-                    x1={SVG_C + SVG_HUB_R - 7}
-                    y1={SVG_C}
-                    x2={SVG_C + SVG_HUB_R}
-                    y2={SVG_C}
-                    stroke="#fde68a"
-                    strokeWidth="2.6"
-                  />
+                  {/* Topmost layer: pin tail balls (same color border/fill, sitting cleanly above the outer ring) */}
+                  {room.pins.map((pin) => {
+                    const c = SEAT_COLORS[pin.seat];
+                    const tx = SVG_C + SVG_RIM_R * Math.cos(pin.angle);
+                    const ty = SVG_C + SVG_RIM_R * Math.sin(pin.angle);
+                    return (
+                      <circle
+                        key={`ball_${pin.id}`}
+                        cx={tx}
+                        cy={ty}
+                        r={SVG_BALL_R}
+                        fill={c.head}
+                        stroke={c.head}
+                        strokeWidth="1"
+                      />
+                    );
+                  })}
+
+                  {/* Optimistic pending shot tail ball */}
+                  {pendingPin ? (
+                    <circle
+                      cx={SVG_C + SVG_RIM_R * Math.cos(pendingPin.angle)}
+                      cy={SVG_C + SVG_RIM_R * Math.sin(pendingPin.angle)}
+                      r={SVG_BALL_R}
+                      fill={SEAT_COLORS[pendingPin.seat].head}
+                      stroke={SEAT_COLORS[pendingPin.seat].head}
+                      strokeWidth="1"
+                      opacity={0.92}
+                    />
+                  ) : null}
+
+                  {/* Colliding losing tail ball + crisp red impact ring */}
+                  {room.lastCollisionAngle !== null && (room.phase === 'round_over' || room.phase === 'finished') ? (
+                    (() => {
+                      const colSeat: 0 | 1 = room.lastCollisionSeat ?? 0;
+                      const c = SEAT_COLORS[colSeat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle);
+                      return (
+                        <g>
+                          <circle cx={tx} cy={ty} r={SVG_BALL_R + 1} fill={c.head} stroke="#ef4444" strokeWidth="2.4" />
+                          <circle cx={tx} cy={ty} r={16} fill="rgba(239,68,68,0.28)" stroke="#fef08a" strokeWidth="2.2" />
+                        </g>
+                      );
+                    })()
+                  ) : null}
                 </g>
               </svg>
             ) : (
@@ -1247,25 +1374,6 @@ export function PinWheelDuelGame({
                 }}
               />
             )}
-
-            {/* Non-rotating center readout inside hub */}
-            <View
-              pointerEvents="none"
-              style={[
-                styles.hubReadout,
-                {
-                  width: wheelGeom.hubR * 2,
-                  height: wheelGeom.hubR * 2,
-                  left: wheelGeom.half - wheelGeom.hubR,
-                  top: wheelGeom.half - wheelGeom.hubR,
-                },
-              ]}
-            >
-              <Text style={styles.hubDirGlyph}>{room.speedRadPerSec >= 0 ? '↻' : '↺'}</Text>
-              <Text style={[styles.hubCountTxt, { fontSize: Math.max(13, Math.round(wheelGeom.hubR * 0.72)) }]}>
-                {formatDigits(room.pins.length)}
-              </Text>
-            </View>
 
             {/* Exact 6 o'clock aim dot ON the outer rim right above the archer's arrow tip */}
             <View

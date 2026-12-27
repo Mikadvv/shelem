@@ -907,9 +907,11 @@ function registerPinWheelRoutes(app, deps) {
     let localAngle = serverLocalAngle;
     if (typeof clientShotAngle === "number" && Number.isFinite(clientShotAngle)) {
       const normalizedClient = normalizeAngle(clientShotAngle);
-      const maxDriftRad = Math.abs(room.speedRadPerSec) * 0.95 + 0.14;
+      const maxDriftRad = Math.min(Math.PI * 0.95, Math.abs(room.speedRadPerSec) * 1.6 + 0.25);
       if (angularDist(normalizedClient, serverLocalAngle) <= maxDriftRad) {
         localAngle = normalizedClient;
+      } else {
+        return { accepted: false, outcome: "ignored", angle: null };
       }
     }
     const collision = checkCollision(room, localAngle);
