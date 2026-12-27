@@ -6591,6 +6591,651 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // ---- Card Speed Duel (2-Player Mini-Game): server-authoritative rooms ----
+  type DuelSuit = 'spades' | 'hearts' | 'clubs' | 'diamonds';
+  type DuelRank = 'A' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'J' | 'Q' | 'K';
+  interface DuelCardLayout {
+    id: string;
+    suit: DuelSuit;
+    rank: DuelRank;
+    x: number; // normalized 0..1 center
+    y: number; // normalized 0..1 center
+    rot: number; // degrees
+    z: number;
+  }
+  interface DuelPlayerState {
+    userId: string;
+    handle: string;
+    displayName: string;
+    avatarUrl: string;
+    level: number;
+    isVip: boolean;
+    score: number;
+    progress: number;
+    wrongTaps: number;
+    micOn: boolean;
+    lastTapAt: number;
+    lastSeen: number;
+  }
+  interface DuelRoundResult {
+    round: number;
+    points: number;
+    winnerId: string;
+    winnerName: string;
+    finishedAt: number;
+    durationMs: number;
+  }
+  interface DuelRoom {
+    id: string;
+    inviteCode: string;
+    isPublic: boolean;
+    hostUserId: string;
+    phase: 'waiting' | 'countdown' | 'playing' | 'round_over' | 'finished';
+    round: number; // 1..4
+    cards: DuelCardLayout[];
+    sequence: string[];
+    players: DuelPlayerState[];
+    roundStartsAt: number;
+    roundWinnerId: string | null;
+    winnerId: string | null; // null = draw or unfinished
+    forfeitById: string | null;
+    roundHistory: DuelRoundResult[];
+    rematchVotes: string[];
+    version: number;
+    createdAt: number;
+    updatedAt: number;
+    timer?: NodeJS.Timeout;
+    waiters: Array<{ userId: string; res: Response; timer: NodeJS.Timeout }>;
+  }
+
+  const DUEL_SUITS_ORDER: DuelSuit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
+  const DUEL_RANKS_ORDER: DuelRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  const DUEL_MAX_ROUNDS = 4;
+  const duelRooms = new Map<string, DuelRoom>();
+  const duelCodeIndex = new Map<string, string>(); // inviteCode -> roomId
+
+  const duelSuitsForRound = (round: number): DuelSuit[] => {
+    const count = Math.max(1, Math.min(DUEL_MAX_ROUNDS, Math.floor(round)));
+    return DUEL_SUITS_ORDER.slice(0, count);
+  };
+
+  const duelShuffle = <T,>(arr: T[]): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = crypto.randomInt(0, i + 1);
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const generateDuelDeck = (round: number): { cards: DuelCardLayout[]; sequence: string[] } => {
+    const suits = duelSuitsForRound(round);
+    const sequence: string[] = [];
+    const raw: Array<{ id: string; suit: DuelSuit; rank: DuelRank }> = [];
+    for (const suit of suits) {
+      for (const rank of DUEL_RANKS_ORDER) {
+        const id = `${suit}_${rank}`;
+        sequence.push(id);
+        raw.push({ id, suit, rank });
+      }
+    }
+    // Jittered table grid keeps every card inside safe bounds while looking organically scattered.
+    const total = raw.length;
+    const cols = total <= 13 ? 4 : total <= 26 ? 5 : total <= 39 ? 6 : 7;
+    const rows = Math.ceil((total + (total <= 13 ? 3 : total <= 26 ? 4 : 3)) / cols);
+    const padX = total <= 13 ? 0.12 : total <= 26 ? 0.1 : 0.08;
+    const padY = total <= 13 ? 0.11 : total <= 26 ? 0.095 : 0.075;
+    const usableW = 1 - padX * 2;
+    const usableH = 1 - padY * 2;
+    const cellW = usableW / Math.max(1, cols - 1);
+    const cellH = usableH / Math.max(1, rows - 1);
+    const slots: Array<{ x: number; y: number }> = [];
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const jx = (Math.random() - 0.5) * cellW * (total <= 13 ? 0.45 : total <= 26 ? 0.36 : 0.28);
+        const jy = (Math.random() - 0.5) * cellH * (total <= 13 ? 0.45 : total <= 26 ? 0.36 : 0.28);
+        const x = Math.max(padX * 0.85, Math.min(1 - padX * 0.85, padX + c * cellW + jx));
+        const y = Math.max(padY * 0.85, Math.min(1 - padY * 0.85, padY + r * cellH + jy));
+        slots.push({ x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) });
+      }
+    }
+    const chosenSlots = duelShuffle(slots).slice(0, total);
+    const zOrder = duelShuffle(Array.from({ length: total }, (_, i) => i + 1));
+    const cards: DuelCardLayout[] = duelShuffle(raw).map((c, idx) => ({
+      ...c,
+      x: chosenSlots[idx].x,
+      y: chosenSlots[idx].y,
+      rot: Math.round((Math.random() - 0.5) * (total <= 13 ? 22 : total <= 26 ? 18 : 14)),
+      z: zOrder[idx],
+    }));
+    return { cards, sequence };
+  };
+
+  const makeDuelInviteCode = (): string => {
+    for (let i = 0; i < 20; i += 1) {
+      const cand = `DUEL-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      if (!duelCodeIndex.has(cand)) return cand;
+    }
+    return `DUEL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  };
+
+  const makeDuelPlayer = (acc: ServerAccount): DuelPlayerState => {
+    const now = Date.now();
+    return {
+      userId: acc.userId,
+      handle: acc.handle,
+      displayName: acc.displayName || acc.handle || 'بازیکن',
+      avatarUrl: acc.avatarUrl || '',
+      level: Number(acc.level || 1),
+      isVip: Boolean(acc.isVip),
+      score: 0,
+      progress: 0,
+      wrongTaps: 0,
+      micOn: false,
+      lastTapAt: 0,
+      lastSeen: now,
+    };
+  };
+
+  const serializeDuelRoom = (room: DuelRoom) => ({
+    id: room.id,
+    inviteCode: room.inviteCode,
+    isPublic: room.isPublic,
+    hostUserId: room.hostUserId,
+    phase: room.phase,
+    round: room.round,
+    maxRounds: DUEL_MAX_ROUNDS,
+    roundPoints: room.round,
+    suits: duelSuitsForRound(room.round),
+    cards: room.cards,
+    sequence: room.sequence,
+    totalCards: room.sequence.length,
+    players: room.players.map((p) => ({
+      userId: p.userId,
+      handle: p.handle,
+      displayName: p.displayName,
+      avatarUrl: p.avatarUrl,
+      level: p.level,
+      isVip: p.isVip,
+      score: p.score,
+      progress: p.progress,
+      wrongTaps: p.wrongTaps,
+      micOn: p.micOn,
+      lastTapAt: p.lastTapAt,
+    })),
+    roundStartsAt: room.roundStartsAt,
+    roundWinnerId: room.roundWinnerId,
+    winnerId: room.winnerId,
+    forfeitById: room.forfeitById,
+    roundHistory: room.roundHistory,
+    rematchVotes: room.rematchVotes,
+    serverTime: Date.now(),
+    version: room.version,
+    updatedAt: room.updatedAt,
+  });
+
+  const clearDuelTimer = (room: DuelRoom) => {
+    if (room.timer) {
+      clearTimeout(room.timer);
+      room.timer = undefined;
+    }
+  };
+
+  const broadcastDuel = (room: DuelRoom) => {
+    room.version += 1;
+    room.updatedAt = Date.now();
+    const payload = { room: serializeDuelRoom(room), serverTime: room.updatedAt };
+    const waiters = room.waiters.splice(0, room.waiters.length);
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      try {
+        w.res.json(payload);
+      } catch {
+        // client disconnected
+      }
+    }
+  };
+
+  const startDuelRoundCountdown = (room: DuelRoom, roundNum: number) => {
+    clearDuelTimer(room);
+    const { cards, sequence } = generateDuelDeck(roundNum);
+    room.round = roundNum;
+    room.cards = cards;
+    room.sequence = sequence;
+    room.roundWinnerId = null;
+    room.phase = 'countdown';
+    room.roundStartsAt = Date.now() + 3000;
+    for (const p of room.players) {
+      p.progress = 0;
+      p.wrongTaps = 0;
+      p.lastTapAt = 0;
+    }
+    broadcastDuel(room);
+    const roomId = room.id;
+    room.timer = setTimeout(() => {
+      const active = duelRooms.get(roomId);
+      if (!active || active.phase !== 'countdown') return;
+      active.phase = 'playing';
+      active.timer = undefined;
+      broadcastDuel(active);
+    }, 3000);
+    if (typeof room.timer.unref === 'function') room.timer.unref();
+  };
+
+  const duelPrune = () => {
+    const now = Date.now();
+    for (const [id, room] of duelRooms) {
+      const maxIdle = room.phase === 'waiting' ? 5 * 60_000 : 20 * 60_000;
+      if (now - room.updatedAt > maxIdle) {
+        clearDuelTimer(room);
+        for (const w of room.waiters.splice(0, room.waiters.length)) {
+          clearTimeout(w.timer);
+          try {
+            w.res.json({ gone: true });
+          } catch {
+            // ignore
+          }
+        }
+        duelCodeIndex.delete(room.inviteCode);
+        duelRooms.delete(id);
+      }
+    }
+  };
+  const duelPruneTimer = setInterval(duelPrune, 30_000);
+  if (typeof duelPruneTimer.unref === 'function') duelPruneTimer.unref();
+
+  const createDuelRoomInternal = (host: ServerAccount, isPublic: boolean): DuelRoom => {
+    const now = Date.now();
+    const id = `duel_${now}_${crypto.randomBytes(3).toString('hex')}`;
+    const inviteCode = makeDuelInviteCode();
+    const room: DuelRoom = {
+      id,
+      inviteCode,
+      isPublic,
+      hostUserId: host.userId,
+      phase: 'waiting',
+      round: 1,
+      cards: [],
+      sequence: [],
+      players: [makeDuelPlayer(host)],
+      roundStartsAt: 0,
+      roundWinnerId: null,
+      winnerId: null,
+      forfeitById: null,
+      roundHistory: [],
+      rematchVotes: [],
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      waiters: [],
+    };
+    duelRooms.set(id, room);
+    duelCodeIndex.set(inviteCode, id);
+    return room;
+  };
+
+  const joinDuelRoomPlayer = (room: DuelRoom, acc: ServerAccount): boolean => {
+    const existing = room.players.find((p) => p.userId === acc.userId);
+    if (existing) {
+      existing.displayName = acc.displayName || existing.displayName;
+      existing.avatarUrl = acc.avatarUrl || existing.avatarUrl;
+      existing.lastSeen = Date.now();
+      return true;
+    }
+    if (room.players.length >= 2 || room.phase !== 'waiting') return false;
+    room.players.push(makeDuelPlayer(acc));
+    startDuelRoundCountdown(room, 1);
+    return true;
+  };
+
+  // 1) Quick match with a random waiting player, or create a public room & wait.
+  app.post('/api/duel/matchmake', requireAuth, (req: AuthedRequest, res: Response) => {
+    duelPrune();
+    const acc = req.authAccount!;
+    // Rejoin own active waiting public room if still open
+    for (const room of duelRooms.values()) {
+      if (room.isPublic && room.phase === 'waiting' && room.players.some((p) => p.userId === acc.userId)) {
+        res.json({ room: serializeDuelRoom(room), matched: false });
+        return;
+      }
+    }
+    // Find an open public room created by someone else
+    const open = Array.from(duelRooms.values())
+      .filter(
+        (r) =>
+          r.isPublic &&
+          r.phase === 'waiting' &&
+          r.players.length === 1 &&
+          r.players[0].userId !== acc.userId &&
+          Date.now() - r.updatedAt < 4 * 60_000
+      )
+      .sort((a, b) => a.createdAt - b.createdAt)[0];
+
+    if (open) {
+      joinDuelRoomPlayer(open, acc);
+      log.log('room', 'duel_matched', { roomId: open.id, uid: acc.userId });
+      res.json({ room: serializeDuelRoom(open), matched: true });
+      return;
+    }
+
+    const created = createDuelRoomInternal(acc, true);
+    log.log('room', 'duel_queue_created', { roomId: created.id, uid: acc.userId });
+    res.json({ room: serializeDuelRoom(created), matched: false });
+  });
+
+  // 2) Create a private challenge room for sharing with a friend.
+  app.post('/api/duel/create', requireAuth, (req: AuthedRequest, res: Response) => {
+    duelPrune();
+    const acc = req.authAccount!;
+    const room = createDuelRoomInternal(acc, false);
+    log.log('room', 'duel_private_created', { roomId: room.id, code: room.inviteCode, uid: acc.userId });
+    res.json({ room: serializeDuelRoom(room) });
+  });
+
+  // 3) Join a room by inviteCode or roomId.
+  app.post('/api/duel/join', requireAuth, (req: AuthedRequest, res: Response) => {
+    duelPrune();
+    const acc = req.authAccount!;
+    const body = (req.body || {}) as { inviteCode?: string; roomId?: string };
+    const rawCode = String(body.inviteCode || '').trim().toUpperCase();
+    const rawRoomId = String(body.roomId || '').trim().replace(/^duel:/, '');
+    const roomId = rawRoomId || duelCodeIndex.get(rawCode) || '';
+    const room = roomId ? duelRooms.get(roomId) : undefined;
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد یا بسته شده است.' });
+      return;
+    }
+    if (!joinDuelRoomPlayer(room, acc)) {
+      res.status(409).json({ error: 'این اتاق دوئل پر شده یا شروع شده است.' });
+      return;
+    }
+    log.log('room', 'duel_joined', { roomId: room.id, uid: acc.userId });
+    res.json({ room: serializeDuelRoom(room) });
+  });
+
+  // 4) Fetch current room snapshot.
+  app.get('/api/duel/rooms/:roomId', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    const me = room.players.find((p) => p.userId === acc.userId);
+    if (!me) {
+      res.status(403).json({ error: 'شما عضو این اتاق دوئل نیستید.' });
+      return;
+    }
+    me.lastSeen = Date.now();
+    res.json({ room: serializeDuelRoom(room) });
+  });
+
+  // 5) Real-time long-poll waiting for the next state version.
+  app.get('/api/duel/rooms/:roomId/wait', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.json({ gone: true });
+      return;
+    }
+    const acc = req.authAccount!;
+    const me = room.players.find((p) => p.userId === acc.userId);
+    if (!me) {
+      res.status(403).json({ error: 'دسترسی مجاز نیست.' });
+      return;
+    }
+    me.lastSeen = Date.now();
+    const clientVersion = Number(req.query.version || 0);
+    if (!Number.isFinite(clientVersion) || clientVersion < room.version) {
+      res.json({ room: serializeDuelRoom(room), serverTime: Date.now() });
+      return;
+    }
+    // Replace any stale waiter from the same user
+    room.waiters = room.waiters.filter((w) => {
+      if (w.userId === acc.userId) {
+        clearTimeout(w.timer);
+        try {
+          w.res.json({ room: serializeDuelRoom(room), serverTime: Date.now(), unchanged: true });
+        } catch {
+          // ignore
+        }
+        return false;
+      }
+      return true;
+    });
+    const timer = setTimeout(() => {
+      room.waiters = room.waiters.filter((w) => w.res !== res);
+      try {
+        res.json({ room: serializeDuelRoom(room), serverTime: Date.now(), unchanged: true });
+      } catch {
+        // ignore
+      }
+    }, 15_000);
+    room.waiters.push({ userId: acc.userId, res, timer });
+    req.on('close', () => {
+      clearTimeout(timer);
+      room.waiters = room.waiters.filter((w) => w.res !== res);
+    });
+  });
+
+  // 6) Server-authoritative card tap.
+  app.post('/api/duel/rooms/:roomId/tap', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: 'شما عضو این بازی نیستید.' });
+      return;
+    }
+    player.lastSeen = Date.now();
+    const { cardId, round } = (req.body || {}) as { cardId?: string; round?: number };
+    const cleanCardId = String(cardId || '').trim();
+    if (room.phase !== 'playing' || Number(round) !== room.round) {
+      res.json({ accepted: false, room: serializeDuelRoom(room) });
+      return;
+    }
+    const expectedId = room.sequence[player.progress];
+    if (!expectedId || cleanCardId !== expectedId) {
+      player.wrongTaps += 1;
+      broadcastDuel(room);
+      res.json({ accepted: false, expectedCardId: expectedId || null, room: serializeDuelRoom(room) });
+      return;
+    }
+
+    const now = Date.now();
+    player.progress += 1;
+    player.lastTapAt = now;
+
+    if (player.progress >= room.sequence.length) {
+      // Player cleared all cards in this round first -> wins round points (1, 2, 3, or 4)!
+      const pts = room.round;
+      player.score += pts;
+      room.roundWinnerId = player.userId;
+      room.roundHistory.push({
+        round: room.round,
+        points: pts,
+        winnerId: player.userId,
+        winnerName: player.displayName,
+        finishedAt: now,
+        durationMs: Math.max(0, now - room.roundStartsAt),
+      });
+      clearDuelTimer(room);
+
+      if (room.round >= DUEL_MAX_ROUNDS) {
+        room.phase = 'finished';
+        room.rematchVotes = [];
+        const [p0, p1] = room.players;
+        if (p0 && p1) {
+          room.winnerId =
+            p0.score > p1.score ? p0.userId : p1.score > p0.score ? p1.userId : null;
+        } else {
+          room.winnerId = player.userId;
+        }
+        broadcastDuel(room);
+      } else {
+        room.phase = 'round_over';
+        const nextRound = room.round + 1;
+        const rid = room.id;
+        broadcastDuel(room);
+        room.timer = setTimeout(() => {
+          const active = duelRooms.get(rid);
+          if (!active || active.phase !== 'round_over' || active.players.length < 2) return;
+          startDuelRoundCountdown(active, nextRound);
+        }, 3400);
+        if (typeof room.timer.unref === 'function') room.timer.unref();
+      }
+      res.json({ accepted: true, roundWon: true, room: serializeDuelRoom(room) });
+      return;
+    }
+
+    broadcastDuel(room);
+    res.json({ accepted: true, roundWon: false, room: serializeDuelRoom(room) });
+  });
+
+  // 7) Toggle microphone state indicator (actual voice audio flows over /api/rtc/* mesh).
+  app.post('/api/duel/rooms/:roomId/mic', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: 'دسترسی مجاز نیست.' });
+      return;
+    }
+    player.micOn = Boolean((req.body || {}).micOn);
+    player.lastSeen = Date.now();
+    broadcastDuel(room);
+    res.json({ ok: true, room: serializeDuelRoom(room) });
+  });
+
+  // 8) Request rematch after match completes.
+  app.post('/api/duel/rooms/:roomId/rematch', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: 'دسترسی مجاز نیست.' });
+      return;
+    }
+    if (room.phase !== 'finished' || room.players.length < 2) {
+      res.status(409).json({ error: 'بازی مجدد در حال حاضر ممکن نیست.' });
+      return;
+    }
+    if (!room.rematchVotes.includes(acc.userId)) {
+      room.rematchVotes.push(acc.userId);
+    }
+    if (room.rematchVotes.length >= 2) {
+      room.rematchVotes = [];
+      room.roundHistory = [];
+      room.winnerId = null;
+      room.forfeitById = null;
+      for (const p of room.players) {
+        p.score = 0;
+        p.progress = 0;
+        p.wrongTaps = 0;
+      }
+      startDuelRoundCountdown(room, 1);
+    } else {
+      broadcastDuel(room);
+    }
+    res.json({ room: serializeDuelRoom(room) });
+  });
+
+  // 9) Leave room (forfeits if match is active).
+  app.post('/api/duel/rooms/:roomId/leave', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+    const acc = req.authAccount!;
+    const idx = room.players.findIndex((p) => p.userId === acc.userId);
+    if (idx === -1) {
+      res.json({ ok: true });
+      return;
+    }
+    clearDuelTimer(room);
+    if (room.phase === 'waiting' || room.players.length <= 1) {
+      for (const w of room.waiters.splice(0, room.waiters.length)) {
+        clearTimeout(w.timer);
+        try {
+          w.res.json({ gone: true });
+        } catch {
+          // ignore
+        }
+      }
+      duelCodeIndex.delete(room.inviteCode);
+      duelRooms.delete(room.id);
+      res.json({ ok: true });
+      return;
+    }
+    const remaining = room.players.find((p) => p.userId !== acc.userId);
+    if (room.phase !== 'finished' && remaining) {
+      room.phase = 'finished';
+      room.winnerId = remaining.userId;
+      room.forfeitById = acc.userId;
+    }
+    broadcastDuel(room);
+    res.json({ ok: true });
+  });
+
+  // 10) Invite a friend directly via in-app notification bell.
+  app.post('/api/duel/rooms/:roomId/invite', requireAuth, (req: AuthedRequest, res: Response) => {
+    const room = duelRooms.get(String(req.params.roomId || ''));
+    if (!room) {
+      res.status(404).json({ error: 'اتاق دوئل پیدا نشد.' });
+      return;
+    }
+    const acc = req.authAccount!;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: 'شما عضو این اتاق دوئل نیستید.' });
+      return;
+    }
+    const { handle, userId } = (req.body || {}) as { handle?: string; userId?: string };
+    let target: ServerAccount | undefined;
+    if (userId) target = db.accounts[String(userId)];
+    else if (handle) {
+      const raw = String(handle).trim();
+      const norm = raw.startsWith('@') ? raw : `@${raw}`;
+      const id = db.handleIndex[norm.toLowerCase()];
+      target = id ? db.accounts[id] : undefined;
+    }
+    if (!target) {
+      res.status(404).json({ error: 'کاربر پیدا نشد.' });
+      return;
+    }
+    if (target.userId === acc.userId) {
+      res.status(400).json({ error: 'نمی‌توانید خودتان را دعوت کنید.' });
+      return;
+    }
+    if (!inviteAllowedByPolicy(target, acc)) {
+      res.status(403).json({ error: 'این کاربر اجازه دعوت را باز نگذاشته است.' });
+      return;
+    }
+    const notified = notifyAllowedByPolicy(target, acc);
+    if (notified) {
+      pushNotification(target.userId, {
+        type: 'TABLE_INVITE',
+        fromUserId: acc.userId,
+        fromName: acc.displayName,
+        roomId: `duel:${room.id}`,
+        roomTitle: 'دوئل سرعت کارت',
+        message: `${acc.displayName} شما را به دوئل سرعت کارت دعوت کرد! (کد: ${room.inviteCode})`,
+      });
+      saveDb(db);
+    }
+    res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
+  });
+
   const publicAssetsDir = path.resolve(APP_ROOT, 'public/assets');
   app.use(
     '/assets',

@@ -16,15 +16,23 @@ import { toFa } from '../theme';
 import { TwoPieceHeaderFrame } from '../components/TwoPieceHeaderFrame';
 import { JokerJumpMiniGame } from '../components/BootSyncScreen';
 import { FLAPPY_BEST_SCORE_KEY, FlappyTjokerMiniGame } from '../components/FlappyTjokerMiniGame';
-import type { UserAccount } from '../types';
+import { CardSpeedDuelGame } from '../components/CardSpeedDuelGame';
+import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
+import type { FriendItem, UserAccount } from '../types';
 
 const JUMP_BEST_SCORE_KEY = 'shelem_joker_jump_best';
 
 type MiniCategory = 'solo' | 'duo';
-type ActiveMiniGameId = 'jump' | 'flappy' | null;
+type ActiveMiniGameId = 'jump' | 'flappy' | 'duel' | null;
 
 interface MiniGamesScreenProps {
   user: UserAccount;
+  friends?: FriendItem[];
+  initialDuelCode?: string | null;
+  initialDuelRoomId?: string | null;
+  onDuelLinkConsumed?: () => void;
+  onInspectPlayer?: (player: PublicPlayerInspectPayload) => void;
+  onRequestAuth?: () => void;
   onOpenWallet: () => void;
   onOpenSettings?: () => void;
   onBack: () => void;
@@ -38,6 +46,12 @@ interface MiniGamesScreenProps {
  */
 export function MiniGamesScreen({
   user,
+  friends = [],
+  initialDuelCode = null,
+  initialDuelRoomId = null,
+  onDuelLinkConsumed,
+  onInspectPlayer,
+  onRequestAuth,
   onOpenWallet,
   onOpenSettings,
   onBack,
@@ -48,10 +62,27 @@ export function MiniGamesScreen({
   const rawW = boxWidth > 40 ? boxWidth : win.width > 40 ? win.width : 390;
   const W = Math.min(rawW, 460);
 
-  const [category, setCategory] = useState<MiniCategory>('solo');
-  const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(null);
+  const [category, setCategory] = useState<MiniCategory>(
+    initialDuelCode || initialDuelRoomId ? 'duo' : 'solo'
+  );
+  const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(
+    initialDuelCode || initialDuelRoomId ? 'duel' : null
+  );
+  const [duelCode, setDuelCode] = useState<string | null>(initialDuelCode);
+  const [duelRoomId, setDuelRoomId] = useState<string | null>(initialDuelRoomId);
   const [jumpBest, setJumpBest] = useState(0);
   const [flappyBest, setFlappyBest] = useState(0);
+
+  useEffect(() => {
+    if (initialDuelCode || initialDuelRoomId) {
+      setCategory('duo');
+      setDuelCode(initialDuelCode || null);
+      setDuelRoomId(initialDuelRoomId || null);
+      setActiveGame('duel');
+      onDuelLinkConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDuelCode, initialDuelRoomId]);
 
   const refreshRecords = useCallback(() => {
     void ShelemNative.getPref(JUMP_BEST_SCORE_KEY).then((val) => {
@@ -107,12 +138,6 @@ export function MiniGamesScreen({
   ];
 
   const duoPreviewGames = [
-    {
-      id: 'duel',
-      title: t('kmg_duo_duel_title'),
-      desc: t('kmg_duo_duel_desc'),
-      icon: '⚡',
-    },
     {
       id: 'memory',
       title: t('kmg_duo_mem_title'),
@@ -414,11 +439,44 @@ export function MiniGamesScreen({
               </>
             ) : (
               <>
-                <View style={styles.duoEmptyBanner}>
-                  <Text style={styles.duoEmptyEmoji}>🎮</Text>
-                  <Text style={styles.duoEmptyTitle}>{t('kmg_duo_empty_title')}</Text>
-                  <Text style={styles.duoEmptyDesc}>{t('kmg_duo_empty_desc')}</Text>
-                </View>
+                {/* Live 2-Player Game: Card Speed Duel */}
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() => {
+                    setDuelCode(null);
+                    setDuelRoomId(null);
+                    setActiveGame('duel');
+                  }}
+                  style={[styles.gameCard, styles.gameCardGold]}
+                >
+                  <View style={[styles.iconFrame, styles.iconFrameGold]}>
+                    <Text style={{ fontSize: 38 }}>⚡</Text>
+                  </View>
+
+                  <View style={styles.cardInfo}>
+                    <View style={styles.titleRow}>
+                      <View style={styles.newTag}>
+                        <Text style={styles.newTagTxt}>{t('kmg_badge_new')}</Text>
+                      </View>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {t('kmg_duo_duel_title')}
+                      </Text>
+                    </View>
+                    <Text style={styles.cardDesc} numberOfLines={2}>
+                      {t('kmg_duo_duel_desc')}
+                    </Text>
+                    <View style={styles.metaRow}>
+                      <View style={styles.recordChip}>
+                        <Text style={styles.recordChipTxt}>{t('kduel_badge_live')}</Text>
+                      </View>
+                    </View>
+                    <View style={[styles.playBtn, styles.playBtnGold]}>
+                      <Text style={[styles.playBtnTxt, styles.playBtnTxtGold]}>
+                        {t('kmg_play_btn')}
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
 
                 {duoPreviewGames.map((game) => (
                   <View key={game.id} style={styles.duoPreviewCard}>
@@ -488,6 +546,39 @@ export function MiniGamesScreen({
                 refreshRecords();
               }}
               onBestUpdated={(best) => setFlappyBest(best)}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Active Mini-Game Modal: Card Speed Duel (2-Player Real-Time) */}
+      <Modal
+        visible={activeGame === 'duel'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setActiveGame(null);
+          setDuelCode(null);
+          setDuelRoomId(null);
+        }}
+      >
+        <View style={styles.flappyBackdrop}>
+          <View style={styles.flappyFrame}>
+            <CardSpeedDuelGame
+              user={user}
+              friends={friends}
+              initialInviteCode={duelCode}
+              initialRoomId={duelRoomId}
+              onInspectPlayer={onInspectPlayer}
+              onRequestAuth={() => {
+                setActiveGame(null);
+                onRequestAuth?.();
+              }}
+              onClose={() => {
+                setActiveGame(null);
+                setDuelCode(null);
+                setDuelRoomId(null);
+              }}
             />
           </View>
         </View>

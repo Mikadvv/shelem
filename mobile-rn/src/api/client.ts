@@ -1200,3 +1200,133 @@ export async function submitSupportTicket(payload: {
 export async function fetchSupportTickets(): Promise<{ tickets: SupportTicketItem[] }> {
   return apiRequest('/api/support/tickets', { method: 'GET' });
 }
+
+/* ---------------- Card Speed Duel (2-Player Real-Time Mini-Game) ---------------- */
+export type DuelSuit = 'spades' | 'hearts' | 'clubs' | 'diamonds';
+export type DuelRank = 'A' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'J' | 'Q' | 'K';
+
+export interface DuelCardLayout {
+  id: string;
+  suit: DuelSuit;
+  rank: DuelRank;
+  x: number;
+  y: number;
+  rot: number;
+  z: number;
+}
+
+export interface DuelPlayerState {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  isVip: boolean;
+  score: number;
+  progress: number;
+  wrongTaps: number;
+  micOn: boolean;
+  lastTapAt: number;
+}
+
+export interface DuelRoundResult {
+  round: number;
+  points: number;
+  winnerId: string;
+  winnerName: string;
+  finishedAt: number;
+  durationMs: number;
+}
+
+export interface DuelRoomView {
+  id: string;
+  inviteCode: string;
+  isPublic: boolean;
+  hostUserId: string;
+  phase: 'waiting' | 'countdown' | 'playing' | 'round_over' | 'finished';
+  round: number;
+  maxRounds: number;
+  roundPoints: number;
+  suits: DuelSuit[];
+  cards: DuelCardLayout[];
+  sequence: string[];
+  totalCards: number;
+  players: DuelPlayerState[];
+  roundStartsAt: number;
+  roundWinnerId: string | null;
+  winnerId: string | null;
+  forfeitById: string | null;
+  roundHistory: DuelRoundResult[];
+  rematchVotes: string[];
+  serverTime: number;
+  version: number;
+  updatedAt: number;
+}
+
+export async function duelMatchmake(): Promise<{ room: DuelRoomView; matched: boolean }> {
+  return apiRequest('/api/duel/matchmake', { method: 'POST' });
+}
+
+export async function duelCreateRoom(): Promise<{ room: DuelRoomView }> {
+  return apiRequest('/api/duel/create', { method: 'POST' });
+}
+
+export async function duelJoinRoom(payload: { inviteCode?: string; roomId?: string }): Promise<{ room: DuelRoomView }> {
+  return apiRequest('/api/duel/join', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function duelFetchRoom(roomId: string): Promise<{ room: DuelRoomView }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}`, { method: 'GET' });
+}
+
+export async function duelWaitRoom(
+  roomId: string,
+  version: number,
+  signal?: AbortSignal
+): Promise<{ room?: DuelRoomView; serverTime?: number; unchanged?: boolean; gone?: boolean }> {
+  return apiRequest(
+    `/api/duel/rooms/${encodeURIComponent(roomId)}/wait?version=${encodeURIComponent(String(version))}`,
+    { method: 'GET', signal },
+    25000
+  );
+}
+
+export async function duelTapCard(
+  roomId: string,
+  round: number,
+  cardId: string
+): Promise<{ accepted: boolean; roundWon?: boolean; expectedCardId?: string | null; room: DuelRoomView }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/tap`, {
+    method: 'POST',
+    body: JSON.stringify({ round, cardId }),
+  });
+}
+
+export async function duelSetMic(roomId: string, micOn: boolean): Promise<{ ok: boolean; room: DuelRoomView }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/mic`, {
+    method: 'POST',
+    body: JSON.stringify({ micOn }),
+  });
+}
+
+export async function duelRequestRematch(roomId: string): Promise<{ room: DuelRoomView }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/rematch`, { method: 'POST' });
+}
+
+export async function duelLeaveRoom(roomId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/leave`, { method: 'POST' });
+}
+
+export async function duelInviteFriend(
+  roomId: string,
+  payload: { handle?: string; userId?: string }
+): Promise<{ ok: boolean; notified: boolean }> {
+  return apiRequest(`/api/duel/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+

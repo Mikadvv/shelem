@@ -97,6 +97,8 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState<RoomView | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeTier, setActiveTier] = useState<TableTier | null>(null);
+  const [pendingDuelCode, setPendingDuelCode] = useState<string | null>(null);
+  const [pendingDuelRoomId, setPendingDuelRoomId] = useState<string | null>(null);
   const [activeMatchSummary, setActiveMatchSummary] = useState<ActiveMatchSummary | null>(null);
   const [gameMode, setGameMode] = useState<'live' | 'practice'>('practice');
   const [practiceGameType, setPracticeGameType] = useState<'shelem' | 'hokm'>('shelem');
@@ -547,30 +549,44 @@ export default function App() {
     setActiveRoomId(res.room.id);
     setRoute('WAITING_ROOM');
   };
-  // Web: deep link `?join=SHLM-XXXX` from a shared room link → jump straight into that room.
+  // Web: deep link `?join=SHLM-XXXX` or `?duel=DUEL-XXXX` from a shared link.
   useEffect(() => {
     if (Platform.OS !== 'web' || route !== 'LOBBY' || user.isGuest) return;
-    let code = '';
+    let joinCode = '';
+    let duelCode = '';
     try {
       const params = new URLSearchParams(window.location.search);
-      code = (params.get('join') || '').trim().toUpperCase();
+      joinCode = (params.get('join') || '').trim().toUpperCase();
+      duelCode = (params.get('duel') || '').trim().toUpperCase();
     } catch {
       return;
     }
-    if (!code) return;
+    if (!joinCode && !duelCode) return;
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('join');
+      url.searchParams.delete('duel');
       window.history.replaceState({}, '', url.toString());
     } catch {
       // ignore
     }
-    void handleJoinCode(code).catch(() => {});
+    if (duelCode) {
+      setPendingDuelCode(duelCode);
+      setRoute('MINIGAMES');
+      return;
+    }
+    void handleJoinCode(joinCode).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, user.isGuest, user.userId]);
   const handleAcceptTableInvite = async (item: NotificationItem) => {
     if (!item.roomId) return;
     await markNotificationRead(item.id).catch(() => {});
+    if (item.roomId.startsWith('duel:')) {
+      setPendingDuelRoomId(item.roomId.slice('duel:'.length));
+      setRoute('MINIGAMES');
+      void refreshNotifications();
+      return;
+    }
     try {
       const res = await enterRoom({
         roomId: item.roomId
@@ -660,7 +676,10 @@ export default function App() {
 
           {route === 'TABLES' && <TablesScreen user={user} onEnterTier={handleEnterTier} onJoinCode={handleJoinCode} onStartPractice={() => setPracticeOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onWalletUpdated={applyWalletUpdate} onRequestAuth={() => setRoute('LOGIN')} onBack={() => setRoute('LOBBY')} />}
 
-          {route === 'MINIGAMES' && <MiniGamesScreen user={user} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onBack={() => setRoute('LOBBY')} />}
+          {route === 'MINIGAMES' && <MiniGamesScreen user={user} friends={friends} initialDuelCode={pendingDuelCode} initialDuelRoomId={pendingDuelRoomId} onDuelLinkConsumed={() => {
+        setPendingDuelCode(null);
+        setPendingDuelRoomId(null);
+      }} onInspectPlayer={p => setInspectPlayer(p)} onRequestAuth={() => setRoute('LOGIN')} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onBack={() => setRoute('LOBBY')} />}
 
           {route === 'WAITING_ROOM' && activeRoom && <WaitingRoomScreen room={activeRoom} user={user} tier={activeTier} friends={friends} onRoomUpdated={setActiveRoom} onMatchStarted={rid => {
         void handleLiveMatchStarted(rid);
