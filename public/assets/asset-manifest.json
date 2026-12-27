@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "4fb12892c765cf3e",
-  "generatedAt": "2026-12-27T10:53:24.854Z",
+  "id": "746569e449a8714d",
+  "generatedAt": "2026-12-27T11:35:46.287Z",
   "base": "assets",
   "count": 154,
-  "totalBytes": 1982913,
+  "totalBytes": 2059797,
   "files": [
     {
       "p": "av-1.webp",
@@ -339,16 +339,16 @@
       "s": 1844
     },
     {
-      "p": "ui-h/h-banner.webp",
-      "s": 14470
+      "p": "ui-h/h-banner-lobby.webp",
+      "s": 64408
     },
     {
-      "p": "ui-h/h-bar-coin.webp",
-      "s": 3508
+      "p": "ui-h/h-bar-gold.webp",
+      "s": 11514
     },
     {
-      "p": "ui-h/h-bar-teth.webp",
-      "s": 3996
+      "p": "ui-h/h-bar-tjoker.webp",
+      "s": 12636
     },
     {
       "p": "ui-h/h-ic-bell.webp",
@@ -367,10 +367,6 @@
       "s": 4092
     },
     {
-      "p": "ui-h/h-nav-2.webp",
-      "s": 2188
-    },
-    {
       "p": "ui-h/h-nav-3.webp",
       "s": 3762
     },
@@ -381,6 +377,10 @@
     {
       "p": "ui-h/h-nav-5.webp",
       "s": 2322
+    },
+    {
+      "p": "ui-h/h-nav-market.webp",
+      "s": 12488
     },
     {
       "p": "ui-h/h-p1.webp",

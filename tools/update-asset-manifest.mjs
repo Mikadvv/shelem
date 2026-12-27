@@ -24,6 +24,16 @@ const top = [
   'shelem_core.wasm',
 ];
 
+// WebP files a newer release superseded. They stay on the server (already
+// installed Android builds still ask for them by name) but are not listed, so
+// the web boot downloader neither fetches them nor keeps them in its cache.
+const RETIRED = new Set([
+  'ui-h/h-banner.webp',
+  'ui-h/h-bar-coin.webp',
+  'ui-h/h-bar-teth.webp',
+  'ui-h/h-nav-2.webp',
+]);
+
 const files = [];
 for (const d of dirs) {
   const dir = path.join(root, d);
@@ -32,6 +42,7 @@ for (const d of dirs) {
     if (!e.isFile()) continue;
     if (!e.name.toLowerCase().endsWith('.webp')) continue;
     const rel = `${d}/${e.name}`;
+    if (RETIRED.has(rel)) continue;
     files.push({ p: rel, s: fs.statSync(path.join(root, rel)).size });
   }
 }

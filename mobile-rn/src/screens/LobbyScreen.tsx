@@ -61,7 +61,7 @@ export function LobbyScreen({
 
   // Base item sizes proportional to width; clamp softly if container height is compact
   const baseBannerW = W * 0.74;
-  const baseBannerH = baseBannerW * (128 / 555);
+  const baseBannerH = baseBannerW * (315 / 1150);
   const basePlateW = W * 0.82;
   const basePlateH = basePlateW * (178 / 606);
   const baseWheelH = W * 0.208;
@@ -116,7 +116,7 @@ export function LobbyScreen({
 
           <TouchableOpacity activeOpacity={0.88} onPress={onOpenLeagues}>
             <ImageBackground source={{
-            uri: uiAsset('/ui-h/h-banner.webp'),
+            uri: uiAsset('/ui-h/h-banner-lobby.webp'),
             cache: 'force-cache'
           }} style={{
             width: bannerW,

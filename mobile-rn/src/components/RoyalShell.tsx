@@ -37,9 +37,9 @@ function getNAv_items(): Array<{
 }, {
   route: 'MARKET',
   label: t('kynv9qt'),
-  icon: '/ui-h/h-nav-2.webp',
-  wRatio: 0.079,
-  hRatio: 0.067
+  icon: '/ui-h/h-nav-market.webp',
+  wRatio: 0.086,
+  hRatio: 0.058
 }, {
   route: 'LOBBY',
   label: t('kzh4ug7'),
@@ -89,9 +89,13 @@ export function RoyalShell({
   const headerH = headerHeight ?? Math.max(74, Math.round(Y * 0.105));
   const navH = Math.max(60, Math.round(Y * 0.0825));
   const avatarSize = Math.round(W * 0.128);
-  const walletPillH = Math.min(30, Math.max(22, Math.round(headerH * 0.34)));
+  // Balance bars: each pill keeps its artwork's own aspect ratio so the coin
+  // stays round (gold bar 975x186, Tjoker bar 980x211).
+  const walletW = W * 0.36;
+  const goldPillH = Math.max(20, Math.round(walletW / (975 / 186)));
+  const tjokerPillH = Math.max(20, Math.round(walletW / (980 / 211)));
   const walletGap = Math.max(4, Math.round(headerH * 0.055));
-  const walletTotalH = walletPillH * 2 + walletGap;
+  const walletTotalH = goldPillH + tjokerPillH + walletGap;
   return <ImageBackground source={{
     uri: uiAsset('/ui-h/home-ground.webp'),
     cache: 'force-cache'
@@ -167,10 +171,10 @@ export function RoyalShell({
           gap: walletGap
         }]}>
               <TouchableOpacity onPress={onOpenWallet} style={[styles.walletPill, {
-            height: walletPillH
+            height: goldPillH
           }]}>
                 <ImageBackground source={{
-              uri: uiAsset('/ui-h/h-bar-coin.webp'),
+              uri: uiAsset('/ui-h/h-bar-gold.webp'),
               cache: 'force-cache'
             }} style={styles.walletPillBg} resizeMode="stretch">
                   <Text style={[styles.walletVal, {
@@ -181,10 +185,10 @@ export function RoyalShell({
                 </ImageBackground>
               </TouchableOpacity>
               <TouchableOpacity onPress={onOpenWallet} style={[styles.walletPill, {
-            height: walletPillH
+            height: tjokerPillH
           }]}>
                 <ImageBackground source={{
-              uri: uiAsset('/ui-h/h-bar-teth.webp'),
+              uri: uiAsset('/ui-h/h-bar-tjoker.webp'),
               cache: 'force-cache'
             }} style={styles.walletPillBg} resizeMode="stretch">
                   <Text style={[styles.walletVal, {
@@ -385,8 +389,10 @@ const styles = StyleSheet.create({
   walletPillBg: {
     flex: 1,
     justifyContent: 'center',
+    // keep the amount clear of the coin on the left and the "+" button on the
+    // right of both balance-bar sprites (the "+" starts at ~82% of the width)
     paddingLeft: '24%',
-    paddingRight: '14%'
+    paddingRight: '19%'
   },
   walletVal: {
     color: '#fff3d6',

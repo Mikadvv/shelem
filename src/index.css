@@ -572,12 +572,12 @@ body {
   left: 0;
   top: 0;
   width: 100%;
-  aspect-ratio: 256 / 52;
+  aspect-ratio: 975 / 186;
   background-image: url("/assets/ui-h/h-bar-coin.png");
 }
 .hcur-teth {
   top: calc(var(--Y) * 0.04762);
-  aspect-ratio: 256 / 53;
+  aspect-ratio: 980 / 211;
   background-image: url("/assets/ui-h/h-bar-teth.png");
 }
 .hcur b {
@@ -727,7 +727,7 @@ body {
   left: 13.2275%;
   top: 17.5%;
   width: 73.4127%;
-  aspect-ratio: 555 / 128;
+  aspect-ratio: 1150 / 315;
   background: url("/assets/ui-h/h-banner.png") center/100% 100% no-repeat;
   z-index: 2;
 }
@@ -1043,7 +1043,7 @@ body {
   pointer-events: none;
 }
 .hbar button:nth-of-type(1) i, .hbar button.hnb-1 i { width: calc(var(--W) * 0.1085); aspect-ratio: 82 / 53; top: calc(var(--Y) * 0.0127); background-image: url("/assets/ui-h/h-nav-1.png"); }
-.hbar button:nth-of-type(2) i, .hbar button.hnb-2 i { width: calc(var(--W) * 0.0807); aspect-ratio: 61 / 52; top: calc(var(--Y) * 0.0134); background-image: url("/assets/ui-h/h-nav-2.png"); }
+.hbar button:nth-of-type(2) i, .hbar button.hnb-2 i { width: calc(var(--W) * 0.0860); aspect-ratio: 342 / 231; top: calc(var(--Y) * 0.0158); background-image: url("/assets/ui-h/h-nav-2.png"); }
 .hbar button:nth-of-type(3) i, .hbar button.hnb-3 i { width: calc(var(--W) * 0.1138); aspect-ratio: 86 / 87; top: calc(var(--Y) * -0.0134); background-image: url("/assets/ui-h/h-nav-3.png"); }
 .hbar button:nth-of-type(4) i, .hbar button.hnb-4 i { width: calc(var(--W) * 0.0807); aspect-ratio: 61 / 51; top: calc(var(--Y) * 0.0134); background-image: url("/assets/ui-h/h-nav-4.png"); }
 .hbar button:nth-of-type(5) i, .hbar button.hnb-5 i { width: calc(var(--W) * 0.0807); aspect-ratio: 61 / 52; top: calc(var(--Y) * 0.0134); background-image: url("/assets/ui-h/h-nav-5.png"); }
