@@ -69,6 +69,41 @@ const SUIT_FLOATERS = [
   { symbol: '★', leftPct: '50%', topPct: '6%', size: 18, color: 'rgba(245, 216, 125, 0.2)' },
 ];
 
+interface RunnerSkyFloater {
+  symbol: string;
+  leftPct: string;
+  skyPct: number; // 0 = track level, 1.0 = top of screen
+  size: number;
+  color: string;
+}
+
+const RUNNER_SKY_FLOATERS: RunnerSkyFloater[] = [
+  // Low tier: Near the road (preserving the exact close spacing from previous version)
+  { symbol: '♥', leftPct: '84%', skyPct: 0.08, size: 24, color: 'rgba(245, 160, 145, 0.24)' },
+  { symbol: '♣', leftPct: '16%', skyPct: 0.12, size: 22, color: 'rgba(148, 197, 178, 0.22)' },
+  { symbol: '★', leftPct: '62%', skyPct: 0.16, size: 16, color: 'rgba(245, 216, 125, 0.28)' },
+
+  // Lower-mid tier: Hovering just above jumps
+  { symbol: '♦', leftPct: '36%', skyPct: 0.24, size: 24, color: 'rgba(245, 216, 125, 0.26)' },
+  { symbol: '♠', leftPct: '90%', skyPct: 0.32, size: 24, color: 'rgba(148, 197, 178, 0.22)' },
+  { symbol: '✦', leftPct: '12%', skyPct: 0.38, size: 15, color: 'rgba(245, 216, 125, 0.28)' },
+
+  // Mid tier: Filling mid-sky
+  { symbol: '♥', leftPct: '52%', skyPct: 0.46, size: 26, color: 'rgba(245, 160, 145, 0.22)' },
+  { symbol: '♣', leftPct: '76%', skyPct: 0.54, size: 22, color: 'rgba(148, 197, 178, 0.20)' },
+  { symbol: '★', leftPct: '24%', skyPct: 0.60, size: 18, color: 'rgba(245, 216, 125, 0.30)' },
+
+  // Upper tier: Spanning upper atmosphere
+  { symbol: '♠', leftPct: '10%', skyPct: 0.68, size: 26, color: 'rgba(148, 197, 178, 0.22)' },
+  { symbol: '♦', leftPct: '82%', skyPct: 0.74, size: 28, color: 'rgba(245, 216, 125, 0.26)' },
+  { symbol: '✦', leftPct: '44%', skyPct: 0.80, size: 17, color: 'rgba(245, 216, 125, 0.32)' },
+
+  // Top tier: Dispersed up to the top of the screen
+  { symbol: '★', leftPct: '66%', skyPct: 0.88, size: 20, color: 'rgba(245, 216, 125, 0.32)' },
+  { symbol: '♥', leftPct: '26%', skyPct: 0.92, size: 22, color: 'rgba(245, 160, 145, 0.22)' },
+  { symbol: '♠', leftPct: '88%', skyPct: 0.95, size: 24, color: 'rgba(148, 197, 178, 0.20)' },
+];
+
 /**
  * Lightweight, zero-image-bloat Chrome Dino-style mini-game themed for Shelem & Hokm.
  * Pure React Native Views + requestAnimationFrame physics loop.
@@ -111,6 +146,7 @@ export function JokerJumpMiniGame({
   arenaHRef.current = arenaH;
 
   const activeGroundH = isFullFrame ? Math.round(arenaH * 0.44) : GROUND_HEIGHT;
+  const skyH = Math.max(120, arenaH - activeGroundH);
 
   useEffect(() => {
     void ShelemNative.getPref(BEST_SCORE_KEY).then((val) => {
@@ -328,13 +364,16 @@ export function JokerJumpMiniGame({
         >
           {/* Subtle background floater cards and glow */}
           <View pointerEvents="none" style={styles.arenaGlow} />
-          {SUIT_FLOATERS.map((f, idx) => (
+          {RUNNER_SKY_FLOATERS.map((f, idx) => (
             <View
               key={idx}
               pointerEvents="none"
               style={[
                 styles.floater,
-                { left: f.leftPct as any, top: f.topPct as any },
+                {
+                  left: f.leftPct as any,
+                  bottom: activeGroundH + Math.round(skyH * f.skyPct),
+                },
               ]}
             >
               <Text style={{ fontSize: f.size, color: f.color, fontWeight: '900' }}>
