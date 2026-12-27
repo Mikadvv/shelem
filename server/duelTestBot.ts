@@ -12,15 +12,13 @@
 export const DUEL_BOT_ID_PREFIX = 'bot_duel_';
 export const DUEL_BOT_USER_ID = 'bot_duel_tjoker';
 export const DUEL_BOT_HANDLE = '@tjoker_testbot';
-export const DUEL_BOT_NAME = 'بات تست توکر';
+export const DUEL_BOT_NAME = 'بات تمرینی توکر';
 export const DUEL_BOT_AVATAR = '/assets/brand/tjoker-player.webp';
 
 export function isDuelTestBotEnabled(): boolean {
   const flag = String(process.env.DUEL_TEST_BOT_ENABLED || '').trim().toLowerCase();
   if (flag === 'false' || flag === '0' || flag === 'off') return false;
-  if (flag === 'true' || flag === '1' || flag === 'on') return true;
-  // Enabled by default outside production so QA/dev preview can test gameplay immediately.
-  return process.env.NODE_ENV !== 'production';
+  return true;
 }
 
 export function isDuelBotUserId(userId: string | undefined | null): boolean {

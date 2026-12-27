@@ -17,20 +17,24 @@ import { TwoPieceHeaderFrame } from '../components/TwoPieceHeaderFrame';
 import { JokerJumpMiniGame } from '../components/BootSyncScreen';
 import { FLAPPY_BEST_SCORE_KEY, FlappyTjokerMiniGame } from '../components/FlappyTjokerMiniGame';
 import { CardSpeedDuelGame } from '../components/CardSpeedDuelGame';
+import { PinWheelDuelGame } from '../components/PinWheelDuelGame';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import type { FriendItem, UserAccount } from '../types';
 
 const JUMP_BEST_SCORE_KEY = 'shelem_joker_jump_best';
 
 type MiniCategory = 'solo' | 'duo';
-type ActiveMiniGameId = 'jump' | 'flappy' | 'duel' | null;
+type ActiveMiniGameId = 'jump' | 'flappy' | 'duel' | 'pinwheel' | null;
 
 interface MiniGamesScreenProps {
   user: UserAccount;
   friends?: FriendItem[];
   initialDuelCode?: string | null;
   initialDuelRoomId?: string | null;
+  initialPinCode?: string | null;
+  initialPinRoomId?: string | null;
   onDuelLinkConsumed?: () => void;
+  onPinLinkConsumed?: () => void;
   onInspectPlayer?: (player: PublicPlayerInspectPayload) => void;
   onRequestAuth?: () => void;
   onOpenWallet: () => void;
@@ -49,7 +53,10 @@ export function MiniGamesScreen({
   friends = [],
   initialDuelCode = null,
   initialDuelRoomId = null,
+  initialPinCode = null,
+  initialPinRoomId = null,
   onDuelLinkConsumed,
+  onPinLinkConsumed,
   onInspectPlayer,
   onRequestAuth,
   onOpenWallet,
@@ -63,13 +70,19 @@ export function MiniGamesScreen({
   const W = Math.min(rawW, 460);
 
   const [category, setCategory] = useState<MiniCategory>(
-    initialDuelCode || initialDuelRoomId ? 'duo' : 'solo'
+    initialDuelCode || initialDuelRoomId || initialPinCode || initialPinRoomId ? 'duo' : 'solo'
   );
   const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(
-    initialDuelCode || initialDuelRoomId ? 'duel' : null
+    initialPinCode || initialPinRoomId
+      ? 'pinwheel'
+      : initialDuelCode || initialDuelRoomId
+      ? 'duel'
+      : null
   );
   const [duelCode, setDuelCode] = useState<string | null>(initialDuelCode);
   const [duelRoomId, setDuelRoomId] = useState<string | null>(initialDuelRoomId);
+  const [pinCode, setPinCode] = useState<string | null>(initialPinCode);
+  const [pinRoomId, setPinRoomId] = useState<string | null>(initialPinRoomId);
   const [jumpBest, setJumpBest] = useState(0);
   const [flappyBest, setFlappyBest] = useState(0);
 
@@ -83,6 +96,17 @@ export function MiniGamesScreen({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDuelCode, initialDuelRoomId]);
+
+  useEffect(() => {
+    if (initialPinCode || initialPinRoomId) {
+      setCategory('duo');
+      setPinCode(initialPinCode || null);
+      setPinRoomId(initialPinRoomId || null);
+      setActiveGame('pinwheel');
+      onPinLinkConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPinCode, initialPinRoomId]);
 
   const refreshRecords = useCallback(() => {
     void ShelemNative.getPref(JUMP_BEST_SCORE_KEY).then((val) => {
@@ -478,6 +502,43 @@ export function MiniGamesScreen({
                   </View>
                 </TouchableOpacity>
 
+                {/* Live 2-Player Game: Spinning Pin Wheel Duel */}
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() => {
+                    setPinCode(null);
+                    setPinRoomId(null);
+                    setActiveGame('pinwheel');
+                  }}
+                  style={styles.gameCard}
+                >
+                  <View style={styles.iconFrame}>
+                    <Text style={{ fontSize: 38 }}>🎯</Text>
+                  </View>
+
+                  <View style={styles.cardInfo}>
+                    <View style={styles.titleRow}>
+                      <View style={styles.newTag}>
+                        <Text style={styles.newTagTxt}>{t('kmg_badge_new')}</Text>
+                      </View>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {t('kmg_duo_pin_title')}
+                      </Text>
+                    </View>
+                    <Text style={styles.cardDesc} numberOfLines={2}>
+                      {t('kmg_duo_pin_desc')}
+                    </Text>
+                    <View style={styles.metaRow}>
+                      <View style={styles.recordChip}>
+                        <Text style={styles.recordChipTxt}>{t('kpin_badge_live')}</Text>
+                      </View>
+                    </View>
+                    <View style={styles.playBtn}>
+                      <Text style={styles.playBtnTxt}>{t('kmg_play_btn')}</Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
                 {duoPreviewGames.map((game) => (
                   <View key={game.id} style={styles.duoPreviewCard}>
                     <View style={styles.duoIconBox}>
@@ -578,6 +639,39 @@ export function MiniGamesScreen({
                 setActiveGame(null);
                 setDuelCode(null);
                 setDuelRoomId(null);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Active Mini-Game Modal: Spinning Pin Wheel Duel (2-Player Turn-Based) */}
+      <Modal
+        visible={activeGame === 'pinwheel'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setActiveGame(null);
+          setPinCode(null);
+          setPinRoomId(null);
+        }}
+      >
+        <View style={styles.flappyBackdrop}>
+          <View style={styles.flappyFrame}>
+            <PinWheelDuelGame
+              user={user}
+              friends={friends}
+              initialInviteCode={pinCode}
+              initialRoomId={pinRoomId}
+              onInspectPlayer={onInspectPlayer}
+              onRequestAuth={() => {
+                setActiveGame(null);
+                onRequestAuth?.();
+              }}
+              onClose={() => {
+                setActiveGame(null);
+                setPinCode(null);
+                setPinRoomId(null);
               }}
             />
           </View>

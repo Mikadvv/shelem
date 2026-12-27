@@ -1,5 +1,5 @@
 // server.ts
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 import fs2 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -537,13 +537,12 @@ function chooseProAiCard(hand, trick, trumpSuit, seat, jokerMode = false, contex
 var DUEL_BOT_ID_PREFIX = "bot_duel_";
 var DUEL_BOT_USER_ID = "bot_duel_tjoker";
 var DUEL_BOT_HANDLE = "@tjoker_testbot";
-var DUEL_BOT_NAME = "\u0628\u0627\u062A \u062A\u0633\u062A \u062A\u0648\u06A9\u0631";
+var DUEL_BOT_NAME = "\u0628\u0627\u062A \u062A\u0645\u0631\u06CC\u0646\u06CC \u062A\u0648\u06A9\u0631";
 var DUEL_BOT_AVATAR = "/assets/brand/tjoker-player.webp";
 function isDuelTestBotEnabled() {
   const flag = String(process.env.DUEL_TEST_BOT_ENABLED || "").trim().toLowerCase();
   if (flag === "false" || flag === "0" || flag === "off") return false;
-  if (flag === "true" || flag === "1" || flag === "on") return true;
-  return process.env.NODE_ENV !== "production";
+  return true;
 }
 function isDuelBotUserId(userId) {
   return typeof userId === "string" && userId.startsWith(DUEL_BOT_ID_PREFIX);
@@ -584,6 +583,728 @@ function scheduleDuelBotStep(opts) {
   }, delay);
   if (typeof timer.unref === "function") timer.unref();
   botTimers.set(opts.roomId, timer);
+}
+
+// server/pinWheelDuel.ts
+import crypto from "crypto";
+var PIN_BOT_PREFIX = "bot_pin_";
+var PIN_BOT_USER_ID = "bot_pin_tjoker";
+var PIN_BOT_HANDLE = "@tjoker_pinbot";
+var PIN_BOT_NAME = "\u0628\u0627\u062A \u062A\u0645\u0631\u06CC\u0646\u06CC \u062A\u0648\u06A9\u0631";
+var PIN_BOT_AVATAR = "/assets/brand/tjoker-player.webp";
+var MAX_ROUNDS = 4;
+var ROTATION_LIMIT = 3;
+var COUNTDOWN_MS = 3e3;
+var ROUND_OVER_MS = 2800;
+var ROOM_TTL_MS = 25 * 60 * 1e3;
+var TWO_PI = Math.PI * 2;
+var LAUNCH_ANGLE = Math.PI / 2;
+var normalizeAngle = (rad) => {
+  const m = rad % TWO_PI;
+  return m < 0 ? m + TWO_PI : m;
+};
+var angularDist = (a, b) => {
+  const d = Math.abs(normalizeAngle(a - b));
+  return d > Math.PI ? TWO_PI - d : d;
+};
+var degToRad = (deg) => deg * Math.PI / 180;
+var isPinBotId = (id) => typeof id === "string" && id.startsWith(PIN_BOT_PREFIX);
+function getRoundConfig(round) {
+  switch (round) {
+    case 1:
+      return { speedRadPerSec: 1.25, bladeCount: 3, bladeHalfDeg: 9, minPinGapDeg: 13, pinBodyHalfDeg: 3 };
+    case 2:
+      return { speedRadPerSec: -1.62, bladeCount: 4, bladeHalfDeg: 10.5, minPinGapDeg: 12.8, pinBodyHalfDeg: 3.2 };
+    case 3:
+      return { speedRadPerSec: 2.02, bladeCount: 5, bladeHalfDeg: 11.5, minPinGapDeg: 12.4, pinBodyHalfDeg: 3.2 };
+    default:
+      return { speedRadPerSec: -2.42, bladeCount: 6, bladeHalfDeg: 12.5, minPinGapDeg: 12, pinBodyHalfDeg: 3.4 };
+  }
+}
+function generateRoundBlades(round) {
+  const cfg = getRoundConfig(round);
+  const step = TWO_PI / cfg.bladeCount;
+  const offset = Math.random() * TWO_PI;
+  const blades = [];
+  for (let i = 0; i < cfg.bladeCount; i += 1) {
+    const jitter = round >= 3 ? (Math.random() - 0.5) * degToRad(6) : 0;
+    blades.push({
+      angle: normalizeAngle(offset + i * step + jitter),
+      halfAngle: degToRad(cfg.bladeHalfDeg)
+    });
+  }
+  return blades;
+}
+function getWheelAngleAt(room, nowMs) {
+  const elapsedSec = Math.max(0, (nowMs - room.roundStartsAt) / 1e3);
+  return normalizeAngle(room.baseAngle + room.speedRadPerSec * elapsedSec);
+}
+function getTurnDurationMs(speedRadPerSec) {
+  const oneTurnMs = TWO_PI / Math.max(0.4, Math.abs(speedRadPerSec)) * 1e3;
+  return Math.round(oneTurnMs * ROTATION_LIMIT);
+}
+function checkCollision(room, localAngle) {
+  for (const blade of room.blades) {
+    if (angularDist(localAngle, blade.angle) <= blade.halfAngle + room.pinBodyHalfRad) {
+      return "hit_blade";
+    }
+  }
+  for (const pin of room.pins) {
+    if (angularDist(localAngle, pin.angle) <= room.minPinGapRad) {
+      return "hit_pin";
+    }
+  }
+  return null;
+}
+function makeInviteCode(existing) {
+  for (let i = 0; i < 30; i += 1) {
+    const code = `PIN-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+    if (!existing.has(code)) return code;
+  }
+  return `PIN-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+}
+function registerPinWheelRoutes(app, deps) {
+  const { requireAuth: requireAuth2, findAccountById, findAccountByHandle, canInvite, canNotify, pushNotification, logEvent } = deps;
+  const rooms = /* @__PURE__ */ new Map();
+  const codeIndex = /* @__PURE__ */ new Map();
+  const clearPhaseTimer = (room) => {
+    if (room.timer) {
+      clearTimeout(room.timer);
+      room.timer = void 0;
+    }
+  };
+  const clearTurnTimer = (room) => {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = void 0;
+    }
+  };
+  const clearBotTimer = (room) => {
+    if (room.botTimer) {
+      clearTimeout(room.botTimer);
+      room.botTimer = void 0;
+    }
+  };
+  const clearAllTimers = (room) => {
+    clearPhaseTimer(room);
+    clearTurnTimer(room);
+    clearBotTimer(room);
+  };
+  const serialize = (room) => ({
+    id: room.id,
+    inviteCode: room.inviteCode,
+    isPublic: room.isPublic,
+    hostUserId: room.hostUserId,
+    phase: room.phase,
+    round: room.round,
+    maxRounds: room.maxRounds,
+    roundPoints: room.round,
+    baseAngle: room.baseAngle,
+    speedRadPerSec: room.speedRadPerSec,
+    rotationLimit: ROTATION_LIMIT,
+    blades: room.blades,
+    pins: room.pins,
+    players: room.players.map((p) => ({
+      userId: p.userId,
+      handle: p.handle,
+      displayName: p.displayName,
+      avatarUrl: p.avatarUrl,
+      level: p.level,
+      isVip: p.isVip,
+      seat: p.seat,
+      score: p.score,
+      pinsPlaced: p.pinsPlaced,
+      micOn: p.micOn
+    })),
+    turnUserId: room.turnUserId,
+    turnStartedAt: room.turnStartedAt,
+    turnDeadlineAt: room.turnDeadlineAt,
+    roundStartsAt: room.roundStartsAt,
+    roundWinnerId: room.roundWinnerId,
+    roundLoserId: room.roundLoserId,
+    roundEndReason: room.roundEndReason,
+    lastCollisionAngle: room.lastCollisionAngle,
+    winnerId: room.winnerId,
+    forfeitById: room.forfeitById,
+    roundHistory: room.roundHistory,
+    rematchVotes: room.rematchVotes,
+    minPinGapRad: room.minPinGapRad,
+    pinBodyHalfRad: room.pinBodyHalfRad,
+    serverTime: Date.now(),
+    version: room.version,
+    updatedAt: room.updatedAt
+  });
+  const broadcast = (room) => {
+    room.version += 1;
+    room.updatedAt = Date.now();
+    const payload = { room: serialize(room), serverTime: room.updatedAt };
+    const waiters = room.waiters.splice(0, room.waiters.length);
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      try {
+        w.res.json(payload);
+      } catch {
+      }
+    }
+  };
+  const pruneRooms = () => {
+    const now = Date.now();
+    for (const [id, r] of rooms.entries()) {
+      const idleMs = now - r.updatedAt;
+      const expired = r.phase === "waiting" && idleMs > 10 * 60 * 1e3 || idleMs > ROOM_TTL_MS;
+      if (expired) {
+        clearAllTimers(r);
+        for (const w of r.waiters.splice(0, r.waiters.length)) {
+          clearTimeout(w.timer);
+          try {
+            w.res.json({ gone: true });
+          } catch {
+          }
+        }
+        codeIndex.delete(r.inviteCode);
+        rooms.delete(id);
+      }
+    }
+  };
+  const createRoom = (acc, isPublic) => {
+    const id = `pw_${crypto.randomBytes(6).toString("hex")}`;
+    const inviteCode = makeInviteCode(codeIndex);
+    const now = Date.now();
+    const cfg = getRoundConfig(1);
+    const room = {
+      id,
+      inviteCode,
+      isPublic,
+      hostUserId: acc.userId,
+      phase: "waiting",
+      round: 1,
+      maxRounds: MAX_ROUNDS,
+      baseAngle: 0,
+      speedRadPerSec: cfg.speedRadPerSec,
+      minPinGapRad: degToRad(cfg.minPinGapDeg),
+      pinBodyHalfRad: degToRad(cfg.pinBodyHalfDeg),
+      blades: generateRoundBlades(1),
+      pins: [],
+      players: [
+        {
+          userId: acc.userId,
+          handle: acc.handle,
+          displayName: acc.displayName || acc.handle,
+          avatarUrl: acc.avatarUrl || "",
+          level: acc.level || 1,
+          isVip: Boolean(acc.isVip),
+          seat: 0,
+          score: 0,
+          pinsPlaced: 0,
+          micOn: false,
+          lastSeen: now
+        }
+      ],
+      turnUserId: null,
+      turnStartedAt: 0,
+      turnDeadlineAt: 0,
+      roundStartsAt: 0,
+      roundWinnerId: null,
+      roundLoserId: null,
+      roundEndReason: null,
+      lastCollisionAngle: null,
+      winnerId: null,
+      forfeitById: null,
+      roundHistory: [],
+      rematchVotes: [],
+      version: 1,
+      updatedAt: now,
+      waiters: []
+    };
+    rooms.set(id, room);
+    codeIndex.set(inviteCode, id);
+    return room;
+  };
+  const finishRound = (room, loser, reason, collisionAngle) => {
+    if (room.phase !== "playing") return;
+    clearTurnTimer(room);
+    clearBotTimer(room);
+    clearPhaseTimer(room);
+    const winner = room.players.find((p) => p.userId !== loser.userId);
+    const now = Date.now();
+    const pts = room.round;
+    if (winner) {
+      winner.score += pts;
+    }
+    room.roundWinnerId = winner?.userId ?? null;
+    room.roundLoserId = loser.userId;
+    room.roundEndReason = reason;
+    room.lastCollisionAngle = collisionAngle;
+    room.turnUserId = null;
+    room.roundHistory.push({
+      round: room.round,
+      points: pts,
+      winnerId: winner?.userId ?? "",
+      winnerName: winner?.displayName ?? "",
+      loserId: loser.userId,
+      loserName: loser.displayName,
+      reason,
+      totalPins: room.pins.length,
+      finishedAt: now
+    });
+    if (room.round >= room.maxRounds) {
+      room.phase = "finished";
+      const [p0, p1] = room.players;
+      if (p0 && p1) {
+        if (p0.score > p1.score) room.winnerId = p0.userId;
+        else if (p1.score > p0.score) room.winnerId = p1.userId;
+        else room.winnerId = null;
+      }
+      broadcast(room);
+      return;
+    }
+    room.phase = "round_over";
+    broadcast(room);
+    const roomId = room.id;
+    const nextRound = room.round + 1;
+    room.timer = setTimeout(() => {
+      const active = rooms.get(roomId);
+      if (!active || active.phase !== "round_over" || active.players.length < 2) return;
+      startRoundCountdown(active, nextRound);
+    }, ROUND_OVER_MS);
+    if (typeof room.timer.unref === "function") room.timer.unref();
+  };
+  const armTurnTimer = (room) => {
+    clearTurnTimer(room);
+    const turnMs = getTurnDurationMs(room.speedRadPerSec);
+    const now = Date.now();
+    room.turnStartedAt = now;
+    room.turnDeadlineAt = now + turnMs;
+    const roomId = room.id;
+    const expectedRound = room.round;
+    const expectedTurnUserId = room.turnUserId;
+    room.turnTimer = setTimeout(() => {
+      const active = rooms.get(roomId);
+      if (!active || active.phase !== "playing" || active.round !== expectedRound || active.turnUserId !== expectedTurnUserId) {
+        return;
+      }
+      const loser = active.players.find((p) => p.userId === expectedTurnUserId);
+      if (loser) {
+        finishRound(active, loser, "timeout", null);
+      }
+    }, turnMs);
+    if (typeof room.turnTimer.unref === "function") room.turnTimer.unref();
+  };
+  const applyShot = (room, player, roundNum) => {
+    if (room.phase !== "playing" || roundNum !== room.round || room.turnUserId !== player.userId) {
+      return { accepted: false, outcome: "ignored", angle: null };
+    }
+    const now = Date.now();
+    if (now > room.turnDeadlineAt + 250) {
+      finishRound(room, player, "timeout", null);
+      return { accepted: false, outcome: "ignored", angle: null };
+    }
+    const wheelAngle = getWheelAngleAt(room, now);
+    const localAngle = normalizeAngle(LAUNCH_ANGLE - wheelAngle);
+    const collision = checkCollision(room, localAngle);
+    if (collision) {
+      finishRound(room, player, collision, localAngle);
+      return { accepted: true, outcome: collision, angle: localAngle };
+    }
+    const pin = {
+      id: `p_${now}_${room.pins.length}`,
+      angle: localAngle,
+      ownerId: player.userId,
+      seat: player.seat,
+      createdAt: now
+    };
+    room.pins.push(pin);
+    player.pinsPlaced += 1;
+    player.lastSeen = now;
+    const nextPlayer = room.players.find((p) => p.userId !== player.userId);
+    room.turnUserId = nextPlayer ? nextPlayer.userId : player.userId;
+    armTurnTimer(room);
+    broadcast(room);
+    scheduleBotTurnIfNeeded(room);
+    return { accepted: true, outcome: "stuck", angle: localAngle };
+  };
+  const scheduleBotTurnIfNeeded = (room) => {
+    clearBotTimer(room);
+    if (room.phase !== "playing" || !isPinBotId(room.turnUserId)) return;
+    const bot = room.players.find((p) => p.userId === room.turnUserId);
+    if (!bot) return;
+    const now = Date.now();
+    const speed = room.speedRadPerSec;
+    const absSpeed = Math.abs(speed);
+    const safeAngles = [];
+    const SAMPLES = 72;
+    for (let i = 0; i < SAMPLES; i += 1) {
+      const candidate = i / SAMPLES * TWO_PI;
+      if (!checkCollision(room, candidate)) {
+        let minMargin = Math.PI;
+        for (const b of room.blades) {
+          minMargin = Math.min(minMargin, angularDist(candidate, b.angle) - b.halfAngle - room.pinBodyHalfRad);
+        }
+        for (const p of room.pins) {
+          minMargin = Math.min(minMargin, angularDist(candidate, p.angle) - room.minPinGapRad);
+        }
+        if (minMargin > degToRad(1.8)) {
+          safeAngles.push(candidate);
+        }
+      }
+    }
+    const willMissIntentionally = safeAngles.length === 0 || Math.random() < (room.pins.length >= 10 ? 0.34 : room.round >= 3 ? 0.14 : 0.06);
+    const minDelayMs = 420;
+    const maxDelayMs = Math.max(minDelayMs + 250, room.turnDeadlineAt - now - 350);
+    let delayMs = minDelayMs + Math.random() * Math.min(1800, maxDelayMs - minDelayMs);
+    if (!willMissIntentionally && safeAngles.length > 0) {
+      const targetLocal = safeAngles[Math.floor(Math.random() * safeAngles.length)];
+      const curWheel = getWheelAngleAt(room, now);
+      const targetWheel = normalizeAngle(LAUNCH_ANGLE - targetLocal);
+      const diff = speed > 0 ? normalizeAngle(targetWheel - curWheel) : normalizeAngle(curWheel - targetWheel);
+      let timeToAlignMs = diff / absSpeed * 1e3;
+      const oneTurnMs = TWO_PI / absSpeed * 1e3;
+      if (timeToAlignMs < minDelayMs) {
+        timeToAlignMs += oneTurnMs;
+      }
+      if (timeToAlignMs <= maxDelayMs) {
+        delayMs = timeToAlignMs;
+      }
+    }
+    const roomId = room.id;
+    const expectedRound = room.round;
+    const expectedTurnUserId = room.turnUserId;
+    room.botTimer = setTimeout(() => {
+      const active = rooms.get(roomId);
+      if (!active || active.phase !== "playing" || active.round !== expectedRound || active.turnUserId !== expectedTurnUserId) {
+        return;
+      }
+      const activeBot = active.players.find((p) => p.userId === expectedTurnUserId);
+      if (!activeBot) return;
+      applyShot(active, activeBot, expectedRound);
+    }, Math.max(180, Math.round(delayMs)));
+    if (typeof room.botTimer.unref === "function") room.botTimer.unref();
+  };
+  const startRoundCountdown = (room, roundNum) => {
+    clearAllTimers(room);
+    const cfg = getRoundConfig(roundNum);
+    room.round = roundNum;
+    room.baseAngle = Math.random() * TWO_PI;
+    room.speedRadPerSec = cfg.speedRadPerSec;
+    room.minPinGapRad = degToRad(cfg.minPinGapDeg);
+    room.pinBodyHalfRad = degToRad(cfg.pinBodyHalfDeg);
+    room.blades = generateRoundBlades(roundNum);
+    room.pins = [];
+    room.roundWinnerId = null;
+    room.roundLoserId = null;
+    room.roundEndReason = null;
+    room.lastCollisionAngle = null;
+    room.phase = "countdown";
+    room.roundStartsAt = Date.now() + COUNTDOWN_MS;
+    const starterIdx = (roundNum - 1) % Math.max(1, room.players.length);
+    room.turnUserId = room.players[starterIdx]?.userId ?? null;
+    room.turnStartedAt = 0;
+    room.turnDeadlineAt = 0;
+    for (const p of room.players) {
+      p.pinsPlaced = 0;
+    }
+    broadcast(room);
+    const roomId = room.id;
+    room.timer = setTimeout(() => {
+      const active = rooms.get(roomId);
+      if (!active || active.phase !== "countdown") return;
+      active.phase = "playing";
+      active.roundStartsAt = Date.now();
+      active.timer = void 0;
+      armTurnTimer(active);
+      broadcast(active);
+      scheduleBotTurnIfNeeded(active);
+    }, COUNTDOWN_MS);
+    if (typeof room.timer.unref === "function") room.timer.unref();
+  };
+  app.post("/api/pinwheel/matchmake", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const now = Date.now();
+    for (const r of rooms.values()) {
+      if (r.phase === "waiting" && r.isPublic && r.players.some((p) => p.userId === acc.userId)) {
+        res.json({ room: serialize(r), matched: false });
+        return;
+      }
+    }
+    for (const r of rooms.values()) {
+      if (r.phase === "waiting" && r.isPublic && r.players.length === 1 && r.players[0].userId !== acc.userId) {
+        r.players.push({
+          userId: acc.userId,
+          handle: acc.handle,
+          displayName: acc.displayName || acc.handle,
+          avatarUrl: acc.avatarUrl || "",
+          level: acc.level || 1,
+          isVip: Boolean(acc.isVip),
+          seat: 1,
+          score: 0,
+          pinsPlaced: 0,
+          micOn: false,
+          lastSeen: now
+        });
+        startRoundCountdown(r, 1);
+        logEvent("pinwheel_matched", { roomId: r.id, uid: acc.userId });
+        res.json({ room: serialize(r), matched: true });
+        return;
+      }
+    }
+    const room = createRoom(acc, true);
+    logEvent("pinwheel_queue_created", { roomId: room.id, uid: acc.userId });
+    res.json({ room: serialize(room), matched: false });
+  });
+  app.post("/api/pinwheel/create", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const room = createRoom(acc, false);
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/pinwheel/join", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const body = req.body || {};
+    const targetId = (body.roomId ? String(body.roomId).trim() : "") || (body.inviteCode ? codeIndex.get(String(body.inviteCode).trim().toUpperCase()) || "" : "");
+    const room = targetId ? rooms.get(targetId) : void 0;
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    if (room.players.some((p) => p.userId === acc.userId)) {
+      res.json({ room: serialize(room) });
+      return;
+    }
+    if (room.phase !== "waiting" || room.players.length >= 2) {
+      res.status(409).json({ error: "\u0627\u06CC\u0646 \u0627\u062A\u0627\u0642 \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    room.players.push({
+      userId: acc.userId,
+      handle: acc.handle,
+      displayName: acc.displayName || acc.handle,
+      avatarUrl: acc.avatarUrl || "",
+      level: acc.level || 1,
+      isVip: Boolean(acc.isVip),
+      seat: 1,
+      score: 0,
+      pinsPlaced: 0,
+      micOn: false,
+      lastSeen: Date.now()
+    });
+    startRoundCountdown(room, 1);
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/pinwheel/bot", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const room = createRoom(acc, false);
+    room.players.push({
+      userId: PIN_BOT_USER_ID,
+      handle: PIN_BOT_HANDLE,
+      displayName: PIN_BOT_NAME,
+      avatarUrl: PIN_BOT_AVATAR,
+      level: 8,
+      isVip: true,
+      seat: 1,
+      score: 0,
+      pinsPlaced: 0,
+      micOn: false,
+      lastSeen: Date.now()
+    });
+    startRoundCountdown(room, 1);
+    logEvent("pinwheel_practice_bot", { roomId: room.id, uid: acc.userId });
+    res.json({ room: serialize(room) });
+  });
+  app.get("/api/pinwheel/rooms/:roomId", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.get("/api/pinwheel/rooms/:roomId/wait", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.json({ gone: true });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const clientVersion = Number(req.query.version || 0);
+    if (room.version > clientVersion) {
+      res.json({ room: serialize(room), serverTime: Date.now() });
+      return;
+    }
+    const timer = setTimeout(() => {
+      const idx = room.waiters.findIndex((w) => w.res === res);
+      if (idx !== -1) room.waiters.splice(idx, 1);
+      try {
+        res.json({ unchanged: true, serverTime: Date.now() });
+      } catch {
+      }
+    }, 18e3);
+    if (typeof timer.unref === "function") timer.unref();
+    room.waiters.push({ res, timer });
+    req.on("close", () => {
+      clearTimeout(timer);
+      const idx = room.waiters.findIndex((w) => w.res === res);
+      if (idx !== -1) room.waiters.splice(idx, 1);
+    });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/shoot", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const { round } = req.body || {};
+    const result = applyShot(room, player, Number(round || 0));
+    res.json({
+      accepted: result.accepted,
+      outcome: result.outcome,
+      angle: result.angle,
+      room: serialize(room)
+    });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/mic", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.micOn = Boolean((req.body || {}).micOn);
+    player.lastSeen = Date.now();
+    broadcast(room);
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/rematch", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (room.phase !== "finished" || room.players.length < 2) {
+      res.status(409).json({ error: "\u0628\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (!room.rematchVotes.includes(acc.userId)) {
+      room.rematchVotes.push(acc.userId);
+    }
+    const bot = room.players.find((p) => isPinBotId(p.userId));
+    if (bot && !room.rematchVotes.includes(bot.userId)) {
+      room.rematchVotes.push(bot.userId);
+    }
+    if (room.rematchVotes.length >= 2) {
+      room.rematchVotes = [];
+      room.roundHistory = [];
+      room.winnerId = null;
+      room.forfeitById = null;
+      for (const p of room.players) {
+        p.score = 0;
+        p.pinsPlaced = 0;
+      }
+      startRoundCountdown(room, 1);
+    } else {
+      broadcast(room);
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/invite", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const body = req.body || {};
+    const target = (body.userId ? findAccountById(String(body.userId)) : null) || (body.handle ? findAccountByHandle(String(body.handle)) : null);
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    if (target.userId === acc.userId) {
+      res.status(400).json({ error: "\u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062E\u0648\u062F\u062A\u0627\u0646 \u0631\u0627 \u062F\u0639\u0648\u062A \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (!canInvite(target.userId, acc.userId)) {
+      res.status(403).json({ error: "\u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u062C\u0627\u0632\u0647 \u062F\u0639\u0648\u062A \u0631\u0627 \u0628\u0627\u0632 \u0646\u06AF\u0630\u0627\u0634\u062A\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    const notified = canNotify(target.userId, acc.userId);
+    if (notified) {
+      pushNotification(target.userId, {
+        type: "TABLE_INVITE",
+        fromUserId: acc.userId,
+        fromName: acc.displayName || acc.handle,
+        roomId: `pinwheel:${room.id}`,
+        roomTitle: "\u062F\u0648\u0626\u0644 \u0686\u0631\u062E \u0645\u06CC\u0644\u0647\u200C\u0627\u06CC",
+        message: `${acc.displayName || acc.handle} \u0634\u0645\u0627 \u0631\u0627 \u0628\u0647 \u062F\u0648\u0626\u0644 \u0686\u0631\u062E \u0645\u06CC\u0644\u0647\u200C\u0627\u06CC \u062F\u0639\u0648\u062A \u06A9\u0631\u062F! (\u06A9\u062F: ${room.inviteCode})`
+      });
+    }
+    res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
+  });
+  app.post("/api/pinwheel/rooms/:roomId/leave", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+    clearAllTimers(room);
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.json({ ok: true });
+      return;
+    }
+    if (room.phase === "waiting" || room.players.length <= 1) {
+      for (const w of room.waiters.splice(0, room.waiters.length)) {
+        clearTimeout(w.timer);
+        try {
+          w.res.json({ gone: true });
+        } catch {
+        }
+      }
+      codeIndex.delete(room.inviteCode);
+      rooms.delete(room.id);
+      res.json({ ok: true });
+      return;
+    }
+    const remaining = room.players.find((p) => p.userId !== acc.userId);
+    if (room.phase !== "finished" && remaining) {
+      room.phase = "finished";
+      room.winnerId = remaining.userId;
+      room.forfeitById = acc.userId;
+    }
+    broadcast(room);
+    res.json({ ok: true });
+  });
 }
 
 // src/utils/shelemEngine.ts
@@ -1473,7 +2194,7 @@ var SYSTEM_LABELS = {
   SUPPORT_VAULT: "\u0648\u0627\u062D\u062F \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0648 \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A"
 };
 function makeWalletAddress(seed) {
-  const digest = crypto.createHash("sha256").update(seed).digest("hex").toUpperCase();
+  const digest = crypto2.createHash("sha256").update(seed).digest("hex").toUpperCase();
   return `SHLM${digest.slice(0, 26)}`;
 }
 function getFaDateString(ts) {
@@ -1490,11 +2211,11 @@ function getFaDateString(ts) {
   }
 }
 function computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp) {
-  return crypto.createHash("sha256").update(`${prevHash}|${blockHeight}|${fromAccount}|${toAccount}|${asset}|${amount}|${timestamp}`).digest("hex");
+  return crypto2.createHash("sha256").update(`${prevHash}|${blockHeight}|${fromAccount}|${toAccount}|${asset}|${amount}|${timestamp}`).digest("hex");
 }
 function hashSecret(secret) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(secret, salt, 64).toString("hex");
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.scryptSync(secret, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
 function verifySecret(secret, storedHash) {
@@ -1503,9 +2224,9 @@ function verifySecret(secret, storedHash) {
   const [salt, keyHex] = parts;
   if (!salt || !keyHex) return false;
   const expected = Buffer.from(keyHex, "hex");
-  const actual = crypto.scryptSync(secret, salt, expected.length);
+  const actual = crypto2.scryptSync(secret, salt, expected.length);
   if (expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(expected, actual);
+  return crypto2.timingSafeEqual(expected, actual);
 }
 function createInitialDb() {
   const db2 = {
@@ -1624,7 +2345,7 @@ function appendDoubleEntryTx(params) {
   const timestamp = Date.now();
   const txHash = computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp);
   const tx = {
-    id: `tx_${timestamp}_${crypto.randomBytes(3).toString("hex")}`,
+    id: `tx_${timestamp}_${crypto2.randomBytes(3).toString("hex")}`,
     blockHeight,
     txHash,
     prevHash,
@@ -1816,7 +2537,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
           seat.invitedAt = void 0;
           if (!room.messages) room.messages = [];
           room.messages.push({
-            id: `rm_${now}_${crypto.randomBytes(2).toString("hex")}`,
+            id: `rm_${now}_${crypto2.randomBytes(2).toString("hex")}`,
             userId: "system",
             sender: "\u0633\u06CC\u0633\u062A\u0645",
             text: `\xAB${acc?.displayName || "\u0628\u0627\u0632\u06CC\u06A9\u0646"}\xBB \u062A\u06CC\u06A9 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0646\u0632\u062F \u0648 \u0627\u0632 \u0645\u06CC\u0632 \u062E\u0627\u0631\u062C \u0634\u062F.`,
@@ -2065,7 +2786,7 @@ async function startServer() {
       return;
     }
     const ticket = {
-      id: `tkt_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      id: `tkt_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`,
       userId: account.userId,
       handle: account.handle,
       subject: cleanSubject,
@@ -2219,7 +2940,7 @@ async function startServer() {
       const normalizedHandle = rawNormalized;
       const lookupByHandle = db.handleIndex[normalizedHandle.toLowerCase()];
       const safeUserId = typeof userId === "string" && /^[A-Za-z0-9_-]{3,40}$/.test(userId.trim()) ? userId.trim() : void 0;
-      const resolvedId = (safeUserId && db.accounts[safeUserId] ? safeUserId : void 0) || lookupByHandle || safeUserId || `usr_${crypto.randomBytes(6).toString("hex")}`;
+      const resolvedId = (safeUserId && db.accounts[safeUserId] ? safeUserId : void 0) || lookupByHandle || safeUserId || `usr_${crypto2.randomBytes(6).toString("hex")}`;
       const authHeader = req.headers.authorization || "";
       const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
       const callerSession = bearerToken && db.sessions[bearerToken] && db.sessions[bearerToken].expiresAt > Date.now() ? db.sessions[bearerToken] : null;
@@ -2281,7 +3002,7 @@ async function startServer() {
       account.lastActiveAt = Date.now();
       const vipActive = isAccountVipActive(account);
       pruneExpiredSessions();
-      const token = crypto.randomBytes(32).toString("hex");
+      const token = crypto2.randomBytes(32).toString("hex");
       const now = Date.now();
       db.sessions[token] = {
         token,
@@ -2411,7 +3132,7 @@ async function startServer() {
           res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u06CC\u0627 \u0622\u062F\u0631\u0633 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0645\u0642\u0635\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
           return;
         }
-        recipientId = `usr_${crypto.createHash("sha256").update(normalizedHandle.toLowerCase()).digest("hex").slice(0, 10)}`;
+        recipientId = `usr_${crypto2.createHash("sha256").update(normalizedHandle.toLowerCase()).digest("hex").slice(0, 10)}`;
         const walletAddress = makeWalletAddress(recipientId);
         db.accounts[recipientId] = {
           userId: recipientId,
@@ -2790,7 +3511,7 @@ async function startServer() {
         const reqPrizeId = typeof req.body.prizeId === "string" ? req.body.prizeId : void 0;
         const reqLabel = typeof req.body.label === "string" ? req.body.label.trim() : "";
         const matchedPrize = reqPrizeId && SERVER_WHEEL_PRIZES.find((p) => p.id === reqPrizeId) || reqLabel && SERVER_WHEEL_PRIZES.find((p) => p.label === reqLabel) || SERVER_WHEEL_PRIZES.find((p) => p.type === asset && p.value === Number(amount));
-        const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto.randomInt(0, SERVER_WHEEL_PRIZES.length)];
+        const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto2.randomInt(0, SERVER_WHEEL_PRIZES.length)];
         if (prize.type === "COINS" || prize.type === "USDT") {
           appendDoubleEntryTx({
             type: "WHEEL_SPIN",
@@ -2926,7 +3647,7 @@ async function startServer() {
       const refPrice = asset === "COINS" ? TOMAN_PER_USDT / COINS_PER_USDT : TOMAN_PER_USDT;
       const discountPercent = Math.round((refPrice - cleanUnitPrice) / refPrice * 100);
       const order = {
-        id: `p2p_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        id: `p2p_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
         sellerUserId: account.userId,
         sellerHandle: account.handle,
         sellerName: account.displayName,
@@ -3044,7 +3765,7 @@ async function startServer() {
         res.json({ coins: account.coins, usdt: account.usdt });
         return;
       }
-      const escrowId = `esc_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const escrowId = `esc_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`;
       appendDoubleEntryTx({
         type: "MATCH_ENTRY_FEE",
         titleFa: `\u0648\u0631\u0648\u062F\u06CC \u0645\u06CC\u0632 ${tableTitle || "\u0634\u0644\u0645"}`,
@@ -3643,7 +4364,7 @@ async function startServer() {
       }
       let inviteCode = "";
       for (let i = 0; i < 8; i++) {
-        const candidate = `SHLM-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+        const candidate = `SHLM-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
         if (!db.tables[candidate]) {
           inviteCode = candidate;
           break;
@@ -3654,7 +4375,7 @@ async function startServer() {
       }
       const rawPassword = !cleanIsPublic && password?.trim() ? password.trim().slice(0, 64) : "";
       const table = {
-        id: `tbl_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        id: `tbl_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
         inviteCode,
         hostUserId: account.userId,
         hostHandle: account.handle,
@@ -3702,7 +4423,7 @@ async function startServer() {
     } else if (table.password) {
       const a = Buffer.from(table.password);
       const b = Buffer.from(candidate);
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) {
         res.status(403).json({ error: "\u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0645\u06CC\u0632 \u0635\u062D\u06CC\u062D \u0646\u06CC\u0633\u062A." });
         return;
       }
@@ -4069,7 +4790,7 @@ async function startServer() {
   const appendRoomLog = (room, entry) => {
     if (!room.messages) room.messages = [];
     room.messages.push({
-      id: `rm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      id: `rm_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
       ...entry,
       time: nowHm()
     });
@@ -4079,7 +4800,7 @@ async function startServer() {
   };
   const pushNotification = (userId, n) => {
     const notif = {
-      id: `ntf_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      id: `ntf_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`,
       userId,
       ...n,
       createdAt: Date.now(),
@@ -4199,7 +4920,7 @@ async function startServer() {
       }
       if (!inviteCode) {
         for (let i = 0; i < 8; i++) {
-          const cand = `SHLM-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+          const cand = `SHLM-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
           if (!db.rooms[cand] && !Object.values(db.rooms).some((r) => r.inviteCode === cand) && !db.tables[cand]) {
             inviteCode = cand;
             break;
@@ -4210,7 +4931,7 @@ async function startServer() {
       const now = Date.now();
       const initialJokerMode = derivedGameType === "hokm" ? false : customTable ? Boolean(customTable.jokerMode) : typeof body.jokerMode === "boolean" ? body.jokerMode : tierId !== "classic_no_joker";
       const newRoom = {
-        id: `room_${now}_${crypto.randomBytes(2).toString("hex")}`,
+        id: `room_${now}_${crypto2.randomBytes(2).toString("hex")}`,
         tierId,
         gameType: derivedGameType,
         targetRounds: derivedGameType === "hokm" ? customTable?.targetRounds || Number(body.targetRounds) || HOKM_TARGET_ROUNDS : void 0,
@@ -5808,7 +6529,7 @@ async function startServer() {
       return;
     }
     m.chat.push({
-      id: `mc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      id: `mc_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
       seat: mySeat,
       sender: account.displayName,
       text,
@@ -5839,7 +6560,7 @@ async function startServer() {
     }
     m.mediaAllowed = yes >= 3;
     m.chat.push({
-      id: `mc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      id: `mc_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
       seat: mySeat,
       sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
       text: allow ? `${account.displayName} \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${yes}/\u06F3).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F (${yes}/\u06F3).`,
@@ -6227,7 +6948,7 @@ async function startServer() {
       return;
     }
     const msg = {
-      id: `dm_${now}_${crypto.randomBytes(4).toString("hex")}`,
+      id: `dm_${now}_${crypto2.randomBytes(4).toString("hex")}`,
       threadKey: makeThreadKey(me.userId, target.userId),
       fromUserId: me.userId,
       toUserId: target.userId,
@@ -6240,7 +6961,7 @@ async function startServer() {
       db.directMessages.splice(0, db.directMessages.length - 2500);
     }
     db.notifications.push({
-      id: `ntf_dm_${now}_${crypto.randomBytes(3).toString("hex")}`,
+      id: `ntf_dm_${now}_${crypto2.randomBytes(3).toString("hex")}`,
       userId: target.userId,
       type: "INFO",
       fromUserId: me.userId,
@@ -6316,7 +7037,7 @@ async function startServer() {
       const ttl = 3600;
       const user = (req.authAccount?.userId || "player").slice(0, 24);
       const username = `${Math.floor(Date.now() / 1e3) + ttl}:${user}`;
-      const credential = crypto.createHmac("sha1", secret).update(username).digest("base64");
+      const credential = crypto2.createHmac("sha1", secret).update(username).digest("base64");
       iceServers.push({
         urls: [
           `turn:${host}:3478?transport=udp`,
@@ -6356,7 +7077,7 @@ async function startServer() {
       })
     );
     const sig = b64Url(
-      crypto.createHmac("sha256", opts.apiSecret).update(`${header}.${payload}`).digest()
+      crypto2.createHmac("sha256", opts.apiSecret).update(`${header}.${payload}`).digest()
     );
     return `${header}.${payload}.${sig}`;
   };
@@ -6553,7 +7274,7 @@ async function startServer() {
   const duelShuffle = (arr) => {
     const copy = [...arr];
     for (let i = copy.length - 1; i > 0; i -= 1) {
-      const j = crypto.randomInt(0, i + 1);
+      const j = crypto2.randomInt(0, i + 1);
       [copy[i], copy[j]] = [copy[j], copy[i]];
     }
     return copy;
@@ -6601,10 +7322,10 @@ async function startServer() {
   };
   const makeDuelInviteCode = () => {
     for (let i = 0; i < 20; i += 1) {
-      const cand = `DUEL-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+      const cand = `DUEL-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
       if (!duelCodeIndex.has(cand)) return cand;
     }
-    return `DUEL-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    return `DUEL-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
   };
   const makeDuelPlayer = (acc) => {
     const now = Date.now();
@@ -6797,7 +7518,7 @@ async function startServer() {
   if (typeof duelPruneTimer.unref === "function") duelPruneTimer.unref();
   const createDuelRoomInternal = (host, isPublic) => {
     const now = Date.now();
-    const id = `duel_${now}_${crypto.randomBytes(3).toString("hex")}`;
+    const id = `duel_${now}_${crypto2.randomBytes(3).toString("hex")}`;
     const inviteCode = makeDuelInviteCode();
     const room = {
       id,
@@ -7126,6 +7847,37 @@ async function startServer() {
       saveDb(db);
     }
     res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
+  });
+  registerPinWheelRoutes(app, {
+    requireAuth,
+    findAccountById: (uid) => {
+      const a = db.accounts[uid];
+      return a ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip } : null;
+    },
+    findAccountByHandle: (handle) => {
+      const raw = String(handle).trim();
+      const norm = raw.startsWith("@") ? raw : `@${raw}`;
+      const id = db.handleIndex[norm.toLowerCase()];
+      const a = id ? db.accounts[id] : void 0;
+      return a ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip } : null;
+    },
+    canInvite: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && inviteAllowedByPolicy(target, from));
+    },
+    canNotify: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && notifyAllowedByPolicy(target, from));
+    },
+    pushNotification: (targetUid, notif) => {
+      pushNotification(targetUid, notif);
+      saveDb(db);
+    },
+    logEvent: (event, data) => {
+      log.log("room", event, data || {});
+    }
   });
   const publicAssetsDir = path2.resolve(APP_ROOT, "public/assets");
   app.use(

@@ -1203,7 +1203,7 @@ export function CardSpeedDuelGame({
                   <Text style={styles.finishScoreLbl}>{t('kduel_you')}</Text>
                   <Text style={styles.finishScoreVal}>{formatDigits(myScore)}</Text>
                 </View>
-                <Text style={styles.finishVs}>VS</Text>
+                <Text style={styles.finishVs}>{t('kduel_vs')}</Text>
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => void handleInspectOpponent(opponent)}

@@ -1335,3 +1335,145 @@ export async function duelStartTestBot(): Promise<{ room: DuelRoomView }> {
   return apiRequest('/api/duel/test-bot', { method: 'POST' });
 }
 // [DUEL-TEST-BOT END]
+
+/* ---------------- Pin Wheel Duel (2-Player Turn-Based Spinning Wheel Mini-Game) ---------------- */
+export interface PinWheelBlade {
+  angle: number;
+  halfAngle: number;
+}
+
+export interface PinWheelPin {
+  id: string;
+  angle: number;
+  ownerId: string;
+  seat: 0 | 1;
+  createdAt: number;
+}
+
+export interface PinWheelPlayerState {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  isVip: boolean;
+  seat: 0 | 1;
+  score: number;
+  pinsPlaced: number;
+  micOn: boolean;
+}
+
+export type PinWheelEndReason = 'hit_blade' | 'hit_pin' | 'timeout' | 'forfeit' | null;
+
+export interface PinWheelRoundResult {
+  round: number;
+  points: number;
+  winnerId: string;
+  winnerName: string;
+  loserId: string;
+  loserName: string;
+  reason: Exclude<PinWheelEndReason, null>;
+  totalPins: number;
+  finishedAt: number;
+}
+
+export interface PinWheelRoomView {
+  id: string;
+  inviteCode: string;
+  isPublic: boolean;
+  hostUserId: string;
+  phase: 'waiting' | 'countdown' | 'playing' | 'round_over' | 'finished';
+  round: number;
+  maxRounds: number;
+  roundPoints: number;
+  baseAngle: number;
+  speedRadPerSec: number;
+  rotationLimit: number;
+  blades: PinWheelBlade[];
+  pins: PinWheelPin[];
+  players: PinWheelPlayerState[];
+  turnUserId: string | null;
+  turnStartedAt: number;
+  turnDeadlineAt: number;
+  roundStartsAt: number;
+  roundWinnerId: string | null;
+  roundLoserId: string | null;
+  roundEndReason: PinWheelEndReason;
+  lastCollisionAngle: number | null;
+  winnerId: string | null;
+  forfeitById: string | null;
+  roundHistory: PinWheelRoundResult[];
+  rematchVotes: string[];
+  minPinGapRad: number;
+  pinBodyHalfRad: number;
+  serverTime: number;
+  version: number;
+  updatedAt: number;
+}
+
+export async function pinWheelMatchmake(): Promise<{ room: PinWheelRoomView; matched: boolean }> {
+  return apiRequest('/api/pinwheel/matchmake', { method: 'POST' });
+}
+
+export async function pinWheelCreateRoom(): Promise<{ room: PinWheelRoomView }> {
+  return apiRequest('/api/pinwheel/create', { method: 'POST' });
+}
+
+export async function pinWheelJoinRoom(payload: { inviteCode?: string; roomId?: string }): Promise<{ room: PinWheelRoomView }> {
+  return apiRequest('/api/pinwheel/join', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function pinWheelStartPracticeBot(): Promise<{ room: PinWheelRoomView }> {
+  return apiRequest('/api/pinwheel/bot', { method: 'POST' });
+}
+
+export async function pinWheelWaitRoom(
+  roomId: string,
+  version: number,
+  signal?: AbortSignal
+): Promise<{ room?: PinWheelRoomView; serverTime?: number; unchanged?: boolean; gone?: boolean }> {
+  return apiRequest(
+    `/api/pinwheel/rooms/${encodeURIComponent(roomId)}/wait?version=${encodeURIComponent(String(version))}`,
+    { method: 'GET', signal },
+    25000
+  );
+}
+
+export async function pinWheelShoot(
+  roomId: string,
+  round: number
+): Promise<{ accepted: boolean; outcome: 'stuck' | 'hit_blade' | 'hit_pin' | 'ignored'; angle: number | null; room: PinWheelRoomView }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/shoot`, {
+    method: 'POST',
+    body: JSON.stringify({ round }),
+  });
+}
+
+export async function pinWheelSetMic(roomId: string, micOn: boolean): Promise<{ ok: boolean; room: PinWheelRoomView }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/mic`, {
+    method: 'POST',
+    body: JSON.stringify({ micOn }),
+  });
+}
+
+export async function pinWheelRequestRematch(roomId: string): Promise<{ room: PinWheelRoomView }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/rematch`, { method: 'POST' });
+}
+
+export async function pinWheelLeaveRoom(roomId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/leave`, { method: 'POST' });
+}
+
+export async function pinWheelInviteFriend(
+  roomId: string,
+  payload: { handle?: string; userId?: string }
+): Promise<{ ok: boolean; notified: boolean }> {
+  return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+

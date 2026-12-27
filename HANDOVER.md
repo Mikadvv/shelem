@@ -184,10 +184,10 @@ npm run build:apk
 - Server data additions: `db.rooms`, `db.notifications` (stored in `.data/shelem-ledger.json`).
 - Note: the card-game play state itself is still client-side vs bots; the waiting room, seats, invites and the live WebRTC camera/voice room are real now.
 
-### Card Speed Duel — Test Bot Removal Checklist (Before Production Deploy) — 2026-12-27
-A temporary server-driven test bot was added so the 4-round **Card Speed Duel** mini-game can be tested solo without waiting for a second real player. **Remove it (or disable it) before production deployment** so all matches use real players only.
+### Card Speed Duel — Practice Bot Note (Updated 2026-12-27)
+> **Status update:** The user requested to **KEEP** the solo practice bot (`بازی تمرینی با بات`) enabled permanently for both **Card Speed Duel** and **Spinning Pin Wheel Duel** (`POST /api/pinwheel/bot` in `server/pinWheelDuel.ts`). For production deployment, set `DUEL_TEST_BOT_ENABLED=true` if you want the Card Speed Duel practice bot active in `NODE_ENV=production` as well (the Pin Wheel practice bot is already always enabled). Only follow the removal steps below if you later decide to remove the Card Speed Duel bot.
 
-1. **Immediate Runtime Kill-Switch (No Code Change Needed)**:
+1. **Optional Runtime Kill-Switch (No Code Change Needed)**:
    - Set environment variable `DUEL_TEST_BOT_ENABLED=false` (or simply run with `NODE_ENV=production` without setting `DUEL_TEST_BOT_ENABLED=true`).
    - When disabled, `POST /api/duel/test-bot` returns `404` and no bot timers run.
 

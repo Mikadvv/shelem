@@ -99,6 +99,8 @@ export default function App() {
   const [activeTier, setActiveTier] = useState<TableTier | null>(null);
   const [pendingDuelCode, setPendingDuelCode] = useState<string | null>(null);
   const [pendingDuelRoomId, setPendingDuelRoomId] = useState<string | null>(null);
+  const [pendingPinCode, setPendingPinCode] = useState<string | null>(null);
+  const [pendingPinRoomId, setPendingPinRoomId] = useState<string | null>(null);
   const [activeMatchSummary, setActiveMatchSummary] = useState<ActiveMatchSummary | null>(null);
   const [gameMode, setGameMode] = useState<'live' | 'practice'>('practice');
   const [practiceGameType, setPracticeGameType] = useState<'shelem' | 'hokm'>('shelem');
@@ -549,26 +551,34 @@ export default function App() {
     setActiveRoomId(res.room.id);
     setRoute('WAITING_ROOM');
   };
-  // Web: deep link `?join=SHLM-XXXX` or `?duel=DUEL-XXXX` from a shared link.
+  // Web: deep link `?join=SHLM-XXXX`, `?duel=DUEL-XXXX`, or `?pinwheel=PIN-XXXX` from a shared link.
   useEffect(() => {
     if (Platform.OS !== 'web' || route !== 'LOBBY' || user.isGuest) return;
     let joinCode = '';
     let duelCode = '';
+    let pinCode = '';
     try {
       const params = new URLSearchParams(window.location.search);
       joinCode = (params.get('join') || '').trim().toUpperCase();
       duelCode = (params.get('duel') || '').trim().toUpperCase();
+      pinCode = (params.get('pinwheel') || '').trim().toUpperCase();
     } catch {
       return;
     }
-    if (!joinCode && !duelCode) return;
+    if (!joinCode && !duelCode && !pinCode) return;
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('join');
       url.searchParams.delete('duel');
+      url.searchParams.delete('pinwheel');
       window.history.replaceState({}, '', url.toString());
     } catch {
       // ignore
+    }
+    if (pinCode) {
+      setPendingPinCode(pinCode);
+      setRoute('MINIGAMES');
+      return;
     }
     if (duelCode) {
       setPendingDuelCode(duelCode);
@@ -581,6 +591,12 @@ export default function App() {
   const handleAcceptTableInvite = async (item: NotificationItem) => {
     if (!item.roomId) return;
     await markNotificationRead(item.id).catch(() => {});
+    if (item.roomId.startsWith('pinwheel:')) {
+      setPendingPinRoomId(item.roomId.slice('pinwheel:'.length));
+      setRoute('MINIGAMES');
+      void refreshNotifications();
+      return;
+    }
     if (item.roomId.startsWith('duel:')) {
       setPendingDuelRoomId(item.roomId.slice('duel:'.length));
       setRoute('MINIGAMES');
@@ -676,9 +692,12 @@ export default function App() {
 
           {route === 'TABLES' && <TablesScreen user={user} onEnterTier={handleEnterTier} onJoinCode={handleJoinCode} onStartPractice={() => setPracticeOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onWalletUpdated={applyWalletUpdate} onRequestAuth={() => setRoute('LOGIN')} onBack={() => setRoute('LOBBY')} />}
 
-          {route === 'MINIGAMES' && <MiniGamesScreen user={user} friends={friends} initialDuelCode={pendingDuelCode} initialDuelRoomId={pendingDuelRoomId} onDuelLinkConsumed={() => {
+          {route === 'MINIGAMES' && <MiniGamesScreen user={user} friends={friends} initialDuelCode={pendingDuelCode} initialDuelRoomId={pendingDuelRoomId} initialPinCode={pendingPinCode} initialPinRoomId={pendingPinRoomId} onDuelLinkConsumed={() => {
         setPendingDuelCode(null);
         setPendingDuelRoomId(null);
+      }} onPinLinkConsumed={() => {
+        setPendingPinCode(null);
+        setPendingPinRoomId(null);
       }} onInspectPlayer={p => setInspectPlayer(p)} onRequestAuth={() => setRoute('LOGIN')} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onBack={() => setRoute('LOBBY')} />}
 
           {route === 'WAITING_ROOM' && activeRoom && <WaitingRoomScreen room={activeRoom} user={user} tier={activeTier} friends={friends} onRoomUpdated={setActiveRoom} onMatchStarted={rid => {
