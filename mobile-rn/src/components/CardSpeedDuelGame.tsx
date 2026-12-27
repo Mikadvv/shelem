@@ -588,6 +588,11 @@ export function CardSpeedDuelGame({
 
         <ScrollView contentContainerStyle={styles.lobbyScroll} showsVerticalScrollIndicator={false}>
           <View style={styles.heroCard}>
+            <Image
+              source={{ uri: uiAsset('/brand/tjoker-card-duel.webp'), cache: 'force-cache' }}
+              style={{ width: 118, height: 104, marginBottom: 2 }}
+              resizeMode="contain"
+            />
             <View style={styles.heroSuitRow}>
               <Text style={[styles.heroSuit, { color: '#e2e8f0' }]}>♠</Text>
               <Text style={[styles.heroSuit, { color: '#f87171' }]}>♥</Text>
