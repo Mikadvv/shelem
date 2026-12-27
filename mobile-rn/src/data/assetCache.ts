@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+﻿import { Platform } from 'react-native';
 import { APP_CONFIG } from '../config/env';
 import { ShelemNative } from '../native/ShelemNative';
 
@@ -108,7 +108,7 @@ async function fetchAssetManifest(): Promise<ManifestFile[]> {
 
 /**
  * Web variant: downloads the artwork pack into the browser Cache Storage
- * (`shelem-assets-v3`, the same cache the service worker reads) so the boot
+ * (`shelem-assets-v4`, the same cache the service worker reads) so the boot
  * screen can show real progress and later games open instantly.
  */
 async function downloadMissingAssetsWeb(opts: {
@@ -141,7 +141,7 @@ async function downloadMissingAssetsWeb(opts: {
 
   let cache: Awaited<ReturnType<typeof cacheStore.open>>;
   try {
-    cache = await cacheStore.open('shelem-assets-v3');
+    cache = await cacheStore.open('shelem-assets-v4');
   } catch {
     return empty;
   }
@@ -176,7 +176,7 @@ async function downloadMissingAssetsWeb(opts: {
       }
     }
   } catch {
-    // cache.keys/delete unavailable — pruning is best effort only
+    // cache.keys/delete unavailable â€” pruning is best effort only
   }
 
   const missing: ManifestFile[] = [];

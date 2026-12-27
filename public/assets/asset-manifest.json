@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "3d4fae066719a0df",
-  "generatedAt": "2026-12-26T19:34:10.872Z",
+  "id": "4fb12892c765cf3e",
+  "generatedAt": "2026-12-27T10:53:24.854Z",
   "base": "assets",
   "count": 154,
-  "totalBytes": 1969451,
+  "totalBytes": 1982913,
   "files": [
     {
       "p": "av-1.webp",
@@ -316,15 +316,15 @@
     },
     {
       "p": "ui-g/g-logo-ar.webp",
-      "s": 125256
+      "s": 130198
     },
     {
       "p": "ui-g/g-logo-en.webp",
-      "s": 132444
+      "s": 137188
     },
     {
       "p": "ui-g/g-logo.webp",
-      "s": 133464
+      "s": 137240
     },
     {
       "p": "ui-g/g-panel-clean.webp",
