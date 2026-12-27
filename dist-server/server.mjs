@@ -533,6 +533,59 @@ function chooseProAiCard(hand, trick, trumpSuit, seat, jokerMode = false, contex
   })[0];
 }
 
+// server/duelTestBot.ts
+var DUEL_BOT_ID_PREFIX = "bot_duel_";
+var DUEL_BOT_USER_ID = "bot_duel_tjoker";
+var DUEL_BOT_HANDLE = "@tjoker_testbot";
+var DUEL_BOT_NAME = "\u0628\u0627\u062A \u062A\u0633\u062A \u062A\u0648\u06A9\u0631";
+var DUEL_BOT_AVATAR = "/assets/brand/tjoker-player.webp";
+function isDuelTestBotEnabled() {
+  const flag = String(process.env.DUEL_TEST_BOT_ENABLED || "").trim().toLowerCase();
+  if (flag === "false" || flag === "0" || flag === "off") return false;
+  if (flag === "true" || flag === "1" || flag === "on") return true;
+  return process.env.NODE_ENV !== "production";
+}
+function isDuelBotUserId(userId) {
+  return typeof userId === "string" && userId.startsWith(DUEL_BOT_ID_PREFIX);
+}
+function nextDuelBotDelayMs(totalCards) {
+  const base = totalCards <= 13 ? 1150 : totalCards <= 26 ? 980 : totalCards <= 39 ? 880 : 820;
+  const jitter = Math.floor(Math.random() * 580);
+  const hesitate = Math.random() < 0.14 ? 550 : 0;
+  return base + jitter + hesitate;
+}
+var botTimers = /* @__PURE__ */ new Map();
+function clearDuelBotTimer(roomId) {
+  const existing = botTimers.get(roomId);
+  if (existing) {
+    clearTimeout(existing);
+    botTimers.delete(roomId);
+  }
+}
+function scheduleDuelBotStep(opts) {
+  clearDuelBotTimer(opts.roomId);
+  if (!isDuelTestBotEnabled()) return;
+  const room = opts.getRoom();
+  if (!room || room.phase !== "playing") return;
+  const bot = room.players.find((p) => isDuelBotUserId(p.userId));
+  if (!bot) return;
+  if (bot.progress >= room.sequence.length) return;
+  const delay = nextDuelBotDelayMs(room.sequence.length);
+  const expectedRound = room.round;
+  const timer = setTimeout(() => {
+    botTimers.delete(opts.roomId);
+    const active = opts.getRoom();
+    if (!active || active.phase !== "playing" || active.round !== expectedRound) return;
+    const activeBot = active.players.find((p) => isDuelBotUserId(p.userId));
+    if (!activeBot) return;
+    const nextCardId = active.sequence[activeBot.progress];
+    if (!nextCardId) return;
+    opts.onBotTap(nextCardId, expectedRound);
+  }, delay);
+  if (typeof timer.unref === "function") timer.unref();
+  botTimers.set(opts.roomId, timer);
+}
+
 // src/utils/shelemEngine.ts
 var SUIT_NAMES_FA = {
   hearts: "\u062F\u0644",
@@ -6647,8 +6700,79 @@ async function startServer() {
       active.phase = "playing";
       active.timer = void 0;
       broadcastDuel(active);
+      kickDuelBotIfPresent(active.id);
     }, 3e3);
     if (typeof room.timer.unref === "function") room.timer.unref();
+  };
+  const applyDuelTap = (room, player, cleanCardId, roundNum) => {
+    if (room.phase !== "playing" || Number(roundNum) !== room.round) {
+      return { accepted: false, roundWon: false };
+    }
+    const expectedId = room.sequence[player.progress];
+    if (!expectedId || cleanCardId !== expectedId) {
+      player.wrongTaps += 1;
+      broadcastDuel(room);
+      return { accepted: false, roundWon: false, expectedCardId: expectedId || null };
+    }
+    const now = Date.now();
+    player.progress += 1;
+    player.lastTapAt = now;
+    if (player.progress >= room.sequence.length) {
+      const pts = room.round;
+      player.score += pts;
+      room.roundWinnerId = player.userId;
+      room.roundHistory.push({
+        round: room.round,
+        points: pts,
+        winnerId: player.userId,
+        winnerName: player.displayName,
+        finishedAt: now,
+        durationMs: Math.max(0, now - room.roundStartsAt)
+      });
+      clearDuelTimer(room);
+      clearDuelBotTimer(room.id);
+      if (room.round >= DUEL_MAX_ROUNDS) {
+        room.phase = "finished";
+        room.rematchVotes = [];
+        const [p0, p1] = room.players;
+        if (p0 && p1) {
+          room.winnerId = p0.score > p1.score ? p0.userId : p1.score > p0.score ? p1.userId : null;
+        } else {
+          room.winnerId = player.userId;
+        }
+        broadcastDuel(room);
+      } else {
+        room.phase = "round_over";
+        const nextRound = room.round + 1;
+        const rid = room.id;
+        broadcastDuel(room);
+        room.timer = setTimeout(() => {
+          const active = duelRooms.get(rid);
+          if (!active || active.phase !== "round_over" || active.players.length < 2) return;
+          startDuelRoundCountdown(active, nextRound);
+        }, 3400);
+        if (typeof room.timer.unref === "function") room.timer.unref();
+      }
+      return { accepted: true, roundWon: true };
+    }
+    broadcastDuel(room);
+    return { accepted: true, roundWon: false };
+  };
+  const kickDuelBotIfPresent = (roomId) => {
+    scheduleDuelBotStep({
+      roomId,
+      getRoom: () => duelRooms.get(roomId),
+      onBotTap: (cardId, roundNum) => {
+        const active = duelRooms.get(roomId);
+        if (!active || active.phase !== "playing") return;
+        const bot = active.players.find((p) => isDuelBotUserId(p.userId));
+        if (!bot) return;
+        const result = applyDuelTap(active, bot, cardId, roundNum);
+        if (result.accepted && !result.roundWon && active.phase === "playing") {
+          kickDuelBotIfPresent(roomId);
+        }
+      }
+    });
   };
   const duelPrune = () => {
     const now = Date.now();
@@ -6656,6 +6780,7 @@ async function startServer() {
       const maxIdle = room.phase === "waiting" ? 5 * 6e4 : 20 * 6e4;
       if (now - room.updatedAt > maxIdle) {
         clearDuelTimer(room);
+        clearDuelBotTimer(id);
         for (const w of room.waiters.splice(0, room.waiters.length)) {
           clearTimeout(w.timer);
           try {
@@ -6831,61 +6956,39 @@ async function startServer() {
     }
     player.lastSeen = Date.now();
     const { cardId, round } = req.body || {};
-    const cleanCardId = String(cardId || "").trim();
-    if (room.phase !== "playing" || Number(round) !== room.round) {
-      res.json({ accepted: false, room: serializeDuelRoom(room) });
+    const result = applyDuelTap(room, player, String(cardId || "").trim(), Number(round));
+    res.json({
+      accepted: result.accepted,
+      roundWon: result.roundWon,
+      ...result.expectedCardId !== void 0 ? { expectedCardId: result.expectedCardId } : {},
+      room: serializeDuelRoom(room)
+    });
+  });
+  app.post("/api/duel/test-bot", requireAuth, (req, res) => {
+    if (!isDuelTestBotEnabled()) {
+      res.status(404).json({ error: "\u062D\u0627\u0644\u062A \u062A\u0633\u062A \u0628\u0627\u062A \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A." });
       return;
     }
-    const expectedId = room.sequence[player.progress];
-    if (!expectedId || cleanCardId !== expectedId) {
-      player.wrongTaps += 1;
-      broadcastDuel(room);
-      res.json({ accepted: false, expectedCardId: expectedId || null, room: serializeDuelRoom(room) });
-      return;
-    }
-    const now = Date.now();
-    player.progress += 1;
-    player.lastTapAt = now;
-    if (player.progress >= room.sequence.length) {
-      const pts = room.round;
-      player.score += pts;
-      room.roundWinnerId = player.userId;
-      room.roundHistory.push({
-        round: room.round,
-        points: pts,
-        winnerId: player.userId,
-        winnerName: player.displayName,
-        finishedAt: now,
-        durationMs: Math.max(0, now - room.roundStartsAt)
-      });
-      clearDuelTimer(room);
-      if (room.round >= DUEL_MAX_ROUNDS) {
-        room.phase = "finished";
-        room.rematchVotes = [];
-        const [p0, p1] = room.players;
-        if (p0 && p1) {
-          room.winnerId = p0.score > p1.score ? p0.userId : p1.score > p0.score ? p1.userId : null;
-        } else {
-          room.winnerId = player.userId;
-        }
-        broadcastDuel(room);
-      } else {
-        room.phase = "round_over";
-        const nextRound = room.round + 1;
-        const rid = room.id;
-        broadcastDuel(room);
-        room.timer = setTimeout(() => {
-          const active = duelRooms.get(rid);
-          if (!active || active.phase !== "round_over" || active.players.length < 2) return;
-          startDuelRoundCountdown(active, nextRound);
-        }, 3400);
-        if (typeof room.timer.unref === "function") room.timer.unref();
-      }
-      res.json({ accepted: true, roundWon: true, room: serializeDuelRoom(room) });
-      return;
-    }
-    broadcastDuel(room);
-    res.json({ accepted: true, roundWon: false, room: serializeDuelRoom(room) });
+    duelPrune();
+    const acc = req.authAccount;
+    const room = createDuelRoomInternal(acc, false);
+    room.players.push({
+      userId: DUEL_BOT_USER_ID,
+      handle: DUEL_BOT_HANDLE,
+      displayName: DUEL_BOT_NAME,
+      avatarUrl: DUEL_BOT_AVATAR,
+      level: 7,
+      isVip: true,
+      score: 0,
+      progress: 0,
+      wrongTaps: 0,
+      micOn: false,
+      lastTapAt: 0,
+      lastSeen: Date.now()
+    });
+    startDuelRoundCountdown(room, 1);
+    log.log("room", "duel_test_bot_started", { roomId: room.id, uid: acc.userId });
+    res.json({ room: serializeDuelRoom(room) });
   });
   app.post("/api/duel/rooms/:roomId/mic", requireAuth, (req, res) => {
     const room = duelRooms.get(String(req.params.roomId || ""));
@@ -6922,6 +7025,10 @@ async function startServer() {
     if (!room.rematchVotes.includes(acc.userId)) {
       room.rematchVotes.push(acc.userId);
     }
+    const botInRoom = room.players.find((p) => isDuelBotUserId(p.userId));
+    if (botInRoom && !room.rematchVotes.includes(botInRoom.userId)) {
+      room.rematchVotes.push(botInRoom.userId);
+    }
     if (room.rematchVotes.length >= 2) {
       room.rematchVotes = [];
       room.roundHistory = [];
@@ -6944,6 +7051,7 @@ async function startServer() {
       res.json({ ok: true });
       return;
     }
+    clearDuelBotTimer(room.id);
     const acc = req.authAccount;
     const idx = room.players.findIndex((p) => p.userId === acc.userId);
     if (idx === -1) {

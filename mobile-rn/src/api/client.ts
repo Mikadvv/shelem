@@ -1330,3 +1330,8 @@ export async function duelInviteFriend(
   });
 }
 
+// [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md)
+export async function duelStartTestBot(): Promise<{ room: DuelRoomView }> {
+  return apiRequest('/api/duel/test-bot', { method: 'POST' });
+}
+// [DUEL-TEST-BOT END]

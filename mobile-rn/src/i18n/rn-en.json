@@ -1033,5 +1033,8 @@
   "kduel_opponent": "Rival",
   "kduel_share_msg": "Challenge me in Tjoker Card Speed Duel! ⚡🃏\nRoom code: {a0}\n{a1}",
   "kduel_err_generic": "Could not reach duel server.",
-  "kduel_err_code": "Enter an invite code."
+  "kduel_err_code": "Enter an invite code.",
+  "kduel_btn_test_bot": "Test vs Bot",
+  "kduel_test_bot_note": "Temporary test mode to try all 4 rounds",
+  "kduel_bot_bio": "Temporary opponent for testing Card Speed Duel gameplay (removed before launch)."
 }

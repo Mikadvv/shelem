@@ -1,4 +1,4 @@
-﻿# Tjoker — Agent & Developer Handover
+# Tjoker — Agent & Developer Handover
 
 Last updated: 2026-12-19
 App display name: **شاه شلم لایو** (`com.shahshelem.live`)
@@ -183,3 +183,41 @@ npm run build:apk
 - Server matching: `/api/contacts/match` persists matched account ids (`contactUserIds`); `/api/friends/add` persists the server-side friend list used by the FRIENDS/CONTACTS rules.
 - Server data additions: `db.rooms`, `db.notifications` (stored in `.data/shelem-ledger.json`).
 - Note: the card-game play state itself is still client-side vs bots; the waiting room, seats, invites and the live WebRTC camera/voice room are real now.
+
+### Card Speed Duel — Test Bot Removal Checklist (Before Production Deploy) — 2026-12-27
+A temporary server-driven test bot was added so the 4-round **Card Speed Duel** mini-game can be tested solo without waiting for a second real player. **Remove it (or disable it) before production deployment** so all matches use real players only.
+
+1. **Immediate Runtime Kill-Switch (No Code Change Needed)**:
+   - Set environment variable `DUEL_TEST_BOT_ENABLED=false` (or simply run with `NODE_ENV=production` without setting `DUEL_TEST_BOT_ENABLED=true`).
+   - When disabled, `POST /api/duel/test-bot` returns `404` and no bot timers run.
+
+2. **Delete the Isolated Bot Module**:
+   - Delete `server/duelTestBot.ts`.
+
+3. **Remove Every Marked Code Block**:
+   Run `grep -rn "DUEL-TEST-BOT" server.ts mobile-rn/src/` and delete every block between `// [DUEL-TEST-BOT START]` and `// [DUEL-TEST-BOT END]`:
+   - `server.ts`:
+     - Lines ~15–26: Imports from `./server/duelTestBot.ts`
+     - Lines ~6833–6835 & ~6874–6876: `clearDuelBotTimer(...)` hooks inside `applyDuelTap` / `duelPrune`
+     - Lines ~6908–6925 & ~6933–6935: `kickDuelBotIfPresent(roomId)` helper and call on `countdown → playing`
+     - Lines ~7149–7176: `POST /api/duel/test-bot` endpoint
+     - Lines ~7216–7221: Bot rematch auto-vote in `/api/duel/rooms/:roomId/rematch`
+     - Lines ~7246–7248: `clearDuelBotTimer(roomId)` inside `/api/duel/rooms/:roomId/leave`
+   - `mobile-rn/src/api/client.ts`:
+     - `duelStartTestBot()` helper
+   - `mobile-rn/src/components/CardSpeedDuelGame.tsx`:
+     - `duelStartTestBot` import
+     - `handleStartTestBot()` callback
+     - `opp.userId.startsWith('bot_duel_')` short-circuit inside `handleInspectOpponent()`
+     - Lobby **"بازی تستی با بات"** button (`testBotWrap`) and its styles (`testBotWrap`, `testBotBtn`, `testBotBtnTxt`, `testBotNote`)
+
+4. **Remove Temporary i18n Keys** from `mobile-rn/src/i18n/rn-fa.json`, `rn-en.json`, `rn-ar.json`:
+   - `kduel_btn_test_bot`
+   - `kduel_test_bot_note`
+   - `kduel_bot_bio`
+
+5. **Production Backend Check (Keep Real Endpoints Intact)**:
+   - Keep `/api/duel/matchmake`, `/api/duel/create`, `/api/duel/join`, `/api/duel/rooms/:roomId`, `/api/duel/rooms/:roomId/wait`, `/api/duel/rooms/:roomId/tap`, `/api/duel/rooms/:roomId/mic`, `/api/duel/rooms/:roomId/rematch`, `/api/duel/rooms/:roomId/leave`, `/api/duel/rooms/:roomId/invite`.
+   - Note: Current duel room state lives in memory inside `server.ts`. For multi-instance scaling on the production backend, move duel rooms and matchmaking queue into Redis/PostgreSQL (or Go backend) with atomic round-win checks.
+   - Verify after removal: rebuild with `npm run build:all`, confirm `grep -rn "DUEL-TEST-BOT" server.ts mobile-rn/src/` returns nothing, confirm `POST /api/duel/test-bot` returns `404`, and confirm only real matchmaking / friend challenge buttons remain in the lobby.
+

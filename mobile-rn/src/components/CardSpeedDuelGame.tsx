@@ -19,6 +19,9 @@ import {
   duelMatchmake,
   duelRequestRematch,
   duelSetMic,
+  // [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md)
+  duelStartTestBot,
+  // [DUEL-TEST-BOT END]
   duelTapCard,
   duelWaitRoom,
   fetchPublicProfile,
@@ -28,7 +31,7 @@ import {
   type DuelSuit,
 } from '../api/client';
 import { APP_CONFIG } from '../config/env';
-import { getAbsoluteAssetUri } from '../data/tables';
+import { getAbsoluteAssetUri, uiAsset } from '../data/tables';
 import { useI18n } from '../i18n';
 import { SeatMediaSlot, stopSharedRawStream, useLiveSeatMedia } from '../media/LiveMediaBridge';
 import { ShelemNative, type ShareTarget } from '../native/ShelemNative';
@@ -303,6 +306,25 @@ export function CardSpeedDuelGame({
     }
   };
 
+  // [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md)
+  const handleStartTestBot = async () => {
+    if (user.isGuest) {
+      onRequestAuth?.();
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await duelStartTestBot();
+      applyRoom(res.room);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : t('kduel_err_generic'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // [DUEL-TEST-BOT END]
+
   const handleJoinByCode = async () => {
     if (user.isGuest) {
       onRequestAuth?.();
@@ -459,6 +481,23 @@ export function CardSpeedDuelGame({
 
   const handleInspectOpponent = async (opp: DuelPlayerState | undefined) => {
     if (!opp || !onInspectPlayer || inspectBusy) return;
+    // [DUEL-TEST-BOT START] Avoid 404 profile lookup for the temporary test bot
+    if (opp.userId.startsWith('bot_duel_')) {
+      onInspectPlayer({
+        id: opp.userId,
+        displayName: opp.displayName,
+        handle: opp.handle,
+        avatarUrl: opp.avatarUrl,
+        level: opp.level,
+        isVip: opp.isVip,
+        gamesPlayed: 0,
+        wins: 0,
+        shelemCount: 0,
+        bio: t('kduel_bot_bio'),
+      });
+      return;
+    }
+    // [DUEL-TEST-BOT END]
     setInspectBusy(true);
     try {
       const res = await fetchPublicProfile(opp.handle);
@@ -627,6 +666,20 @@ export function CardSpeedDuelGame({
                   style={styles.joinInput}
                 />
               </View>
+
+              {/* [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md) */}
+              <View style={styles.testBotWrap}>
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  disabled={busy}
+                  onPress={() => void handleStartTestBot()}
+                  style={styles.testBotBtn}
+                >
+                  <Text style={styles.testBotBtnTxt}>🤖 {t('kduel_btn_test_bot')}</Text>
+                </TouchableOpacity>
+                <Text style={styles.testBotNote}>{t('kduel_test_bot_note')}</Text>
+              </View>
+              {/* [DUEL-TEST-BOT END] */}
             </View>
           )}
 
@@ -660,7 +713,11 @@ export function CardSpeedDuelGame({
             style={styles.iconActionCircle}
             accessibilityLabel={t('kduel_share_btn')}
           >
-            <Text style={styles.iconActionGlyph}>↗</Text>
+            <Image
+              source={{ uri: uiAsset('/ui-miz/mz-ic-share-on.webp'), cache: 'force-cache' }}
+              style={styles.shareIconImg}
+              resizeMode="contain"
+            />
           </TouchableOpacity>
         </View>
 
@@ -681,9 +738,14 @@ export function CardSpeedDuelGame({
               <TouchableOpacity
                 activeOpacity={0.88}
                 onPress={openShareSheet}
-                style={[styles.primaryGoldBtn, { flex: 1 }]}
+                style={[styles.primaryGoldBtn, styles.shareBtnRow, { flex: 1 }]}
               >
-                <Text style={styles.primaryGoldBtnTxt}>↗ {t('kduel_share_btn')}</Text>
+                <Image
+                  source={{ uri: uiAsset('/ui-miz/mz-ic-share-on.webp'), cache: 'force-cache' }}
+                  style={styles.shareIconBtnImg}
+                  resizeMode="contain"
+                />
+                <Text style={styles.primaryGoldBtnTxt}>{t('kduel_share_btn')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 activeOpacity={0.88}
@@ -796,9 +858,14 @@ export function CardSpeedDuelGame({
               <TouchableOpacity
                 activeOpacity={0.88}
                 onPress={() => void handleShareTo(null)}
-                style={[styles.primaryGoldBtn, { flex: 1 }]}
+                style={[styles.primaryGoldBtn, styles.shareBtnRow, { flex: 1 }]}
               >
-                <Text style={styles.primaryGoldBtnTxt}>↗ {t('kduel_share_btn')}</Text>
+                <Image
+                  source={{ uri: uiAsset('/ui-miz/mz-ic-share-on.webp'), cache: 'force-cache' }}
+                  style={styles.shareIconBtnImg}
+                  resizeMode="contain"
+                />
+                <Text style={styles.primaryGoldBtnTxt}>{t('kduel_share_btn')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 activeOpacity={0.88}
@@ -1235,17 +1302,57 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(245, 216, 125, 0.16)',
+    backgroundColor: 'rgba(13, 39, 34, 0.92)',
     borderWidth: 1.4,
     borderColor: '#e0bf6a',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  iconActionGlyph: {
+  shareIconImg: {
+    width: 22,
+    height: 22,
+    borderRadius: 5,
+  },
+  shareIconBtnImg: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+  },
+  shareBtnRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  // [DUEL-TEST-BOT START] Remove before production deploy (see HANDOVER.md)
+  testBotWrap: {
+    marginTop: 6,
+    gap: 5,
+    alignItems: 'center',
+  },
+  testBotBtn: {
+    width: '100%',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderWidth: 1.3,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(251, 191, 36, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  testBotBtnTxt: {
     color: '#fde68a',
-    fontSize: 17,
-    fontWeight: '900',
+    fontSize: 13,
+    fontWeight: '800',
   },
+  testBotNote: {
+    color: 'rgba(253, 230, 138, 0.68)',
+    fontSize: 10.5,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  // [DUEL-TEST-BOT END]
   liveChip: {
     paddingHorizontal: 8,
     paddingVertical: 3,
