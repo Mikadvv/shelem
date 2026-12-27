@@ -357,8 +357,8 @@ export function MiniGamesScreen({
                         source={{ uri: game.icon, cache: 'force-cache' }}
                         style={
                           game.iconRatio >= 1
-                            ? { width: 68, height: Math.round(68 / game.iconRatio) }
-                            : { height: 68, width: Math.round(68 * game.iconRatio) }
+                            ? { width: 98, height: Math.round(98 / game.iconRatio) }
+                            : { height: 98, width: Math.round(98 * game.iconRatio) }
                         }
                         resizeMode="contain"
                       />
@@ -662,6 +662,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(212, 175, 55, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'visible',
+    shadowColor: '#f5d87d',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.6,
+    shadowRadius: 10,
+    elevation: 8,
   },
   iconFrameGold: {
     backgroundColor: 'rgba(20, 48, 36, 0.92)',
