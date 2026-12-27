@@ -512,8 +512,12 @@ export function MiniGamesScreen({
                   }}
                   style={styles.gameCard}
                 >
-                  <View style={styles.iconFrame}>
-                    <Text style={{ fontSize: 38 }}>🎯</Text>
+                  <View style={[styles.iconFrame, styles.iconFrameGold]}>
+                    <Image
+                      source={{ uri: uiAsset('/brand/tjoker-archer.webp'), cache: 'force-cache' }}
+                      style={{ width: 96, height: 82 }}
+                      resizeMode="contain"
+                    />
                   </View>
 
                   <View style={styles.cardInfo}>

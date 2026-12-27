@@ -4,6 +4,7 @@ import {
   Animated,
   Image,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -47,11 +48,34 @@ export interface PinWheelDuelGameProps {
 
 const TWO_PI = Math.PI * 2;
 const radToDeg = (rad: number): number => (rad * 180) / Math.PI;
+const normalizeAngle = (rad: number): number => {
+  const m = rad % TWO_PI;
+  return m < 0 ? m + TWO_PI : m;
+};
 
-// Distinct high-contrast colors for Player Seat 0 (Gold) vs Seat 1 (Cyan)
+// Shared SVG geometry constants matching server/pinWheelDuel.ts collision math:
+// RIM_R=136, BALL_R=6.5 => ballHalfRad = asin(6.5/136) ≈ 2.74°, minPinGapDeg = 5.8°
+const SVG_SIZE = 320;
+const SVG_C = 160;
+const SVG_RIM_R = 136;
+const SVG_HUB_R = 24;
+const SVG_BALL_R = 6.5;
+
+function wedgeSvgPath(cx: number, cy: number, r: number, centerAngle: number, halfAngle: number): string {
+  const a0 = centerAngle - halfAngle;
+  const a1 = centerAngle + halfAngle;
+  const x0 = cx + r * Math.cos(a0);
+  const y0 = cy + r * Math.sin(a0);
+  const x1 = cx + r * Math.cos(a1);
+  const y1 = cy + r * Math.sin(a1);
+  const largeArc = halfAngle * 2 > Math.PI ? 1 : 0;
+  return `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+}
+
+// High-contrast colors matching the reference wheel (Seat 0 = Orange, Seat 1 = Sky Blue)
 const SEAT_COLORS = [
-  { shaft: '#f59e0b', head: '#fef08a', border: '#b45309', glow: 'rgba(251, 191, 36, 0.7)' },
-  { shaft: '#06b6d4', head: '#cffafe', border: '#0e7490', glow: 'rgba(34, 211, 238, 0.7)' },
+  { shaft: '#f97316', head: '#f97316', border: '#ffedd5', glow: 'rgba(249, 115, 22, 0.7)' },
+  { shaft: '#0ea5e9', head: '#0ea5e9', border: '#e0f2fe', glow: 'rgba(14, 165, 233, 0.7)' },
 ] as const;
 
 export function PinWheelDuelGame({
@@ -80,6 +104,7 @@ export function PinWheelDuelGame({
   const [arenaSize, setArenaSize] = useState({ w: 360, h: 420 });
   const [inspectBusy, setInspectBusy] = useState(false);
   const [shooting, setShooting] = useState(false);
+  const [pendingPin, setPendingPin] = useState<{ angle: number; seat: 0 | 1 } | null>(null);
 
   const roomRef = useRef<PinWheelRoomView | null>(null);
   roomRef.current = room;
@@ -91,6 +116,7 @@ export function PinWheelDuelGame({
   const shootRecoilAnim = useRef(new Animated.Value(0)).current;
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const frozenAngleRef = useRef(0);
+  const liveWheelAngleRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -214,16 +240,20 @@ export function PinWheelDuelGame({
   useEffect(() => {
     if (!room) return;
     if (room.phase === 'countdown') {
+      setPendingPin(null);
       setWheelAngleRad(room.baseAngle);
       frozenAngleRef.current = room.baseAngle;
+      liveWheelAngleRef.current = room.baseAngle;
       setRotationsLeft(room.rotationLimit);
       return;
     }
     if (room.phase === 'round_over' || room.phase === 'finished') {
+      setPendingPin(null);
       if (room.lastCollisionAngle !== null) {
         const snap = Math.PI / 2 - room.lastCollisionAngle;
         setWheelAngleRad(snap);
         frozenAngleRef.current = snap;
+        liveWheelAngleRef.current = snap;
       } else {
         setWheelAngleRad(frozenAngleRef.current);
       }
@@ -239,6 +269,7 @@ export function PinWheelDuelGame({
       const elapsedSec = Math.max(0, (serverNow - r.roundStartsAt) / 1000);
       const nextAngle = r.baseAngle + r.speedRadPerSec * elapsedSec;
       frozenAngleRef.current = nextAngle;
+      liveWheelAngleRef.current = nextAngle;
       setWheelAngleRad(nextAngle);
 
       const oneTurnMs = (TWO_PI / Math.max(0.4, Math.abs(r.speedRadPerSec))) * 1000;
@@ -389,16 +420,25 @@ export function PinWheelDuelGame({
   const handleShoot = useCallback(() => {
     const r = roomRef.current;
     if (!r || r.phase !== 'playing' || r.turnUserId !== user.userId || shooting) return;
+
+    // Read exact live wheel angle at the instant of tap so the pin sticks
+    // EXACTLY where the archer's golden arrow tip points on the outer rim!
+    const exactLocalAngle = normalizeAngle(Math.PI / 2 - liveWheelAngleRef.current);
+    const meState = r.players.find((p) => p.userId === user.userId);
+    const seat: 0 | 1 = meState?.seat ?? 0;
+
     setShooting(true);
+    setPendingPin({ angle: exactLocalAngle, seat });
     triggerShootRecoil();
     try {
       (globalThis as { navigator?: { vibrate?: (ms: number) => void } }).navigator?.vibrate?.(18);
     } catch {
       // ignore
     }
-    void pinWheelShoot(r.id, r.round)
+    void pinWheelShoot(r.id, r.round, exactLocalAngle)
       .then((res) => {
         if (!mountedRef.current) return;
+        setPendingPin(null);
         applyRoom(res.room);
         if (res.outcome === 'hit_blade' || res.outcome === 'hit_pin') {
           triggerShake();
@@ -409,7 +449,9 @@ export function PinWheelDuelGame({
           }
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (mountedRef.current) setPendingPin(null);
+      })
       .finally(() => {
         if (mountedRef.current) setShooting(false);
       });
@@ -528,16 +570,19 @@ export function PinWheelDuelGame({
   const oppRemotePeer = opponent ? liveMedia.remotePeerByUserId.get(opponent.userId) : undefined;
   const oppAudioLevel = oppRemotePeer ? Number(liveMedia.audioLevels[oppRemotePeer.peerId] || 0) : 0;
 
-  // Responsive wheel geometry matched to exact angular physics
+  // Responsive wheel geometry matched to exact SVG box (320x320) & archer height
   const wheelGeom = useMemo(() => {
-    const minDim = Math.min(arenaSize.w - 28, arenaSize.h - 104);
-    const boxSize = Math.max(220, Math.min(316, minDim));
+    const archerH = Math.max(94, Math.min(124, Math.round(arenaSize.h * 0.255)));
+    const archerW = Math.round(archerH * (264 / 360));
+    const availH = arenaSize.h - archerH - 22;
+    const minDim = Math.min(arenaSize.w - 22, availH);
+    const boxSize = Math.max(200, Math.min(316, Math.round(minDim)));
+    const scale = boxSize / SVG_SIZE;
     const half = boxSize / 2;
-    const hubR = Math.round(boxSize * 0.21);
-    const bladeOuterR = Math.round(boxSize * 0.315);
-    const pinOuterR = Math.round(boxSize * 0.455);
-    const headSize = Math.max(11, Math.round(boxSize * 0.044));
-    return { boxSize, half, hubR, bladeOuterR, pinOuterR, headSize };
+    const rimR = SVG_RIM_R * scale;
+    const hubR = SVG_HUB_R * scale;
+    const ballR = SVG_BALL_R * scale;
+    return { boxSize, half, rimR, hubR, ballR, archerH, archerW, scale };
   }, [arenaSize.w, arenaSize.h]);
 
   /* ---------------- RENDER: LOBBY ---------------- */
@@ -561,14 +606,11 @@ export function PinWheelDuelGame({
 
         <ScrollView contentContainerStyle={styles.lobbyScroll} showsVerticalScrollIndicator={false}>
           <View style={styles.heroCard}>
-            {/* Decorative mini spinning wheel preview emblem */}
-            <View style={styles.heroWheelBadge}>
-              <View style={styles.heroWheelBladeA} />
-              <View style={styles.heroWheelBladeB} />
-              <View style={styles.heroWheelPinGold} />
-              <View style={styles.heroWheelPinCyan} />
-              <View style={styles.heroWheelCore} />
-            </View>
+            <Image
+              source={{ uri: uiAsset('/brand/tjoker-archer.webp'), cache: 'force-cache' }}
+              style={{ width: 112, height: 96, marginBottom: 2 }}
+              resizeMode="contain"
+            />
             <Text style={styles.heroTitle}>{t('kpin_title')}</Text>
             <Text style={styles.heroDesc}>{t('kpin_subtitle')}</Text>
 
@@ -1035,226 +1077,250 @@ export function PinWheelDuelGame({
         <TouchableOpacity
           activeOpacity={1}
           onPress={handleShoot}
-          style={styles.stageTapArea}
+          style={[styles.stageTapArea, { paddingBottom: 0 }]}
         >
-        <Animated.View
-          style={[
-            styles.wheelContainer,
-            {
-              width: wheelGeom.boxSize,
-              height: wheelGeom.boxSize,
-              transform: [{ translateX: shakeAnim }],
-            },
-          ]}
-        >
-          {/* Outer subtle target ring showing pin outer orbit */}
-          <View
-            pointerEvents="none"
+        <View style={styles.wheelStageCol}>
+          <Animated.View
             style={[
-              styles.orbitGuide,
+              styles.wheelContainer,
               {
-                width: wheelGeom.pinOuterR * 2,
-                height: wheelGeom.pinOuterR * 2,
-                borderRadius: wheelGeom.pinOuterR,
-                left: wheelGeom.half - wheelGeom.pinOuterR,
-                top: wheelGeom.half - wheelGeom.pinOuterR,
+                width: wheelGeom.boxSize,
+                height: wheelGeom.boxSize,
+                transform: [{ translateX: shakeAnim }],
               },
             ]}
-          />
-
-          {/* Spinning group: blades + stuck pins + hub rotate smoothly together */}
-          <View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              width: wheelGeom.boxSize,
-              height: wheelGeom.boxSize,
-              transform: [{ rotate: `${spinDeg}deg` }],
-            }}
           >
-            {/* Obstacle wedge blades (exact angular width matching server collision!) */}
-            {room.blades.map((blade, idx) => {
-              const bladeLen = wheelGeom.bladeOuterR - Math.round(wheelGeom.hubR * 0.55);
-              const chordH = Math.max(
-                12,
-                Math.round(2 * Math.sin(blade.halfAngle) * wheelGeom.bladeOuterR)
-              );
-              return (
-                <View
-                  key={`b_${idx}`}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    width: wheelGeom.boxSize,
-                    height: wheelGeom.boxSize,
-                    transform: [{ rotate: `${radToDeg(blade.angle)}deg` }],
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.bladeArm,
-                      {
-                        left: wheelGeom.half + Math.round(wheelGeom.hubR * 0.55),
-                        top: wheelGeom.half - chordH / 2,
-                        width: bladeLen,
-                        height: chordH,
-                        borderTopRightRadius: chordH * 0.42,
-                        borderBottomRightRadius: chordH * 0.42,
-                      },
-                    ]}
+            {Platform.OS === 'web' ? (
+              <svg
+                width={wheelGeom.boxSize}
+                height={wheelGeom.boxSize}
+                viewBox={`0 0 ${SVG_SIZE} ${SVG_SIZE}`}
+                style={{ display: 'block', pointerEvents: 'none' }}
+              >
+                <defs>
+                  {/* Diagonal stripe texture clearly distinguishing blocked wedges */}
+                  <pattern
+                    id="pinBlockedTex"
+                    width="10"
+                    height="10"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
                   >
-                    <View style={styles.bladeInnerGlow} />
-                  </View>
-                </View>
-              );
-            })}
+                    <rect width="10" height="10" fill="#14532d" />
+                    <line x1="0" y1="0" x2="0" y2="10" stroke="#166534" strokeWidth="4" />
+                    <line x1="5" y1="0" x2="5" y2="10" stroke="#22c55e" strokeWidth="0.9" strokeOpacity="0.28" />
+                  </pattern>
+                </defs>
 
-            {/* Stuck Player Pins (Seat 0 = Gold, Seat 1 = Cyan) */}
-            {room.pins.map((pin) => {
-              const c = SEAT_COLORS[pin.seat];
-              const startR = Math.round(wheelGeom.hubR * 0.85);
-              const shaftLen = wheelGeom.pinOuterR - startR;
-              return (
-                <View
-                  key={pin.id}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    width: wheelGeom.boxSize,
-                    height: wheelGeom.boxSize,
-                    transform: [{ rotate: `${radToDeg(pin.angle)}deg` }],
-                  }}
-                >
-                  <View
-                    style={{
-                      position: 'absolute',
-                      left: wheelGeom.half + startR,
-                      top: wheelGeom.half - 2.2,
-                      width: shaftLen,
-                      height: 4.4,
-                      borderRadius: 2,
-                      backgroundColor: c.shaft,
-                    }}
-                  />
-                  <View
-                    style={{
-                      position: 'absolute',
-                      left: wheelGeom.half + wheelGeom.pinOuterR - wheelGeom.headSize / 2,
-                      top: wheelGeom.half - wheelGeom.headSize / 2,
-                      width: wheelGeom.headSize,
-                      height: wheelGeom.headSize,
-                      borderRadius: wheelGeom.headSize / 2,
-                      backgroundColor: c.head,
-                      borderWidth: 2,
-                      borderColor: c.border,
-                    }}
-                  />
-                </View>
-              );
-            })}
+                {/* Open dark wheel field */}
+                <circle
+                  cx={SVG_C}
+                  cy={SVG_C}
+                  r={SVG_RIM_R}
+                  fill="#020c09"
+                />
 
-            {/* Impact flare on blade/pin collision */}
-            {room.lastCollisionAngle !== null && (room.phase === 'round_over' || room.phase === 'finished') ? (
+                {/* Rotating wheel group: sharp pie-slice wedges + thin pins with rim tail circles */}
+                <g transform={`rotate(${spinDeg.toFixed(3)} ${SVG_C} ${SVG_C})`}>
+                  {/* Sharp blocked wedges reaching ALL the way to the outer rim (zero rounded corners) */}
+                  {room.blades.map((blade, idx) => (
+                    <path
+                      key={`wedge_${idx}`}
+                      d={wedgeSvgPath(SVG_C, SVG_C, SVG_RIM_R, blade.angle, blade.halfAngle)}
+                      fill="url(#pinBlockedTex)"
+                      stroke="#22c55e"
+                      strokeWidth="1.2"
+                      strokeLinejoin="miter"
+                    />
+                  ))}
+
+                  {/* Stuck player pins: thin shaft from center hub to outer circumference + tail ball ON rim */}
+                  {room.pins.map((pin) => {
+                    const c = SEAT_COLORS[pin.seat];
+                    const tx = SVG_C + SVG_RIM_R * Math.cos(pin.angle);
+                    const ty = SVG_C + SVG_RIM_R * Math.sin(pin.angle);
+                    return (
+                      <g key={pin.id}>
+                        <line
+                          x1={SVG_C}
+                          y1={SVG_C}
+                          x2={tx}
+                          y2={ty}
+                          stroke={c.shaft}
+                          strokeWidth="2.3"
+                        />
+                        <circle
+                          cx={tx}
+                          cy={ty}
+                          r={SVG_BALL_R}
+                          fill={c.head}
+                          stroke={c.border}
+                          strokeWidth="1.4"
+                        />
+                      </g>
+                    );
+                  })}
+
+                  {/* Optimistic pending shot pin for zero-latency feel */}
+                  {pendingPin ? (
+                    (() => {
+                      const c = SEAT_COLORS[pendingPin.seat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(pendingPin.angle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(pendingPin.angle);
+                      return (
+                        <g opacity={0.9}>
+                          <line x1={SVG_C} y1={SVG_C} x2={tx} y2={ty} stroke={c.shaft} strokeWidth="2.3" />
+                          <circle cx={tx} cy={ty} r={SVG_BALL_R} fill={c.head} stroke={c.border} strokeWidth="1.4" />
+                        </g>
+                      );
+                    })()
+                  ) : null}
+
+                  {/* Losing colliding shot pin + crisp red impact ring */}
+                  {room.lastCollisionAngle !== null && (room.phase === 'round_over' || room.phase === 'finished') ? (
+                    (() => {
+                      const colSeat: 0 | 1 = room.lastCollisionSeat ?? 0;
+                      const c = SEAT_COLORS[colSeat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle);
+                      return (
+                        <g>
+                          <line
+                            x1={SVG_C}
+                            y1={SVG_C}
+                            x2={tx}
+                            y2={ty}
+                            stroke="#ef4444"
+                            strokeWidth="2.8"
+                          />
+                          <circle cx={tx} cy={ty} r={SVG_BALL_R + 1} fill={c.head} stroke="#ef4444" strokeWidth="2.5" />
+                          <circle cx={tx} cy={ty} r={16} fill="rgba(239,68,68,0.28)" stroke="#fef08a" strokeWidth="2.2" />
+                        </g>
+                      );
+                    })()
+                  ) : null}
+
+                  {/* Outer circumference ring drawn flush on top */}
+                  <circle
+                    cx={SVG_C}
+                    cy={SVG_C}
+                    r={SVG_RIM_R}
+                    fill="none"
+                    stroke="#22c55e"
+                    strokeWidth="2.4"
+                  />
+
+                  {/* Sleek center hub circle */}
+                  <circle
+                    cx={SVG_C}
+                    cy={SVG_C}
+                    r={SVG_HUB_R}
+                    fill="#14532d"
+                    stroke="#22c55e"
+                    strokeWidth="2"
+                  />
+                  {/* Subtle rotation tick on hub rim */}
+                  <line
+                    x1={SVG_C + SVG_HUB_R - 7}
+                    y1={SVG_C}
+                    x2={SVG_C + SVG_HUB_R}
+                    y2={SVG_C}
+                    stroke="#fde68a"
+                    strokeWidth="2.6"
+                  />
+                </g>
+              </svg>
+            ) : (
+              /* Fallback View wheel for native non-web builds */
               <View
+                pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  width: wheelGeom.boxSize,
-                  height: wheelGeom.boxSize,
-                  transform: [{ rotate: `${radToDeg(room.lastCollisionAngle)}deg` }],
+                  left: wheelGeom.half - wheelGeom.rimR,
+                  top: wheelGeom.half - wheelGeom.rimR,
+                  width: wheelGeom.rimR * 2,
+                  height: wheelGeom.rimR * 2,
+                  borderRadius: wheelGeom.rimR,
+                  backgroundColor: '#020c09',
+                  borderWidth: 2,
+                  borderColor: '#22c55e',
                 }}
-              >
-                <View
-                  style={[
-                    styles.collisionBurst,
-                    {
-                      left: wheelGeom.half + wheelGeom.bladeOuterR - 18,
-                      top: wheelGeom.half - 18,
-                    },
-                  ]}
-                />
-              </View>
-            ) : null}
+              />
+            )}
 
-            {/* Wheel center hub */}
+            {/* Non-rotating center readout inside hub */}
             <View
+              pointerEvents="none"
               style={[
-                styles.wheelHub,
+                styles.hubReadout,
                 {
                   width: wheelGeom.hubR * 2,
                   height: wheelGeom.hubR * 2,
-                  borderRadius: wheelGeom.hubR,
                   left: wheelGeom.half - wheelGeom.hubR,
                   top: wheelGeom.half - wheelGeom.hubR,
                 },
               ]}
             >
-              {/* Subtle radial spoke notch so spin speed/direction reads clearly */}
-              <View style={styles.hubTick} />
+              <Text style={styles.hubDirGlyph}>{room.speedRadPerSec >= 0 ? '↻' : '↺'}</Text>
+              <Text style={[styles.hubCountTxt, { fontSize: Math.max(13, Math.round(wheelGeom.hubR * 0.72)) }]}>
+                {formatDigits(room.pins.length)}
+              </Text>
             </View>
-          </View>
 
-          {/* Non-rotating center readout inside hub */}
+            {/* Exact 6 o'clock aim dot ON the outer rim right above the archer's arrow tip */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: wheelGeom.half - 4,
+                top: wheelGeom.half + wheelGeom.rimR - 4,
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: isMyTurn ? myColor.head : 'rgba(226,232,240,0.45)',
+                borderWidth: 1.5,
+                borderColor: '#ffffff',
+                opacity: room.phase === 'playing' ? 1 : 0.45,
+              }}
+            />
+          </Animated.View>
+
+          {/* Subtle vertical sightline connecting the rim 6 o'clock dot straight down to the arrow tip */}
           <View
             pointerEvents="none"
-            style={[
-              styles.hubReadout,
-              {
-                width: wheelGeom.hubR * 2,
-                height: wheelGeom.hubR * 2,
-                left: wheelGeom.half - wheelGeom.hubR,
-                top: wheelGeom.half - wheelGeom.hubR,
-              },
-            ]}
-          >
-            <Text style={styles.hubDirGlyph}>{room.speedRadPerSec >= 0 ? '↻' : '↺'}</Text>
-            <Text style={styles.hubCountTxt}>{formatDigits(room.pins.length)}</Text>
-          </View>
-        </Animated.View>
+            style={{
+              width: 2,
+              height: 10,
+              marginTop: -(wheelGeom.half - wheelGeom.rimR) + 4,
+              backgroundColor: isMyTurn ? myColor.head : 'rgba(226,232,240,0.3)',
+              borderRadius: 1,
+            }}
+          />
 
-        {/* Bottom Launch Arrow + Ready Pin */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.launcherWrap,
-            { transform: [{ translateY: shootRecoilAnim }] },
-          ]}
-        >
-          <View
+          {/* Tjoker Archer shoot character — arrow tip is symmetrically centered at EXACT 50.0% X! */}
+          <Animated.View
             style={[
-              styles.launchArrowHead,
-              { borderBottomColor: isMyTurn ? myColor.head : 'rgba(226,232,240,0.45)' },
-            ]}
-          />
-          <View
-            style={[
-              styles.readyPinShaft,
-              { backgroundColor: activeTurnSeatColor.shaft },
-            ]}
-          />
-          <View
-            style={[
-              styles.readyPinBall,
+              styles.archerTapWrap,
               {
-                backgroundColor: activeTurnSeatColor.head,
-                borderColor: activeTurnSeatColor.border,
+                opacity: isMyTurn || room.phase !== 'playing' ? 1 : 0.58,
+                transform: [{ translateY: shootRecoilAnim }],
               },
             ]}
-          />
-          <Text
-            style={[
-              styles.tapHintTxt,
-              isMyTurn ? { color: '#fef08a' } : { color: 'rgba(203, 213, 225, 0.5)' },
-            ]}
           >
-            {t('kpin_tap_to_shoot')}
-          </Text>
-        </Animated.View>
+            <TouchableOpacity
+              activeOpacity={0.88}
+              onPress={handleShoot}
+              style={{ alignItems: 'center' }}
+              accessibilityLabel={t('kpin_tap_to_shoot')}
+            >
+              <Image
+                source={{ uri: uiAsset('/brand/tjoker-archer-aim.webp'), cache: 'force-cache' }}
+                style={{ width: wheelGeom.archerW, height: wheelGeom.archerH }}
+                resizeMode="contain"
+              />
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
 
         {/* 3-2-1 Countdown Overlay */}
         {room.phase === 'countdown' ? (
@@ -2018,65 +2084,20 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#052b22',
+    backgroundColor: '#03110d',
     position: 'relative',
-    paddingBottom: 62,
+  },
+  wheelStageCol: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   wheelContainer: {
     position: 'relative',
   },
-  orbitGuide: {
-    position: 'absolute',
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(245, 216, 125, 0.18)',
-  },
-  bladeArm: {
-    position: 'absolute',
-    backgroundColor: '#dc2626',
-    borderWidth: 1.6,
-    borderColor: '#fca5a5',
+  archerTapWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#ef4444',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.75,
-    shadowRadius: 8,
-  },
-  bladeInnerGlow: {
-    width: '72%',
-    height: 2,
-    backgroundColor: 'rgba(254, 226, 226, 0.7)',
-    borderRadius: 1,
-  },
-  collisionBurst: {
-    position: 'absolute',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(239, 68, 68, 0.5)',
-    borderWidth: 3,
-    borderColor: '#fef08a',
-  },
-  wheelHub: {
-    position: 'absolute',
-    backgroundColor: '#093429',
-    borderWidth: 3.5,
-    borderColor: '#e8c45b',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.5,
-    shadowRadius: 12,
-  },
-  hubTick: {
-    position: 'absolute',
-    right: 6,
-    width: 10,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#fde68a',
+    marginTop: 2,
   },
   hubReadout: {
     position: 'absolute',
@@ -2084,49 +2105,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   hubDirGlyph: {
-    color: 'rgba(253, 230, 138, 0.72)',
-    fontSize: 16,
+    color: 'rgba(253, 230, 138, 0.85)',
+    fontSize: 12,
     fontWeight: '900',
-    marginBottom: -2,
+    marginBottom: -3,
   },
   hubCountTxt: {
     color: '#ffffff',
-    fontSize: 24,
+    fontSize: 18,
     fontWeight: '900',
-  },
-  launcherWrap: {
-    position: 'absolute',
-    bottom: 12,
-    alignItems: 'center',
-    gap: 2,
-  },
-  launchArrowHead: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 10,
-    borderRightWidth: 10,
-    borderBottomWidth: 13,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    marginBottom: 2,
-  },
-  readyPinShaft: {
-    width: 4,
-    height: 22,
-    borderRadius: 2,
-  },
-  readyPinBall: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 2,
-    marginTop: -2,
-  },
-  tapHintTxt: {
-    fontSize: 10.5,
-    fontWeight: '900',
-    marginTop: 4,
-    letterSpacing: 0.5,
   },
   phaseOverlay: {
     position: 'absolute',

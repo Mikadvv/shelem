@@ -1400,6 +1400,7 @@ export interface PinWheelRoomView {
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
   lastCollisionAngle: number | null;
+  lastCollisionSeat: 0 | 1 | null;
   winnerId: string | null;
   forfeitById: string | null;
   roundHistory: PinWheelRoundResult[];
@@ -1444,11 +1445,12 @@ export async function pinWheelWaitRoom(
 
 export async function pinWheelShoot(
   roomId: string,
-  round: number
+  round: number,
+  shotAngle?: number
 ): Promise<{ accepted: boolean; outcome: 'stuck' | 'hit_blade' | 'hit_pin' | 'ignored'; angle: number | null; room: PinWheelRoomView }> {
   return apiRequest(`/api/pinwheel/rooms/${encodeURIComponent(roomId)}/shoot`, {
     method: 'POST',
-    body: JSON.stringify({ round }),
+    body: JSON.stringify({ round, ...(typeof shotAngle === 'number' ? { shotAngle } : {}) }),
   });
 }
 

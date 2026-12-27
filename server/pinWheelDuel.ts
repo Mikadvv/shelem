@@ -78,6 +78,7 @@ export interface PinWheelRoomView {
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
   lastCollisionAngle: number | null;
+  lastCollisionSeat: 0 | 1 | null;
   winnerId: string | null;
   forfeitById: string | null;
   roundHistory: PinWheelRoundResult[];
@@ -117,6 +118,7 @@ interface PinWheelRoom {
   roundLoserId: string | null;
   roundEndReason: PinWheelEndReason;
   lastCollisionAngle: number | null;
+  lastCollisionSeat: 0 | 1 | null;
   winnerId: string | null;
   forfeitById: string | null;
   roundHistory: PinWheelRoundResult[];
@@ -184,15 +186,16 @@ interface RoundConfig {
 }
 
 function getRoundConfig(round: number): RoundConfig {
+  // Matches rendered SVG wheel geometry: RIM_R=136, BALL_R=6.5 => halfRad=2.74°, full gap=5.48°
   switch (round) {
     case 1:
-      return { speedRadPerSec: 1.25, bladeCount: 3, bladeHalfDeg: 9.0, minPinGapDeg: 13.0, pinBodyHalfDeg: 3.0 };
+      return { speedRadPerSec: 1.15, bladeCount: 3, bladeHalfDeg: 10.0, minPinGapDeg: 5.8, pinBodyHalfDeg: 2.85 };
     case 2:
-      return { speedRadPerSec: -1.62, bladeCount: 4, bladeHalfDeg: 10.5, minPinGapDeg: 12.8, pinBodyHalfDeg: 3.2 };
+      return { speedRadPerSec: -1.48, bladeCount: 4, bladeHalfDeg: 11.0, minPinGapDeg: 5.8, pinBodyHalfDeg: 2.85 };
     case 3:
-      return { speedRadPerSec: 2.02, bladeCount: 5, bladeHalfDeg: 11.5, minPinGapDeg: 12.4, pinBodyHalfDeg: 3.2 };
+      return { speedRadPerSec: 1.82, bladeCount: 5, bladeHalfDeg: 12.0, minPinGapDeg: 5.8, pinBodyHalfDeg: 2.85 };
     default:
-      return { speedRadPerSec: -2.42, bladeCount: 6, bladeHalfDeg: 12.5, minPinGapDeg: 12.0, pinBodyHalfDeg: 3.4 };
+      return { speedRadPerSec: -2.18, bladeCount: 6, bladeHalfDeg: 13.0, minPinGapDeg: 5.8, pinBodyHalfDeg: 2.85 };
   }
 }
 
@@ -314,6 +317,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     roundLoserId: room.roundLoserId,
     roundEndReason: room.roundEndReason,
     lastCollisionAngle: room.lastCollisionAngle,
+    lastCollisionSeat: room.lastCollisionSeat,
     winnerId: room.winnerId,
     forfeitById: room.forfeitById,
     roundHistory: room.roundHistory,
@@ -405,6 +409,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       roundLoserId: null,
       roundEndReason: null,
       lastCollisionAngle: null,
+      lastCollisionSeat: null,
       winnerId: null,
       forfeitById: null,
       roundHistory: [],
@@ -441,6 +446,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     room.roundLoserId = loser.userId;
     room.roundEndReason = reason;
     room.lastCollisionAngle = collisionAngle;
+    room.lastCollisionSeat = collisionAngle !== null ? loser.seat : null;
     room.turnUserId = null;
 
     room.roundHistory.push({
@@ -510,7 +516,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
   const applyShot = (
     room: PinWheelRoom,
     player: PinWheelPlayerState,
-    roundNum: number
+    roundNum: number,
+    clientShotAngle?: number | null
   ): {
     accepted: boolean;
     outcome: 'stuck' | 'hit_blade' | 'hit_pin' | 'ignored';
@@ -525,13 +532,24 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     }
 
     const now = Date.now();
-    if (now > room.turnDeadlineAt + 250) {
+    if (now > room.turnDeadlineAt + 350) {
       finishRound(room, player, 'timeout', null);
       return { accepted: false, outcome: 'ignored', angle: null };
     }
 
-    const wheelAngle = getWheelAngleAt(room, now);
-    const localAngle = normalizeAngle(LAUNCH_ANGLE - wheelAngle);
+    // Use client tap angle when within realistic network-latency window so pins land
+    // EXACTLY where the archer's arrow tip pointed at the instant of tap!
+    const serverWheelAngle = getWheelAngleAt(room, now);
+    const serverLocalAngle = normalizeAngle(LAUNCH_ANGLE - serverWheelAngle);
+    let localAngle = serverLocalAngle;
+    if (typeof clientShotAngle === 'number' && Number.isFinite(clientShotAngle)) {
+      const normalizedClient = normalizeAngle(clientShotAngle);
+      const maxDriftRad = Math.abs(room.speedRadPerSec) * 0.95 + 0.14;
+      if (angularDist(normalizedClient, serverLocalAngle) <= maxDriftRad) {
+        localAngle = normalizedClient;
+      }
+    }
+
     const collision = checkCollision(room, localAngle);
 
     if (collision) {
@@ -651,6 +669,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     room.roundLoserId = null;
     room.roundEndReason = null;
     room.lastCollisionAngle = null;
+    room.lastCollisionSeat = null;
     room.phase = 'countdown';
     room.roundStartsAt = Date.now() + COUNTDOWN_MS;
     // Alternate who shoots first each round for fairness
@@ -858,8 +877,13 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       res.status(403).json({ error: 'دسترسی مجاز نیست.' });
       return;
     }
-    const { round } = (req.body || {}) as { round?: number };
-    const result = applyShot(room, player, Number(round || 0));
+    const { round, shotAngle } = (req.body || {}) as { round?: number; shotAngle?: number };
+    const result = applyShot(
+      room,
+      player,
+      Number(round || 0),
+      typeof shotAngle === 'number' && Number.isFinite(shotAngle) ? shotAngle : null
+    );
     res.json({
       accepted: result.accepted,
       outcome: result.outcome,
@@ -961,8 +985,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
         fromUserId: acc.userId,
         fromName: acc.displayName || acc.handle,
         roomId: `pinwheel:${room.id}`,
-        roomTitle: 'دوئل چرخ میله‌ای',
-        message: `${acc.displayName || acc.handle} شما را به دوئل چرخ میله‌ای دعوت کرد! (کد: ${room.inviteCode})`,
+        roomTitle: 'توکر تیرانداز',
+        message: `${acc.displayName || acc.handle} شما را به توکر تیرانداز دعوت کرد! (کد: ${room.inviteCode})`,
       });
     }
     res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
