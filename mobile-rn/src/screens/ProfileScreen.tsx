@@ -539,7 +539,7 @@ export function ProfileScreen({
       {/* Edit Profile Modal (same as the web "settings & edit profile" sheet) */}
       <Modal visible={editOpen} transparent animationType="fade" onRequestClose={() => setEditOpen(false)}>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+          <View testID="kb-lift" style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('kav_edit_title')}</Text>
 
             {/* Avatar row: pick a preset or upload + crop a custom photo */}

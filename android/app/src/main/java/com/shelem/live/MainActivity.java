@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +16,8 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.GeolocationPermissions;
@@ -46,6 +49,10 @@ public class MainActivity extends Activity {
     };
 
     private WebView webView;
+    private View rootContainer;
+    private ViewTreeObserver.OnGlobalLayoutListener kbLayoutListener;
+    private int lastReportedKbCss = -1;
+    private int baselineVisibleBottom = 0;
     private ValueCallback<Uri[]> pendingFileCallback;
     private PermissionRequest pendingWebPermission;
 
@@ -63,12 +70,51 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#051c17"));
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootContainer = root;
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#051c17"));
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+
+        kbLayoutListener = () -> {
+            if (rootContainer == null || webView == null) return;
+            int kbPx = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsets insets = rootContainer.getRootWindowInsets();
+                if (insets != null) {
+                    int imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                    int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                    kbPx = Math.max(0, imeBottom - navBottom);
+                }
+            }
+            if (kbPx == 0) {
+                Rect r = new Rect();
+                rootContainer.getWindowVisibleDisplayFrame(r);
+                if (r.bottom > baselineVisibleBottom) {
+                    baselineVisibleBottom = r.bottom;
+                }
+                int diff = baselineVisibleBottom - r.bottom;
+                int screenH = rootContainer.getRootView().getHeight();
+                if (screenH > 0 && diff > Math.round(screenH * 0.14f)) {
+                    kbPx = diff;
+                }
+            }
+            float density = getResources().getDisplayMetrics().density;
+            int kbCss = density > 0f ? Math.round(kbPx / density) : 0;
+            if (kbCss != lastReportedKbCss) {
+                lastReportedKbCss = kbCss;
+                webView.post(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "window.__onNativeKeyboardHeight && window.__onNativeKeyboardHeight(" + kbCss + ");",
+                                null);
+                    }
+                });
+            }
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(kbLayoutListener);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -264,6 +310,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (rootContainer != null && kbLayoutListener != null) {
+            rootContainer.getViewTreeObserver().removeOnGlobalLayoutListener(kbLayoutListener);
+            kbLayoutListener = null;
+        }
         if (webView != null) {
             webView.destroy();
         }

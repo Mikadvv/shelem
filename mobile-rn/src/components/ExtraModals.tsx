@@ -119,7 +119,7 @@ export function UserProfileModal({
   };
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.profileCardWrap}>
+        <View testID="kb-lift" style={styles.profileCardWrap}>
           <ImageBackground source={{
           uri: uiAsset('/ui-p/pf-bg.webp'),
           cache: 'force-cache'
@@ -479,7 +479,7 @@ export function CheatReportModal({
   };
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.sheetCard}>
+        <View testID="kb-lift" style={styles.sheetCard}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>{t("k1tmen0u")}</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.8}>

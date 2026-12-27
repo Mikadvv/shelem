@@ -1106,5 +1106,10 @@
   "kpin_opponent": "Rival",
   "kpin_vs": "VS",
   "kpin_err_generic": "Could not reach game server.",
-  "kpin_err_code": "Enter an invite code."
+  "kpin_err_code": "Enter an invite code.",
+  "k_khayyam_poet": "Omar Khayyám · Rubáiyát",
+  "k_khayyam_fitzgerald": "Translated by Edward FitzGerald · No. {a0}",
+  "k_khayyam_next": "Next Rubai",
+  "k_khayyam_close": "Close",
+  "k_khayyam_tap_hint": "Tap to read full quatrain"
 }

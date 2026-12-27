@@ -25,6 +25,7 @@ import {
 } from './server/duelTestBot.ts';
 // [DUEL-TEST-BOT END]
 import { registerPinWheelRoutes } from './server/pinWheelDuel.ts';
+import { KHAYYAM_RUBAIYAT, pickRandomKhayyam } from './server/khayyamRubaiyat.ts';
 import {
   calculateShelemHandScore,
   dealShelemHands,
@@ -1317,6 +1318,26 @@ async function startServer() {
       app: OWNER_CONFIG.app,
       wheelPrizes: OWNER_CONFIG.wheelPrizes,
       dailyStreakCoins: OWNER_CONFIG.dailyStreakCoins,
+    });
+  });
+
+  // Server-served Omar Khayyam Rubaiyat (Persian, Edward FitzGerald English, Classical Arabic)
+  app.get('/api/khayyam/random', (req: Request, res: Response) => {
+    const rawExclude = Number(req.query.exclude);
+    const excludeId = Number.isFinite(rawExclude) && rawExclude > 0 ? Math.floor(rawExclude) : undefined;
+    const rubai = pickRandomKhayyam(excludeId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      rubai,
+      count: KHAYYAM_RUBAIYAT.length,
+    });
+  });
+
+  app.get('/api/khayyam/list', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      count: KHAYYAM_RUBAIYAT.length,
+      items: KHAYYAM_RUBAIYAT,
     });
   });
 

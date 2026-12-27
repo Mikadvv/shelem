@@ -1867,7 +1867,7 @@ export function WaitingRoomScreen({
         </View>}
 
       {/* Bottom mz-bar.png Tray (.chattray — matching Web lines 3975-4034) */}
-      <View style={[styles.chatTray, {
+      <View testID="kb-lift" style={[styles.chatTray, {
       left: frameLeft,
       right: undefined,
       width: W,
@@ -1997,7 +1997,7 @@ export function WaitingRoomScreen({
       <Modal visible={inviteSeat !== null} transparent animationType="fade" onRequestClose={() => setInviteSeat(null)}>
         <View style={styles.modalBackdrop}>
           <ScrollView contentContainerStyle={styles.modalScrollCenter} showsVerticalScrollIndicator={false}>
-            <View style={styles.modalCard}>
+            <View testID="kb-lift" style={styles.modalCard}>
               <View style={styles.modalHeader}>
                 <TouchableOpacity onPress={() => setInviteSeat(null)} style={styles.modalCloseBox} accessibilityLabel={t("kzh0hg0")}>
                   <Text style={styles.modalCloseX}>✕</Text>

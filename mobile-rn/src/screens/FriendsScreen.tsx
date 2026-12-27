@@ -270,7 +270,7 @@ export function FriendsScreen({
                 </View>
               </View>} />}
 
-        <View style={styles.chatBar}>
+        <View testID="kb-lift" style={styles.chatBar}>
           <TouchableOpacity style={[styles.sendBtn, sending && {
           opacity: 0.6
         }]} disabled={sending} onPress={() => void handleSend()}>

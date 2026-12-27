@@ -1106,5 +1106,10 @@
   "kpin_opponent": "حریف",
   "kpin_vs": "در برابر",
   "kpin_err_generic": "خطا در ارتباط با سرور بازی.",
-  "kpin_err_code": "کد دعوت را وارد کنید."
+  "kpin_err_code": "کد دعوت را وارد کنید.",
+  "k_khayyam_poet": "حکیم عمر خیام نیشابوری",
+  "k_khayyam_fitzgerald": "ترجمه ادوارد فیتزجرالد · شماره {a0}",
+  "k_khayyam_next": "رباعی بعدی",
+  "k_khayyam_close": "بستن",
+  "k_khayyam_tap_hint": "برای خواندن رباعی کامل لمس کنید"
 }

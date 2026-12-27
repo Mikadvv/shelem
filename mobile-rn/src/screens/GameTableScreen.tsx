@@ -2964,7 +2964,7 @@ export function GameTableScreen({
           </View>
 
           {/* ---------------- BOTTOM mz-bar.png TRAY (EXACT WEB HIT ZONES) ---------------- */}
-          <View style={{
+          <View testID="kb-lift" style={{
           position: 'absolute',
           zIndex: 50,
           left: 0,

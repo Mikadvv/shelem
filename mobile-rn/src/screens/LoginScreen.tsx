@@ -519,7 +519,7 @@ export function LoginScreen({
       {/* Account Login / Registration Modal matching web .hsheet .hcard */}
       <Modal visible={authModalOpen} transparent animationType="fade" onRequestClose={() => setAuthModalOpen(false)}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.modalBackdrop}
         >
           <ScrollView
@@ -527,7 +527,7 @@ export function LoginScreen({
             showsVerticalScrollIndicator={false}
             {...({ keyboardShouldPersistTaps: 'handled' } as Record<string, unknown>)}
           >
-            <View style={styles.modalCard}>
+            <View testID="kb-lift" style={styles.modalCard}>
               <View style={[styles.modalHeader, { flexDirection: lang === 'en' ? 'row-reverse' : 'row' }]}>
                 <TouchableOpacity onPress={() => setAuthModalOpen(false)} style={styles.closeBtn} activeOpacity={0.8}>
                   <Text style={styles.closeBtnText}>✕</Text>

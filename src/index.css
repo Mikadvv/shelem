@@ -28,6 +28,20 @@
   font-style: normal;
   font-display: swap;
 }
+@font-face {
+  font-family: KhayyamNastaliq;
+  src: url("/assets/fonts/NotoNastaliqUrdu-Regular.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: KhayyamSerif;
+  src: url("/assets/fonts/NotoSerif-Italic.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: italic;
+  font-display: swap;
+}
 
 :root {
   --stage: 2.1674;
@@ -107,11 +121,13 @@
 html,
 body {
   height: 100%;
+  width: 100%;
   margin: 0;
+  overflow: hidden;
   font-family: var(--font-sans);
   background: radial-gradient(circle at 50% 25%, #072224 0%, #020c11 65%, #00070c 100%);
   color: var(--tx-1);
-  overscroll-behavior-y: contain;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 

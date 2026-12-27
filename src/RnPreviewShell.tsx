@@ -3,6 +3,7 @@ import App from './App.tsx';
 import RnApp from '../mobile-rn/App';
 import { BootSyncScreen } from '../mobile-rn/src/components/BootSyncScreen';
 import { useBootSnapshot } from '../mobile-rn/src/bootStatus';
+import { installKeyboardOverlay } from './utils/keyboardOverlay';
 
 type PreviewMode = 'rn' | 'web';
 
@@ -62,6 +63,15 @@ export function RnPreviewShell() {
   const movedRef = useRef(false);
   /** True once the user has dragged the button somewhere themselves. */
   const userPlacedRef = useRef(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const [lockedShellH, setLockedShellH] = useState<number | null>(null);
+
+  useEffect(() => {
+    return installKeyboardOverlay({
+      getShellElement: () => shellRef.current,
+      onViewportLockChange: (h) => setLockedShellH(h),
+    });
+  }, []);
 
   // Keep the floating button inside the viewport: on resize / rotate / fullscreen
   // enter-exit (the desktop viewport can shrink or grow a lot) re-dock it to the
@@ -171,8 +181,12 @@ export function RnPreviewShell() {
 
   return (
     <div
-      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#020b09]"
-      style={{ fontFamily: 'Vazirmatn, system-ui, -apple-system, sans-serif' }}
+      ref={shellRef}
+      className="fixed top-0 left-0 right-0 w-full overflow-hidden bg-[#020b09]"
+      style={{
+        height: lockedShellH ? `${lockedShellH}px` : '100dvh',
+        fontFamily: 'Vazirmatn, system-ui, -apple-system, sans-serif',
+      }}
     >
       {mode === 'web' ? (
         <div className="relative h-full w-full overflow-hidden">

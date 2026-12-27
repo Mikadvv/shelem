@@ -787,7 +787,7 @@ export function TablesScreen({
       {/* Join by Invite Code Modal matching web */}
       <Modal visible={joinOpen} transparent animationType="fade" onRequestClose={() => setJoinOpen(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View testID="kb-lift" style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <TouchableOpacity onPress={() => setJoinOpen(false)} style={styles.modalCloseBox} accessibilityLabel={t("kzh0hg0")}>
                 <Text style={styles.modalCloseX}>✕</Text>

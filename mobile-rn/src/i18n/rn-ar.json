@@ -1106,5 +1106,10 @@
   "kpin_opponent": "الخصم",
   "kpin_vs": "ضد",
   "kpin_err_generic": "تعذر الاتصال بخادم اللعبة.",
-  "kpin_err_code": "أدخل رمز الدعوة."
+  "kpin_err_code": "أدخل رمز الدعوة.",
+  "k_khayyam_poet": "عمر الخيّام النيسابوري",
+  "k_khayyam_fitzgerald": "ترجمة إدوارد فيتزجيرالد · رقم {a0}",
+  "k_khayyam_next": "الرباعية التالية",
+  "k_khayyam_close": "إغلاق",
+  "k_khayyam_tap_hint": "المس لقراءة الرباعية كاملة"
 }

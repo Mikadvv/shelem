@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "be70b3d03c25c59a",
-  "generatedAt": "2026-12-27T16:57:00.101Z",
+  "id": "e68763bafe19a8ad",
+  "generatedAt": "2026-12-27T23:38:56.433Z",
   "base": "assets",
-  "count": 160,
-  "totalBytes": 2162281,
+  "count": 161,
+  "totalBytes": 2175947,
   "files": [
     {
       "p": "av-1.webp",
@@ -21,6 +21,10 @@
     {
       "p": "av-me.webp",
       "s": 15900
+    },
+    {
+      "p": "brand/khayyam-frame.webp",
+      "s": 13666
     },
     {
       "p": "brand/tjoker-coin.webp",

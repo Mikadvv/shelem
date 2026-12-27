@@ -41,6 +41,19 @@ export interface AppConfigResponse {
 export async function fetchAppConfig(): Promise<AppConfigResponse> {
   return apiRequest('/api/app/config', { method: 'GET' }, 12000);
 }
+
+export interface KhayyamRubai {
+  id: number;
+  fitzNumber: number;
+  fa: [string, string, string, string];
+  en: [string, string, string, string];
+  ar: [string, string, string, string];
+}
+
+export async function fetchRandomKhayyam(excludeId?: number): Promise<{ rubai: KhayyamRubai; count: number }> {
+  const qs = typeof excludeId === 'number' && excludeId > 0 ? `?exclude=${encodeURIComponent(String(excludeId))}` : '';
+  return apiRequest(`/api/khayyam/random${qs}`, { method: 'GET', cache: 'no-store' }, 8000);
+}
 export function setAuthToken(token: string | null): void {
   authToken = token;
   // Persist so the user stays logged in after an app restart (SharedPreferences on Android).

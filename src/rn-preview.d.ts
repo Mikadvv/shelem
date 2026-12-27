@@ -90,6 +90,7 @@ declare module 'react-native' {
     style?: StyleProp<ViewStyle>;
     pointerEvents?: 'auto' | 'none' | 'box-none' | 'box-only';
     onLayout?: (event: LayoutChangeEvent) => void;
+    testID?: string;
   }>;
 
   export const SafeAreaView: ComponentType<{
