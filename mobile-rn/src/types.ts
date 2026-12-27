@@ -367,4 +367,5 @@ export type AppRoute =
   | 'MARKET'
   | 'REWARDS'
   | 'FRIENDS'
-  | 'PROFILE';
+  | 'PROFILE'
+  | 'MINIGAMES';

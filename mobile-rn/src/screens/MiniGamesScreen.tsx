@@ -1,0 +1,887 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { uiAsset } from '../data/tables';
+import { ShelemNative } from '../native/ShelemNative';
+import { useI18n } from '../i18n';
+import { toFa } from '../theme';
+import { TwoPieceHeaderFrame } from '../components/TwoPieceHeaderFrame';
+import { JokerJumpMiniGame } from '../components/BootSyncScreen';
+import { FLAPPY_BEST_SCORE_KEY, FlappyTjokerMiniGame } from '../components/FlappyTjokerMiniGame';
+import type { UserAccount } from '../types';
+
+const JUMP_BEST_SCORE_KEY = 'shelem_joker_jump_best';
+
+type MiniCategory = 'solo' | 'duo';
+type ActiveMiniGameId = 'jump' | 'flappy' | null;
+
+interface MiniGamesScreenProps {
+  user: UserAccount;
+  onOpenWallet: () => void;
+  onOpenSettings?: () => void;
+  onBack: () => void;
+}
+
+/**
+ * Mini Games Hub styled to match TablesScreen pixel-for-pixel:
+ * - TwoPieceHeaderFrame (back, gear, title, coin/Tjoker balance chips)
+ * - s-ground.webp fixed royal backdrop
+ * - s-tog.webp top toggle switched to "یک‌نفره" (Solo) and "دونفره" (2-Player)
+ */
+export function MiniGamesScreen({
+  user,
+  onOpenWallet,
+  onOpenSettings,
+  onBack,
+}: MiniGamesScreenProps) {
+  const { t, formatDigits } = useI18n();
+  const win = useWindowDimensions();
+  const [boxWidth, setBoxWidth] = useState(0);
+  const rawW = boxWidth > 40 ? boxWidth : win.width > 40 ? win.width : 390;
+  const W = Math.min(rawW, 460);
+
+  const [category, setCategory] = useState<MiniCategory>('solo');
+  const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(null);
+  const [jumpBest, setJumpBest] = useState(0);
+  const [flappyBest, setFlappyBest] = useState(0);
+
+  const refreshRecords = useCallback(() => {
+    void ShelemNative.getPref(JUMP_BEST_SCORE_KEY).then((val) => {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) setJumpBest(Math.floor(n));
+    }).catch(() => {});
+    void ShelemNative.getPref(FLAPPY_BEST_SCORE_KEY).then((val) => {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) setFlappyBest(Math.floor(n));
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshRecords();
+  }, [refreshRecords]);
+
+  // Exact geometry constants matching TablesScreen.tsx
+  const hdrH = W * 0.175;
+  const hdrBtnSize = W * 0.086;
+  const walletW = W * 0.355;
+  const chipH = walletW * (43 / 222);
+  const controlsH = W * 0.23;
+  const togLeft = W * 0.12434;
+  const togTop = W * 0.072;
+  const togW = W * 0.75529;
+  const togH = W * 0.10185;
+  const rowW = W * 0.88;
+  const groundH = W * (1800 / 756);
+
+  const soloGames = [
+    {
+      id: 'jump' as const,
+      title: t('kmg_jump_title'),
+      desc: t('kmg_jump_desc'),
+      icon: uiAsset('/brand/tjoker-player.webp'),
+      iconRatio: 128 / 151,
+      best: jumpBest,
+      badge: t('kmg_badge_solo'),
+      accent: 'emerald' as const,
+      isNew: false,
+    },
+    {
+      id: 'flappy' as const,
+      title: t('kmg_flappy_title'),
+      desc: t('kmg_flappy_desc'),
+      icon: uiAsset('/brand/tjoker-flappy.webp'),
+      iconRatio: 220 / 168,
+      best: flappyBest,
+      badge: t('kmg_badge_solo'),
+      accent: 'gold' as const,
+      isNew: true,
+    },
+  ];
+
+  const duoPreviewGames = [
+    {
+      id: 'duel',
+      title: t('kmg_duo_duel_title'),
+      desc: t('kmg_duo_duel_desc'),
+      icon: '⚡',
+    },
+    {
+      id: 'memory',
+      title: t('kmg_duo_mem_title'),
+      desc: t('kmg_duo_mem_desc'),
+      icon: '🃏',
+    },
+  ];
+
+  return (
+    <View
+      style={styles.root}
+      onLayout={(e) => {
+        const nextW = e.nativeEvent.layout.width;
+        if (nextW > 40 && Math.abs(nextW - boxWidth) > 0.5) setBoxWidth(nextW);
+      }}
+    >
+      {/* Header matching TablesScreen (TwoPieceHeaderFrame) */}
+      <View style={styles.hdrOuter}>
+        <TwoPieceHeaderFrame width={W} height={hdrH} zIndex={12}>
+          <View
+            style={[
+              styles.hdrLeft,
+              {
+                position: 'absolute',
+                left: W * 0.03,
+                top: (hdrH - hdrBtnSize) / 2,
+                gap: W * 0.02,
+              },
+            ]}
+          >
+            <TouchableOpacity
+              onPress={onBack}
+              activeOpacity={0.85}
+              style={{ width: hdrBtnSize, height: hdrBtnSize }}
+              accessibilityLabel={t('k1tcjp8k')}
+            >
+              <Image
+                source={{ uri: uiAsset('/ui-miz/mz-ic-back.webp'), cache: 'force-cache' }}
+                style={styles.full}
+                resizeMode="contain"
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => onOpenSettings?.()}
+              activeOpacity={0.85}
+              style={{ width: hdrBtnSize, height: hdrBtnSize }}
+              accessibilityLabel={t('k16elgzz')}
+            >
+              <Image
+                source={{ uri: uiAsset('/ui-miz/mz-ic-gear.webp'), cache: 'force-cache' }}
+                style={styles.full}
+                resizeMode="contain"
+              />
+            </TouchableOpacity>
+          </View>
+
+          <View
+            pointerEvents="none"
+            style={[
+              styles.hdrTitleWrap,
+              {
+                position: 'absolute',
+                left: W * 0.34,
+                right: user.isGuest ? W * 0.06 : W * 0.39,
+                top: 0,
+                height: hdrH,
+              },
+            ]}
+          >
+            <Text style={[styles.hdrTitle, { fontSize: W * 0.042 }]} numberOfLines={1}>
+              {t('kmg_screen_title')}
+            </Text>
+          </View>
+
+          {!user.isGuest ? (
+            <View
+              style={[
+                styles.hdrWallet,
+                {
+                  position: 'absolute',
+                  right: W * 0.03,
+                  top: 0,
+                  height: hdrH,
+                  width: walletW,
+                  gap: W * 0.011,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                onPress={onOpenWallet}
+                activeOpacity={0.85}
+                style={{ width: walletW, height: chipH }}
+                accessibilityLabel={t('k1kg3rvo')}
+              >
+                <Image
+                  source={{ uri: uiAsset('/ui-s/s-chip-gold.webp'), cache: 'force-cache' }}
+                  style={styles.full}
+                  resizeMode="stretch"
+                />
+                <View style={styles.chipTextWrap}>
+                  <Text style={[styles.chipCoinText, { fontSize: W * 0.0265 }]} numberOfLines={1}>
+                    {toFa(Math.round(user.coins).toLocaleString('en-US'))}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={onOpenWallet}
+                activeOpacity={0.85}
+                style={{ width: walletW, height: chipH }}
+                accessibilityLabel={t('k1kg3h2e')}
+              >
+                <Image
+                  source={{ uri: uiAsset('/ui-s/s-chip-teal.webp'), cache: 'force-cache' }}
+                  style={styles.full}
+                  resizeMode="stretch"
+                />
+                <View style={styles.chipTextWrap}>
+                  <Text style={[styles.chipUsdtText, { fontSize: W * 0.0265 }]} numberOfLines={1}>
+                    {toFa(user.usdt.toFixed(2))}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </TwoPieceHeaderFrame>
+      </View>
+
+      {/* Body with exact same fixed s-ground.webp backdrop */}
+      <View style={styles.rail}>
+        <View style={styles.railBgClip} pointerEvents="none">
+          <Image
+            source={{ uri: uiAsset('/ui-s/s-ground.webp'), cache: 'force-cache' }}
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: -W * 0.155,
+              width: W,
+              height: groundH,
+            }}
+            resizeMode="cover"
+          />
+        </View>
+
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={{
+            width: W,
+            alignSelf: 'center',
+            alignItems: 'center',
+            paddingBottom: W * 0.09,
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Top Toggle Bar: یک‌نفره (Right) / دونفره (Left) over s-tog.webp */}
+          <View style={{ width: W, height: controlsH, position: 'relative' }}>
+            <View
+              style={{
+                position: 'absolute',
+                left: togLeft,
+                top: togTop,
+                width: togW,
+                height: togH,
+              }}
+            >
+              <Image
+                source={{ uri: uiAsset('/ui-s/s-tog.webp'), cache: 'force-cache' }}
+                style={styles.full}
+                resizeMode="stretch"
+              />
+
+              {/* Left Side: دونفره */}
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => setCategory('duo')}
+                style={styles.togLeftHit}
+              >
+                <View style={styles.togLeftLabelBox}>
+                  <Text
+                    style={[
+                      styles.togText,
+                      { fontSize: W * 0.037 },
+                      category === 'duo' ? styles.togTextOn : styles.togTextOff,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {t('kmg_tab_duo')}
+                  </Text>
+                </View>
+                {category === 'duo' ? (
+                  <View style={[styles.togUnderline, styles.togUnderlineLeft]} />
+                ) : null}
+              </TouchableOpacity>
+
+              {/* Right Side: یک‌نفره */}
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => setCategory('solo')}
+                style={styles.togRightHit}
+              >
+                <View style={styles.togRightLabelBox}>
+                  <Text
+                    style={[
+                      styles.togText,
+                      { fontSize: W * 0.037 },
+                      category === 'solo' ? styles.togTextOn : styles.togTextOff,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {t('kmg_tab_solo')}
+                  </Text>
+                </View>
+                {category === 'solo' ? (
+                  <View style={[styles.togUnderline, styles.togUnderlineRight]} />
+                ) : null}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Game List */}
+          <View style={{ width: rowW, gap: 14 }}>
+            {category === 'solo' ? (
+              <>
+                {soloGames.map((game) => (
+                  <TouchableOpacity
+                    key={game.id}
+                    activeOpacity={0.9}
+                    onPress={() => setActiveGame(game.id)}
+                    style={[
+                      styles.gameCard,
+                      game.accent === 'gold' && styles.gameCardGold,
+                    ]}
+                  >
+                    {/* Right-side icon medallion */}
+                    <View
+                      style={[
+                        styles.iconFrame,
+                        game.accent === 'gold' && styles.iconFrameGold,
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: game.icon, cache: 'force-cache' }}
+                        style={
+                          game.iconRatio >= 1
+                            ? { width: 68, height: Math.round(68 / game.iconRatio) }
+                            : { height: 68, width: Math.round(68 * game.iconRatio) }
+                        }
+                        resizeMode="contain"
+                      />
+                    </View>
+
+                    {/* Center info */}
+                    <View style={styles.cardInfo}>
+                      <View style={styles.titleRow}>
+                        {game.isNew ? (
+                          <View style={styles.newTag}>
+                            <Text style={styles.newTagTxt}>{t('kmg_badge_new')}</Text>
+                          </View>
+                        ) : null}
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {game.title}
+                        </Text>
+                      </View>
+                      <Text style={styles.cardDesc} numberOfLines={2}>
+                        {game.desc}
+                      </Text>
+                      <View style={styles.metaRow}>
+                        <View style={styles.recordChip}>
+                          <Text style={styles.recordChipTxt}>
+                            {game.best > 0
+                              ? t('kmg_best_label', { a0: formatDigits(game.best) })
+                              : t('kmg_no_best')}
+                          </Text>
+                        </View>
+                        <Text style={styles.soloBadgeTxt}>{game.badge}</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.playBtn,
+                          game.accent === 'gold' && styles.playBtnGold,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.playBtnTxt,
+                            game.accent === 'gold' && styles.playBtnTxtGold,
+                          ]}
+                        >
+                          {t('kmg_play_btn')}
+                        </Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+
+                <View style={styles.footerHintBox}>
+                  <Text style={styles.footerHintTxt}>{t('kmg_footer_hint')}</Text>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.duoEmptyBanner}>
+                  <Text style={styles.duoEmptyEmoji}>🎮</Text>
+                  <Text style={styles.duoEmptyTitle}>{t('kmg_duo_empty_title')}</Text>
+                  <Text style={styles.duoEmptyDesc}>{t('kmg_duo_empty_desc')}</Text>
+                </View>
+
+                {duoPreviewGames.map((game) => (
+                  <View key={game.id} style={styles.duoPreviewCard}>
+                    <View style={styles.duoIconBox}>
+                      <Text style={styles.duoIconEmoji}>{game.icon}</Text>
+                    </View>
+                    <View style={styles.cardInfo}>
+                      <View style={styles.titleRow}>
+                        <View style={styles.soonTag}>
+                          <Text style={styles.soonTagTxt}>{t('kmg_badge_soon')}</Text>
+                        </View>
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {game.title}
+                        </Text>
+                      </View>
+                      <Text style={styles.cardDesc} numberOfLines={2}>
+                        {game.desc}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </>
+            )}
+          </View>
+        </ScrollView>
+      </View>
+
+      {/* Active Mini-Game Modal: Jump */}
+      <Modal
+        visible={activeGame === 'jump'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setActiveGame(null);
+          refreshRecords();
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{t('kmg_jump_title')}</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setActiveGame(null);
+                  refreshRecords();
+                }}
+                style={styles.closeBtn}
+                accessibilityLabel={t('kzh0hg0')}
+              >
+                <Text style={styles.closeTxt}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <JokerJumpMiniGame />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Active Mini-Game Modal: Flappy Tjoker */}
+      <Modal
+        visible={activeGame === 'flappy'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setActiveGame(null);
+          refreshRecords();
+        }}
+      >
+        <View style={styles.flappyBackdrop}>
+          <View style={styles.flappyFrame}>
+            <FlappyTjokerMiniGame
+              onClose={() => {
+                setActiveGame(null);
+                refreshRecords();
+              }}
+              onBestUpdated={(best) => setFlappyBest(best)}
+            />
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#0a1b2a',
+    overflow: 'hidden',
+  },
+  full: {
+    width: '100%',
+    height: '100%',
+  },
+  hdrOuter: {
+    width: '100%',
+    alignItems: 'center',
+    zIndex: 14,
+  },
+  hdrLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  hdrTitleWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hdrTitle: {
+    fontWeight: '800',
+    color: '#f8e5b0',
+    textShadowColor: 'rgba(0, 0, 0, 0.85)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 5,
+  },
+  hdrWallet: {
+    flexDirection: 'column',
+    justifyContent: 'center',
+  },
+  chipTextWrap: {
+    position: 'absolute',
+    left: '19%',
+    right: '21%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipCoinText: {
+    fontWeight: '800',
+    color: '#f5e9c2',
+    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  chipUsdtText: {
+    fontWeight: '800',
+    color: '#e2f5ec',
+    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  rail: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#0a1b2a',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  railBgClip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  scroll: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  togLeftHit: {
+    position: 'absolute',
+    left: 0,
+    width: '49.5%',
+    top: 0,
+    bottom: 0,
+  },
+  togRightHit: {
+    position: 'absolute',
+    left: '51.5%',
+    right: 0,
+    top: 0,
+    bottom: 0,
+  },
+  togLeftLabelBox: {
+    position: 'absolute',
+    left: '38%',
+    width: '56%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togRightLabelBox: {
+    position: 'absolute',
+    left: '31%',
+    width: '60%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togText: {
+    fontWeight: '800',
+    textShadowColor: 'rgba(0, 0, 0, 0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  togTextOn: {
+    color: '#fffdf3',
+  },
+  togTextOff: {
+    color: '#d9cfb3',
+    opacity: 0.62,
+  },
+  togUnderline: {
+    position: 'absolute',
+    bottom: '12%',
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#fff1b8',
+  },
+  togUnderlineLeft: {
+    left: '40%',
+    right: '8%',
+  },
+  togUnderlineRight: {
+    left: '33%',
+    right: '12%',
+  },
+  gameCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(6, 46, 36, 0.94)',
+    borderWidth: 1.8,
+    borderColor: '#d4af37',
+  },
+  gameCardGold: {
+    backgroundColor: 'rgba(10, 52, 39, 0.95)',
+    borderColor: '#f5d87d',
+  },
+  iconFrame: {
+    width: 82,
+    height: 82,
+    borderRadius: 16,
+    backgroundColor: 'rgba(3, 22, 17, 0.85)',
+    borderWidth: 1.6,
+    borderColor: 'rgba(212, 175, 55, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconFrameGold: {
+    backgroundColor: 'rgba(20, 48, 36, 0.92)',
+    borderColor: '#fde68a',
+  },
+  cardInfo: {
+    flex: 1,
+    alignItems: 'flex-end',
+    gap: 5,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  cardTitle: {
+    color: '#ffe9ab',
+    fontSize: 16,
+    fontWeight: '900',
+    textAlign: 'right',
+  },
+  newTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    backgroundColor: '#f59e0b',
+  },
+  newTagTxt: {
+    color: '#201102',
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  soonTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148, 163, 184, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(226, 232, 240, 0.35)',
+  },
+  soonTagTxt: {
+    color: '#e2e8f0',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  cardDesc: {
+    color: '#d8ebe2',
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 17,
+    textAlign: 'right',
+  },
+  metaRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 1,
+  },
+  recordChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(4, 22, 17, 0.8)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.4)',
+  },
+  recordChipTxt: {
+    color: '#fde68a',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  soloBadgeTxt: {
+    color: '#86efac',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  playBtn: {
+    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: '#136b54',
+    borderWidth: 1.2,
+    borderColor: '#5eead4',
+    alignSelf: 'flex-start',
+  },
+  playBtnGold: {
+    backgroundColor: '#e5bd52',
+    borderColor: '#fef08a',
+  },
+  playBtnTxt: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  playBtnTxtGold: {
+    color: '#221303',
+  },
+  footerHintBox: {
+    marginTop: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: 'rgba(5, 28, 22, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.28)',
+    alignItems: 'center',
+  },
+  footerHintTxt: {
+    color: '#c4dbd1',
+    fontSize: 11.5,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  duoEmptyBanner: {
+    padding: 18,
+    borderRadius: 18,
+    backgroundColor: 'rgba(6, 36, 29, 0.92)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(212, 175, 55, 0.5)',
+    alignItems: 'center',
+    gap: 6,
+  },
+  duoEmptyEmoji: {
+    fontSize: 30,
+  },
+  duoEmptyTitle: {
+    color: '#f8e3a1',
+    fontSize: 14.5,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  duoEmptyDesc: {
+    color: '#cfe3da',
+    fontSize: 11.5,
+    lineHeight: 18,
+    textAlign: 'center',
+    fontWeight: '600',
+  },
+  duoPreviewCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(7, 30, 26, 0.78)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(212, 175, 55, 0.3)',
+    opacity: 0.85,
+  },
+  duoIconBox: {
+    width: 60,
+    height: 60,
+    borderRadius: 14,
+    backgroundColor: 'rgba(3, 18, 15, 0.85)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(212, 175, 55, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  duoIconEmoji: {
+    fontSize: 26,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 430,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: '#d2b47c',
+    backgroundColor: '#07241d',
+    padding: 10,
+    gap: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
+    paddingTop: 2,
+  },
+  modalTitle: {
+    color: '#f5d87d',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245, 216, 125, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.45)',
+  },
+  closeTxt: {
+    color: '#f5d87d',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  flappyBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 10, 8, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  flappyFrame: {
+    width: '100%',
+    maxWidth: 436,
+    height: '100%',
+    maxHeight: 740,
+  },
+});
+
+export default MiniGamesScreen;

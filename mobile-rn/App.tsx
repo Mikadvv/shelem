@@ -17,6 +17,7 @@ import { LeaguesScreen } from './src/screens/LeaguesScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MarketScreen } from './src/screens/MarketScreen';
+import { MiniGamesScreen } from './src/screens/MiniGamesScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { RewardsScreen } from './src/screens/RewardsScreen';
 import { TablesScreen } from './src/screens/TablesScreen';
@@ -640,7 +641,7 @@ export default function App() {
           setPracticeJoker(joker);
           setGameMode('practice');
           setRoute('GAME');
-        }} onOpenFriends={() => setRoute('FRIENDS')} onOpenMarket={() => setRoute('MARKET')} onOpenRewards={() => setRoute('REWARDS')} onOpenWheel={() => setWheelOpen(true)} onOpenDaily={() => setDailyOpen(true)} onOpenMiniGame={() => setMiniGameOpen(true)} onOpenPractice={() => setPracticeOpen(true)} onRefreshAccount={refreshWallet} onJoinPrivateCode={handleJoinCode} onRequestAuth={() => setRoute('LOGIN')} />}
+        }} onOpenFriends={() => setRoute('FRIENDS')} onOpenMarket={() => setRoute('MARKET')} onOpenRewards={() => setRoute('REWARDS')} onOpenWheel={() => setWheelOpen(true)} onOpenDaily={() => setDailyOpen(true)} onOpenMiniGame={() => setRoute('MINIGAMES')} onOpenPractice={() => setPracticeOpen(true)} onRefreshAccount={refreshWallet} onJoinPrivateCode={handleJoinCode} onRequestAuth={() => setRoute('LOGIN')} />}
 
               {route === 'LEAGUES' && <LeaguesScreen user={user} onOpenTables={() => setRoute('TABLES')} onWalletUpdated={applyWalletUpdate} />}
 
@@ -658,6 +659,8 @@ export default function App() {
             </RoyalShell>}
 
           {route === 'TABLES' && <TablesScreen user={user} onEnterTier={handleEnterTier} onJoinCode={handleJoinCode} onStartPractice={() => setPracticeOpen(true)} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onWalletUpdated={applyWalletUpdate} onRequestAuth={() => setRoute('LOGIN')} onBack={() => setRoute('LOBBY')} />}
+
+          {route === 'MINIGAMES' && <MiniGamesScreen user={user} onOpenWallet={() => openWallet('exchange')} onOpenSettings={() => setSettingsOpen(true)} onBack={() => setRoute('LOBBY')} />}
 
           {route === 'WAITING_ROOM' && activeRoom && <WaitingRoomScreen room={activeRoom} user={user} tier={activeTier} friends={friends} onRoomUpdated={setActiveRoom} onMatchStarted={rid => {
         void handleLiveMatchStarted(rid);

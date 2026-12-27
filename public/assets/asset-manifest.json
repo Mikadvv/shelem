@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "dae56c61633980bc",
-  "generatedAt": "2026-12-27T14:02:55.678Z",
+  "id": "be70b3d03c25c59a",
+  "generatedAt": "2026-12-27T16:57:00.101Z",
   "base": "assets",
-  "count": 159,
-  "totalBytes": 2151773,
+  "count": 160,
+  "totalBytes": 2162281,
   "files": [
     {
       "p": "av-1.webp",
@@ -25,6 +25,10 @@
     {
       "p": "brand/tjoker-coin.webp",
       "s": 9460
+    },
+    {
+      "p": "brand/tjoker-flappy.webp",
+      "s": 10508
     },
     {
       "p": "brand/tjoker-player.webp",
