@@ -922,6 +922,15 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
             >
               <Text style={styles.retryBtnTxt}>{t('kflappy_retry')}</Text>
             </TouchableOpacity>
+            {onClose ? (
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={onClose}
+                style={styles.closeBtn}
+              >
+                <Text style={styles.closeBtnTxt}>{t('kwr_leave_btn') || 'خروج'}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -1345,6 +1354,21 @@ const styles = StyleSheet.create({
     color: '#221303',
     fontSize: 14.5,
     fontWeight: '900',
+  },
+  closeBtn: {
+    width: '100%',
+    marginTop: 2,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.5)',
+    alignItems: 'center',
+  },
+  closeBtnTxt: {
+    color: '#f5d87d',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
 });
 

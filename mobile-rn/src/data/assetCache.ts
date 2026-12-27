@@ -1,4 +1,4 @@
-﻿import { Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { APP_CONFIG } from '../config/env';
 import { ShelemNative } from '../native/ShelemNative';
 
@@ -27,7 +27,8 @@ export function normalizeAssetKey(rel: string): string {
 }
 
 export function getRemoteAssetUri(rel: string): string {
-  return `${APP_CONFIG.API_BASE_URL}/assets/${normalizeAssetKey(rel)}`;
+  const key = normalizeAssetKey(rel);
+  return `${APP_CONFIG.API_BASE_URL}/assets/${key}?v=5`;
 }
 
 export function getCachedAssetUri(rel: string): string | null {
@@ -141,7 +142,7 @@ async function downloadMissingAssetsWeb(opts: {
 
   let cache: Awaited<ReturnType<typeof cacheStore.open>>;
   try {
-    cache = await cacheStore.open('shelem-assets-v4');
+    cache = await cacheStore.open('shelem-assets-v5');
   } catch {
     return empty;
   }
