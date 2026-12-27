@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Image,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -19,11 +19,28 @@ const PLAYER_W = 54;
 const PLAYER_RATIO = 168 / 220;
 const PLAYER_H = Math.round(PLAYER_W * PLAYER_RATIO);
 const PILLAR_W = 62;
-const GRAVITY = 880;       // px/s^2 downward pull when released
-const HOLD_ACCEL = 1920;   // px/s^2 upward lift while holding
-const MAX_UP_SPEED = -275; // px/s
-const MAX_DOWN_SPEED = 320;// px/s
-const TAP_IMPULSE = -210;  // crisp boost on quick tap
+
+// Snappy hybrid Tap + Hold-to-Glide physics:
+// Every tap immediately cancels downward fall with a crisp upward jump (~76px arc),
+// making recovery from near the bottom effortless with a single tap, while holding
+// sustains a smooth, controlled climb.
+const GRAVITY = 780;        // px/s^2 downward pull when released
+const FLAP_VY = -345;       // px/s immediate jump velocity on every tap
+const HOLD_ACCEL = 1520;    // px/s^2 smooth upward acceleration while holding
+const MAX_UP_SPEED = -285;  // px/s steady climb cap while holding
+const MAX_DOWN_SPEED = 315; // px/s gentle terminal fall speed
+
+const SPARK_COUNT = 6;
+const SPARK_DEFS = [
+  { symbol: '✦', color: '#fde68a', size: 12 },
+  { symbol: '•', color: '#6ee7b7', size: 13 },
+  { symbol: '✦', color: '#fef08a', size: 10 },
+  { symbol: '♠', color: '#d1fae5', size: 11 },
+  { symbol: '♦', color: '#fde68a', size: 10 },
+  { symbol: '•', color: '#facc15', size: 11 },
+];
+
+type AnimVal = InstanceType<typeof Animated.Value>;
 
 type SuitSymbol = '♠' | '♥' | '♦' | '♣';
 
@@ -38,6 +55,7 @@ interface Pillar {
   botCardSuit: SuitSymbol;
   botCardRank: string;
   variant: 'crown' | 'joker';
+  xAnim: AnimVal;
 }
 
 interface Collectible {
@@ -46,17 +64,19 @@ interface Collectible {
   y: number;
   kind: 'coin' | 'tjoker' | 'spade';
   collected: boolean;
+  xAnim: AnimVal;
 }
 
-interface Sparkle {
-  id: number;
-  x: number;
-  y: number;
+interface SparkSlot {
+  active: boolean;
   life: number;
   maxLife: number;
-  symbol: string;
-  color: string;
-  size: number;
+  x: number;
+  y: number;
+  vy: number;
+  xAnim: AnimVal;
+  yAnim: AnimVal;
+  opAnim: AnimVal;
 }
 
 const SUITS: SuitSymbol[] = ['♠', '♥', '♦', '♣'];
@@ -79,8 +99,11 @@ export interface FlappyTjokerMiniGameProps {
 
 /**
  * Playable royal-themed Flappy Tjoker mini-game ("پرواز توکر"):
- * Hold anywhere to glide upward, release to descend, weave through ornate
- * playing-card pillars, and collect coins & Tjoker emblems.
+ * Tap for a crisp flap or hold anywhere to glide smoothly upward, release to
+ * descend, weave through ornate playing-card pillars, and collect coins.
+ *
+ * Uses Animated.Value transforms driven directly inside requestAnimationFrame
+ * so moving sprites stay GPU-composited with almost zero React re-renders.
  */
 export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMiniGameProps) {
   const { t, formatDigits } = useI18n();
@@ -94,20 +117,58 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
   const [coins, setCoins] = useState(0);
   const [bestScore, setBestScore] = useState(0);
   const [isNewBest, setIsNewBest] = useState(false);
-  const [holding, setHolding] = useState(false);
+  const [popupLabel, setPopupLabel] = useState('+2');
 
-  const [playerY, setPlayerY] = useState(210);
-  const [playerVy, setPlayerVy] = useState(0);
+  // State only changes when pillars/collectibles spawn, expire, or get collected
+  // (~1-2 times/sec instead of 60 times/sec).
   const [pillars, setPillars] = useState<Pillar[]>([]);
   const [collectibles, setCollectibles] = useState<Collectible[]>([]);
-  const [sparkles, setSparkles] = useState<Sparkle[]>([]);
+
+  // GPU-composited Animated.Values updated synchronously in rAF
+  const playerYAnim = useRef(new Animated.Value(210)).current;
+  const tiltAnim = useRef(new Animated.Value(0)).current;
+  const flapScaleYAnim = useRef(new Animated.Value(1)).current;
+  const popupXAnim = useRef(new Animated.Value(-100)).current;
+  const popupYAnim = useRef(new Animated.Value(-100)).current;
+  const popupOpAnim = useRef(new Animated.Value(0)).current;
+
+  const sparkSlotsRef = useRef<SparkSlot[]>(
+    SPARK_DEFS.map(() => ({
+      active: false,
+      life: 0,
+      maxLife: 0.42,
+      x: -60,
+      y: -60,
+      vy: 0,
+      xAnim: new Animated.Value(-60),
+      yAnim: new Animated.Value(-60),
+      opAnim: new Animated.Value(0),
+    })),
+  );
+  const sparkCursorRef = useRef(0);
+  const popupLifeRef = useRef(0);
+  const popupBaseYRef = useRef(0);
+
+  const tiltInterpolate = useMemo(
+    () =>
+      tiltAnim.interpolate({
+        inputRange: [-30, 32],
+        outputRange: ['-30deg', '32deg'],
+      }),
+    [tiltAnim],
+  );
 
   const holdingRef = useRef(false);
+  const activePointersRef = useRef<Set<number | string>>(new Set());
+  const startedRef = useRef(false);
+  const gameOverRef = useRef(false);
+  const gameOverAtRef = useRef(0);
   const playerYRef = useRef(210);
   const playerVyRef = useRef(0);
+  const flapPopRef = useRef(0);
+  const smoothTiltRef = useRef(0);
   const pillarsRef = useRef<Pillar[]>([]);
   const collectiblesRef = useRef<Collectible[]>([]);
-  const sparklesRef = useRef<Sparkle[]>([]);
   const nextIdRef = useRef(1);
   const spawnDistRef = useRef(0);
   const scoreRef = useRef(0);
@@ -117,85 +178,188 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
   const flapPhaseRef = useRef(0);
   const arenaWRef = useRef(arenaW);
   const arenaHRef = useRef(arenaH);
+  const onBestUpdatedRef = useRef(onBestUpdated);
+
   arenaWRef.current = arenaW;
   arenaHRef.current = arenaH;
+  onBestUpdatedRef.current = onBestUpdated;
+  startedRef.current = started;
+  gameOverRef.current = gameOver;
 
   const playerX = Math.round(Math.max(52, arenaW * 0.24));
   const playerXRef = useRef(playerX);
   playerXRef.current = playerX;
 
   useEffect(() => {
-    void ShelemNative.getPref(FLAPPY_BEST_SCORE_KEY).then((val) => {
-      const n = Number(val);
-      if (Number.isFinite(n) && n > 0) {
-        const clean = Math.floor(n);
-        bestScoreRef.current = clean;
-        setBestScore(clean);
+    void ShelemNative.getPref(FLAPPY_BEST_SCORE_KEY)
+      .then((val) => {
+        const n = Number(val);
+        if (Number.isFinite(n) && n > 0) {
+          const clean = Math.floor(n);
+          bestScoreRef.current = clean;
+          setBestScore(clean);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const hideAllSparkles = useCallback(() => {
+    for (const s of sparkSlotsRef.current) {
+      s.active = false;
+      s.life = 0;
+      s.opAnim.setValue(0);
+    }
+    popupLifeRef.current = 0;
+    popupOpAnim.setValue(0);
+  }, [popupOpAnim]);
+
+  const spawnSpark = useCallback((x: number, y: number, vy = 0, maxLife = 0.4) => {
+    const idx = sparkCursorRef.current;
+    sparkCursorRef.current = (idx + 1) % SPARK_COUNT;
+    const slot = sparkSlotsRef.current[idx];
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = maxLife;
+    slot.x = x;
+    slot.y = y;
+    slot.vy = vy;
+    slot.xAnim.setValue(x);
+    slot.yAnim.setValue(y);
+    slot.opAnim.setValue(0.95);
+  }, []);
+
+  const triggerFlapVisual = useCallback(() => {
+    flapPopRef.current = 1;
+    // Small wing burst sparkle right under the winged coin on each flap
+    spawnSpark(playerXRef.current - 2, playerYRef.current + PLAYER_H * 0.65, 22, 0.34);
+  }, [spawnSpark]);
+
+  const resetAndStart = useCallback(
+    (keepHolding = false) => {
+      const midY = Math.round(arenaHRef.current * 0.48);
+      playerYRef.current = midY;
+      playerVyRef.current = FLAP_VY * 0.85;
+      smoothTiltRef.current = -16;
+      flapPopRef.current = 1;
+      flapPhaseRef.current = 0;
+      pillarsRef.current = [];
+      collectiblesRef.current = [];
+      hideAllSparkles();
+      spawnDistRef.current = 135; // generous opening before first pillar
+      scoreRef.current = 0;
+      coinsRef.current = 0;
+      sparkTimerRef.current = 0;
+      holdingRef.current = keepHolding;
+      if (!keepHolding) {
+        activePointersRef.current.clear();
       }
-    }).catch(() => {});
-  }, []);
+      startedRef.current = true;
+      gameOverRef.current = false;
 
-  const resetAndStart = useCallback(() => {
-    const midY = Math.round(arenaHRef.current * 0.48);
-    playerYRef.current = midY;
-    playerVyRef.current = TAP_IMPULSE * 0.72;
-    pillarsRef.current = [];
-    collectiblesRef.current = [];
-    sparklesRef.current = [];
-    spawnDistRef.current = 120; // generous opening before first pillar
-    scoreRef.current = 0;
-    coinsRef.current = 0;
-    sparkTimerRef.current = 0;
-    setPlayerY(midY);
-    setPlayerVy(playerVyRef.current);
-    setPillars([]);
-    setCollectibles([]);
-    setSparkles([]);
-    setScore(0);
-    setCoins(0);
-    setIsNewBest(false);
-    setGameOver(false);
-    setStarted(true);
-  }, []);
+      playerYAnim.setValue(midY);
+      tiltAnim.setValue(-16);
+      flapScaleYAnim.setValue(1.12);
 
-  const handlePressIn = useCallback(() => {
-    holdingRef.current = true;
-    setHolding(true);
-    if (!started || gameOver) {
-      resetAndStart();
-      return;
+      setPillars([]);
+      setCollectibles([]);
+      setScore(0);
+      setCoins(0);
+      setIsNewBest(false);
+      setGameOver(false);
+      setStarted(true);
+    },
+    [flapScaleYAnim, hideAllSparkles, playerYAnim, tiltAnim],
+  );
+
+  const handlePressIn = useCallback(
+    (pointerId: number | string) => {
+      if (gameOverRef.current) {
+        // Short cooldown after losing so a frantic final tap won't skip the summary
+        if (Date.now() - gameOverAtRef.current < 300) return;
+        activePointersRef.current.clear();
+        activePointersRef.current.add(pointerId);
+        resetAndStart(true);
+        return;
+      }
+
+      activePointersRef.current.add(pointerId);
+      holdingRef.current = true;
+
+      if (!startedRef.current) {
+        resetAndStart(true);
+        return;
+      }
+
+      // Always deliver a full crisp upward jump on every tap so even rapid taps
+      // near the bottom immediately rocket the winged coin back up!
+      playerVyRef.current = FLAP_VY;
+      triggerFlapVisual();
+    },
+    [resetAndStart, triggerFlapVisual],
+  );
+
+  const handlePressOut = useCallback((pointerId?: number | string) => {
+    if (pointerId !== undefined) {
+      activePointersRef.current.delete(pointerId);
+    } else {
+      activePointersRef.current.clear();
     }
-    // Crisp immediate lift for both tapping and holding
-    if (playerVyRef.current > TAP_IMPULSE) {
-      playerVyRef.current = Math.min(playerVyRef.current - 120, TAP_IMPULSE);
+    if (activePointersRef.current.size === 0) {
+      holdingRef.current = false;
     }
-  }, [started, gameOver, resetAndStart]);
-
-  const handlePressOut = useCallback(() => {
-    holdingRef.current = false;
-    setHolding(false);
   }, []);
 
-  // Idle hover animation before game starts
+  // Web keyboard controls (Space / ArrowUp) & blur safety release
   useEffect(() => {
-    if (started && !gameOver) return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.code !== 'ArrowUp' && e.code !== 'KeyW') return;
+      if (e.repeat) return;
+      e.preventDefault();
+      handlePressIn('kbd');
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.code !== 'ArrowUp' && e.code !== 'KeyW') return;
+      handlePressOut('kbd');
+    };
+    const releaseAll = () => {
+      activePointersRef.current.clear();
+      holdingRef.current = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseAll);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseAll);
+    };
+  }, [handlePressIn, handlePressOut]);
+
+  // Idle hover animation before game starts — zero React re-renders
+  useEffect(() => {
+    if (started || gameOver) return;
     let rafId = 0;
     const baseY = arenaHRef.current * 0.47;
     const startedAt = Date.now();
     const idleTick = () => {
-      if (gameOver) return;
       const tSec = (Date.now() - startedAt) / 1000;
-      const bobY = baseY + Math.sin(tSec * 2.6) * 10;
+      const bobY = baseY + Math.sin(tSec * 2.7) * 9;
+      const tilt = Math.cos(tSec * 2.7) * 5;
+      const wing = 1 + Math.sin(tSec * 7.5) * 0.04;
       playerYRef.current = bobY;
-      setPlayerY(bobY);
-      setPlayerVy(Math.cos(tSec * 2.6) * 55);
+      playerYAnim.setValue(bobY);
+      tiltAnim.setValue(tilt);
+      flapScaleYAnim.setValue(wing);
       rafId = requestAnimationFrame(idleTick);
     };
     rafId = requestAnimationFrame(idleTick);
     return () => cancelAnimationFrame(rafId);
-  }, [started, gameOver, arenaH]);
+  }, [started, gameOver, arenaH, playerYAnim, tiltAnim, flapScaleYAnim]);
 
-  // Main physics loop
+  // Main 60 FPS physics loop — animates directly via Animated.Value
   useEffect(() => {
     if (!started || gameOver) return;
     let rafId = 0;
@@ -203,30 +367,32 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
 
     const tick = (ts: number) => {
       if (!lastTs) lastTs = ts;
-      const dt = Math.min(0.04, Math.max(0.001, (ts - lastTs) / 1000));
+      const dt = Math.min(0.035, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
 
       const W = arenaWRef.current;
       const H = arenaHRef.current;
       const pX = playerXRef.current;
-      const speed = Math.min(235, 138 + scoreRef.current * 1.15);
+      const speed = Math.min(230, 142 + scoreRef.current * 1.1);
 
-      flapPhaseRef.current += dt * (holdingRef.current ? 15 : 6);
-
-      // Smooth hold-to-fly physics
+      // Smooth hybrid Tap + Hold physics
       let vy = playerVyRef.current;
       if (holdingRef.current) {
-        vy -= HOLD_ACCEL * dt;
-        if (vy < MAX_UP_SPEED) vy = MAX_UP_SPEED;
+        if (vy > MAX_UP_SPEED) {
+          vy = Math.max(MAX_UP_SPEED, vy - HOLD_ACCEL * dt);
+        } else {
+          // Let a strong tap pop settle gently into steady climb velocity
+          vy = Math.min(MAX_UP_SPEED, vy + GRAVITY * 0.45 * dt);
+        }
       } else {
-        vy += GRAVITY * dt;
-        if (vy > MAX_DOWN_SPEED) vy = MAX_DOWN_SPEED;
+        vy = Math.min(MAX_DOWN_SPEED, vy + GRAVITY * dt);
       }
+
       let y = playerYRef.current + vy * dt;
 
-      // Soft ceiling bounce / floor collision
-      const topLimit = 10;
-      const botLimit = H - PLAYER_H - 10;
+      // Forgiving ceiling cushion / floor hit
+      const topLimit = 8;
+      const botLimit = H - PLAYER_H - 6;
       let hit = false;
       if (y < topLimit) {
         y = topLimit;
@@ -238,17 +404,35 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
       playerYRef.current = y;
       playerVyRef.current = vy;
 
+      // Smooth interpolated tilt + snappy wing flap pop
+      flapPhaseRef.current += dt * (holdingRef.current ? 16 : 6.5);
+      flapPopRef.current = Math.max(0, flapPopRef.current - dt * 5.2);
+      const targetTilt = Math.max(-26, Math.min(30, vy * 0.088));
+      smoothTiltRef.current += (targetTilt - smoothTiltRef.current) * Math.min(1, dt * 14);
+      const wingScale =
+        1 +
+        flapPopRef.current * 0.14 +
+        Math.sin(flapPhaseRef.current) * (holdingRef.current ? 0.06 : 0.025);
+
+      playerYAnim.setValue(y);
+      tiltAnim.setValue(smoothTiltRef.current);
+      flapScaleYAnim.setValue(wingScale);
+
       // Spawn royal card pillars with collectible coins inside the gap
+      let pillarsDirty = false;
+      let collectiblesDirty = false;
+
       spawnDistRef.current -= speed * dt;
       if (spawnDistRef.current <= 0) {
-        const gapH = Math.max(134, 178 - Math.min(44, scoreRef.current * 0.55));
+        const gapH = Math.max(138, 184 - Math.min(46, scoreRef.current * 0.55));
         const minCenter = Math.max(108, gapH / 2 + 58);
         const maxCenter = Math.min(H - 114, H - gapH / 2 - 58);
         const gapY = minCenter + Math.random() * Math.max(20, maxCenter - minCenter);
+        const startX = W + 18;
 
-        const nextPillar: Pillar = {
+        pillarsRef.current.push({
           id: nextIdRef.current++,
-          x: W + 18,
+          x: startX,
           gapY,
           gapH,
           passed: false,
@@ -257,61 +441,88 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
           botCardSuit: SUITS[Math.floor(Math.random() * SUITS.length)],
           botCardRank: BOT_RANKS[Math.floor(Math.random() * BOT_RANKS.length)],
           variant: nextIdRef.current % 2 === 0 ? 'crown' : 'joker',
-        };
-        pillarsRef.current.push(nextPillar);
+          xAnim: new Animated.Value(startX),
+        });
+        pillarsDirty = true;
 
-        // Place a line of 1-3 collectibles inside/near the gap
+        // Place 1-2 collectibles inside/near the gap
         const roll = Math.random();
         const itemKind: Collectible['kind'] = roll < 0.52 ? 'coin' : roll < 0.8 ? 'tjoker' : 'spade';
+        const c1X = startX + PILLAR_W / 2;
         collectiblesRef.current.push({
           id: nextIdRef.current++,
-          x: W + 18 + PILLAR_W / 2,
-          y: gapY + (Math.random() - 0.5) * (gapH * 0.36),
+          x: c1X,
+          y: gapY + (Math.random() - 0.5) * (gapH * 0.34),
           kind: itemKind,
           collected: false,
+          xAnim: new Animated.Value(c1X),
         });
         if (Math.random() < 0.55) {
+          const c2X = startX + PILLAR_W + 68;
           collectiblesRef.current.push({
             id: nextIdRef.current++,
-            x: W + 18 + PILLAR_W + 66,
-            y: Math.max(88, Math.min(H - 96, gapY + (Math.random() - 0.5) * 68)),
+            x: c2X,
+            y: Math.max(88, Math.min(H - 96, gapY + (Math.random() - 0.5) * 64)),
             kind: Math.random() < 0.65 ? 'coin' : 'tjoker',
             collected: false,
+            xAnim: new Animated.Value(c2X),
           });
         }
+        collectiblesDirty = true;
 
-        const spacing = Math.max(205, 250 - Math.min(40, scoreRef.current * 0.4));
-        spawnDistRef.current = spacing;
+        spawnDistRef.current = Math.max(210, 255 - Math.min(42, scoreRef.current * 0.42));
       }
 
-      // Sparkle trail behind winged coin
+      // Passive golden sparkle trail using pooled Animated.Values
       sparkTimerRef.current -= dt;
       if (sparkTimerRef.current <= 0) {
-        sparkTimerRef.current = holdingRef.current ? 0.06 : 0.11;
-        const trailSymbols = ['✦', '•', '♠', '♦'];
-        sparklesRef.current.push({
-          id: nextIdRef.current++,
-          x: pX - 4,
-          y: y + PLAYER_H * 0.52 + (Math.random() - 0.5) * 18,
-          life: 0,
-          maxLife: 0.45,
-          symbol: trailSymbols[Math.floor(Math.random() * trailSymbols.length)],
-          color: Math.random() < 0.7 ? '#fde68a' : '#6ee7b7',
-          size: 8 + Math.random() * 6,
-        });
+        sparkTimerRef.current = holdingRef.current ? 0.085 : 0.14;
+        spawnSpark(pX - 4, y + PLAYER_H * 0.5 + (Math.random() - 0.5) * 14, 0, 0.38);
       }
 
-      // Move & check pillars (generous inner hitbox so near-misses feel awesome)
-      const hitLeft = pX + 10;
-      const hitRight = pX + PLAYER_W - 10;
-      const hitTop = y + 8;
-      const hitBottom = y + PLAYER_H - 6;
+      // Update pooled sparkles (zero allocations, zero React re-renders)
+      for (const s of sparkSlotsRef.current) {
+        if (!s.active) continue;
+        s.life += dt;
+        if (s.life >= s.maxLife) {
+          s.active = false;
+          s.opAnim.setValue(0);
+          continue;
+        }
+        s.x -= speed * 0.48 * dt;
+        s.y += s.vy * dt;
+        s.xAnim.setValue(s.x);
+        s.yAnim.setValue(s.y);
+        s.opAnim.setValue(Math.max(0, 1 - s.life / s.maxLife));
+      }
+
+      // Update floating score popup
+      if (popupLifeRef.current > 0) {
+        popupLifeRef.current -= dt;
+        if (popupLifeRef.current <= 0) {
+          popupOpAnim.setValue(0);
+        } else {
+          const progress = 1 - popupLifeRef.current / 0.42;
+          popupYAnim.setValue(popupBaseYRef.current - progress * 28);
+          popupOpAnim.setValue(Math.max(0, 1 - progress));
+        }
+      }
+
+      // Move & check pillars (generous hitbox so near-misses feel fair)
+      const hitLeft = pX + 11;
+      const hitRight = pX + PLAYER_W - 11;
+      const hitTop = y + 9;
+      const hitBottom = y + PLAYER_H - 7;
 
       let scoreDelta = 0;
       const alivePillars: Pillar[] = [];
       for (const p of pillarsRef.current) {
         p.x -= speed * dt;
-        if (p.x + PILLAR_W < -30) continue;
+        if (p.x + PILLAR_W < -30) {
+          pillarsDirty = true;
+          continue;
+        }
+        p.xAnim.setValue(p.x);
 
         if (!p.passed && p.x + PILLAR_W < pX + 6) {
           p.passed = true;
@@ -332,41 +543,48 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
 
       // Move & collect floating coins/tokens
       let coinDelta = 0;
+      let latestPopup: { x: number; y: number; text: string } | null = null;
       const aliveCollectibles: Collectible[] = [];
       for (const c of collectiblesRef.current) {
         c.x -= speed * dt;
-        if (c.x < -30 || c.collected) continue;
-        const dx = (pX + PLAYER_W / 2) - c.x;
-        const dy = (y + PLAYER_H / 2) - c.y;
-        if (dx * dx + dy * dy < 32 * 32) {
-          c.collected = true;
-          coinDelta += c.kind === 'tjoker' ? 3 : 1;
-          scoreDelta += c.kind === 'tjoker' ? 5 : 2;
-          sparklesRef.current.push({
-            id: nextIdRef.current++,
-            x: c.x,
-            y: c.y,
-            life: 0,
-            maxLife: 0.35,
-            symbol: c.kind === 'tjoker' ? '+5' : '+2',
-            color: '#fef08a',
-            size: 13,
-          });
+        if (c.x < -30 || c.collected) {
+          collectiblesDirty = true;
           continue;
         }
+        const dx = pX + PLAYER_W / 2 - c.x;
+        const dy = y + PLAYER_H / 2 - c.y;
+        if (dx * dx + dy * dy < 34 * 34) {
+          c.collected = true;
+          collectiblesDirty = true;
+          coinDelta += c.kind === 'tjoker' ? 3 : 1;
+          scoreDelta += c.kind === 'tjoker' ? 5 : 2;
+          latestPopup = {
+            x: c.x - 10,
+            y: c.y - 12,
+            text: c.kind === 'tjoker' ? '+5' : '+2',
+          };
+          continue;
+        }
+        c.xAnim.setValue(c.x);
         aliveCollectibles.push(c);
       }
       collectiblesRef.current = aliveCollectibles;
 
-      // Update sparkles
-      const aliveSparkles: Sparkle[] = [];
-      for (const s of sparklesRef.current) {
-        s.life += dt;
-        s.x -= speed * 0.45 * dt;
-        if (s.life < s.maxLife) aliveSparkles.push(s);
+      if (latestPopup) {
+        popupBaseYRef.current = latestPopup.y;
+        popupLifeRef.current = 0.42;
+        popupXAnim.setValue(latestPopup.x);
+        popupYAnim.setValue(latestPopup.y);
+        popupOpAnim.setValue(1);
+        setPopupLabel(latestPopup.text);
       }
-      sparklesRef.current = aliveSparkles;
 
+      if (pillarsDirty) {
+        setPillars([...alivePillars]);
+      }
+      if (collectiblesDirty) {
+        setCollectibles([...aliveCollectibles]);
+      }
       if (scoreDelta > 0) {
         scoreRef.current += scoreDelta;
         setScore(scoreRef.current);
@@ -376,21 +594,17 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
         setCoins(coinsRef.current);
       }
 
-      setPlayerY(y);
-      setPlayerVy(vy);
-      setPillars([...alivePillars]);
-      setCollectibles([...aliveCollectibles]);
-      setSparkles([...aliveSparkles]);
-
       if (hit) {
+        activePointersRef.current.clear();
         holdingRef.current = false;
-        setHolding(false);
+        gameOverRef.current = true;
+        gameOverAtRef.current = Date.now();
         const finalScore = scoreRef.current;
         if (finalScore > bestScoreRef.current) {
           bestScoreRef.current = finalScore;
           setBestScore(finalScore);
           setIsNewBest(true);
-          onBestUpdated?.(finalScore);
+          onBestUpdatedRef.current?.(finalScore);
           void ShelemNative.setPref(FLAPPY_BEST_SCORE_KEY, String(finalScore)).catch(() => {});
         }
         setGameOver(true);
@@ -402,10 +616,17 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [started, gameOver, onBestUpdated]);
-
-  const tiltDeg = Math.max(-24, Math.min(28, playerVy * 0.085));
-  const flapScaleY = started && !gameOver ? 1 + Math.sin(flapPhaseRef.current) * (holding ? 0.08 : 0.03) : 1;
+  }, [
+    started,
+    gameOver,
+    playerYAnim,
+    tiltAnim,
+    flapScaleYAnim,
+    popupXAnim,
+    popupYAnim,
+    popupOpAnim,
+    spawnSpark,
+  ]);
 
   const renderCardFace = (suit: SuitSymbol, rank: string) => {
     const isRed = suit === '♥' || suit === '♦';
@@ -417,23 +638,72 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
     );
   };
 
+  // Direct low-latency touch/pointer handlers without Pressable's responder lag
+  const arenaInputProps: any =
+    Platform.OS === 'web'
+      ? {
+          onPointerDown: (e: any) => {
+            if (e?.button !== undefined && e.button !== 0) return;
+            e?.preventDefault?.();
+            handlePressIn(e?.pointerId ?? 'mouse');
+          },
+          onPointerUp: (e: any) => {
+            handlePressOut(e?.pointerId ?? 'mouse');
+          },
+          onPointerCancel: (e: any) => {
+            handlePressOut(e?.pointerId ?? 'mouse');
+          },
+          onPointerLeave: (e: any) => {
+            handlePressOut(e?.pointerId ?? 'mouse');
+          },
+        }
+      : {
+          onStartShouldSetResponder: () => !gameOverRef.current,
+          onMoveShouldSetResponder: () => !gameOverRef.current,
+          onResponderTerminationRequest: () => false,
+          onResponderGrant: (e: any) => {
+            handlePressIn(e?.nativeEvent?.identifier ?? 'touch');
+          },
+          onResponderMove: (e: any) => {
+            // Keep tracking overlapping fingers on rapid two-thumb taps
+            const touches = e?.nativeEvent?.touches;
+            if (Array.isArray(touches) && touches.length > activePointersRef.current.size) {
+              for (const touch of touches) {
+                const tid = touch?.identifier;
+                if (tid !== undefined && !activePointersRef.current.has(tid)) {
+                  handlePressIn(tid);
+                }
+              }
+            }
+          },
+          onResponderRelease: (e: any) => {
+            const changed = e?.nativeEvent?.changedTouches;
+            if (Array.isArray(changed) && changed.length > 0) {
+              for (const touch of changed) {
+                handlePressOut(touch?.identifier);
+              }
+            } else {
+              handlePressOut(e?.nativeEvent?.identifier ?? 'touch');
+            }
+          },
+          onResponderTerminate: () => {
+            handlePressOut();
+          },
+        };
+
   return (
     <View
       style={styles.root}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
         if (width > 120 && height > 200) {
-          setArenaW(width);
-          setArenaH(height);
+          setArenaW((prev) => (Math.abs(prev - width) > 1 ? width : prev));
+          setArenaH((prev) => (Math.abs(prev - height) > 1 ? height : prev));
         }
       }}
     >
-      {/* Interactive Full-Arena Touch Pad (Hold to ascend, Release to descend) */}
-      <Pressable
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        style={styles.arenaTouch}
-      >
+      {/* Interactive Full-Arena Touch Surface (Zero-delay Tap & Hold) */}
+      <View {...arenaInputProps} style={styles.arenaTouch}>
         {/* Subtle decorative emerald diamond pattern */}
         <View pointerEvents="none" style={styles.bgOrbTop} />
         <View pointerEvents="none" style={styles.bgOrbBot} />
@@ -452,17 +722,20 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
           </View>
         ))}
 
-        {/* Card Pillars */}
+        {/* Card Pillars (GPU-composited translateX) */}
         {pillars.map((p) => {
           const topH = Math.max(24, p.gapY - p.gapH / 2);
           const botTop = p.gapY + p.gapH / 2;
           const botH = Math.max(24, arenaH - botTop);
           return (
             <React.Fragment key={p.id}>
-              {/* Upper Pillar */}
-              <View
+              <Animated.View
                 pointerEvents="none"
-                style={[styles.pillarBody, styles.pillarTop, { left: p.x, height: topH }]}
+                style={[
+                  styles.pillarBody,
+                  styles.pillarTop,
+                  { height: topH, transform: [{ translateX: p.xAnim }] },
+                ]}
               >
                 <View style={styles.pillarInnerStripe}>
                   <Text style={styles.pillarEmblem}>♠</Text>
@@ -476,12 +749,15 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
                 <View style={[styles.pillarCap, styles.pillarCapBottom]}>
                   <View style={styles.pillarCapJewel} />
                 </View>
-              </View>
+              </Animated.View>
 
-              {/* Lower Pillar */}
-              <View
+              <Animated.View
                 pointerEvents="none"
-                style={[styles.pillarBody, styles.pillarBot, { left: p.x, top: botTop, height: botH }]}
+                style={[
+                  styles.pillarBody,
+                  styles.pillarBot,
+                  { top: botTop, height: botH, transform: [{ translateX: p.xAnim }] },
+                ]}
               >
                 <View style={[styles.pillarCap, styles.pillarCapTop]}>
                   <View style={styles.pillarCapJewel} />
@@ -495,14 +771,14 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
                   ) : null}
                   <Text style={styles.pillarEmblem}>♥</Text>
                 </View>
-              </View>
+              </Animated.View>
             </React.Fragment>
           );
         })}
 
-        {/* Floating Collectibles */}
+        {/* Floating Collectibles (GPU-composited translateX) */}
         {collectibles.map((c) => (
-          <View
+          <Animated.View
             key={c.id}
             pointerEvents="none"
             style={[
@@ -512,7 +788,11 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
                 : c.kind === 'spade'
                   ? styles.collectibleSpade
                   : styles.collectibleCoin,
-              { left: c.x - 14, top: c.y - 14 },
+              {
+                top: c.y - 14,
+                marginLeft: -14,
+                transform: [{ translateX: c.xAnim }],
+              },
             ]}
           >
             <Text
@@ -524,45 +804,57 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
             >
               {c.kind === 'tjoker' ? 'T' : c.kind === 'spade' ? '♠' : '★'}
             </Text>
-          </View>
+          </Animated.View>
         ))}
 
-        {/* Golden Sparkle Trail */}
-        {sparkles.map((s) => {
-          const op = Math.max(0, 1 - s.life / s.maxLife);
+        {/* Pooled Golden Sparkle Trail (zero allocations, zero re-renders) */}
+        {SPARK_DEFS.map((def, idx) => {
+          const slot = sparkSlotsRef.current[idx];
           return (
-            <View
-              key={s.id}
+            <Animated.View
+              key={idx}
               pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: s.x,
-                top: s.y - (s.symbol.startsWith('+') ? s.life * 28 : 0),
-                opacity: op,
-              }}
+              style={[
+                styles.sparkSlot,
+                {
+                  opacity: slot.opAnim,
+                  transform: [{ translateX: slot.xAnim }, { translateY: slot.yAnim }],
+                },
+              ]}
             >
-              <Text
-                style={{
-                  fontSize: s.size,
-                  color: s.color,
-                  fontWeight: '900',
-                }}
-              >
-                {s.symbol}
+              <Text style={{ fontSize: def.size, color: def.color, fontWeight: '900' }}>
+                {def.symbol}
               </Text>
-            </View>
+            </Animated.View>
           );
         })}
 
-        {/* Player: Winged Crowned Tjoker Coin */}
-        <View
+        {/* Floating Coin Score Popup */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.sparkSlot,
+            {
+              opacity: popupOpAnim,
+              transform: [{ translateX: popupXAnim }, { translateY: popupYAnim }],
+            },
+          ]}
+        >
+          <Text style={styles.popupTxt}>{popupLabel}</Text>
+        </Animated.View>
+
+        {/* Player: Winged Crowned Tjoker Coin (GPU-composited transform) */}
+        <Animated.View
           pointerEvents="none"
           style={[
             styles.playerWrap,
             {
               left: playerX,
-              top: playerY,
-              transform: [{ rotate: `${tiltDeg.toFixed(1)}deg` }, { scaleY: flapScaleY }],
+              transform: [
+                { translateY: playerYAnim },
+                { rotate: tiltInterpolate },
+                { scaleY: flapScaleYAnim },
+              ],
             },
           ]}
         >
@@ -571,12 +863,12 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
             style={styles.playerImg}
             resizeMode="contain"
           />
-        </View>
+        </Animated.View>
 
         {/* Bottom Gold Border Rail */}
         <View pointerEvents="none" style={styles.bottomRail} />
 
-        {/* Start Instruction Banner (matching sample screenshot!) */}
+        {/* Start Instruction Banner */}
         {!started && !gameOver ? (
           <View pointerEvents="none" style={styles.startBannerWrap}>
             <Text style={styles.touchHand}>👆</Text>
@@ -586,45 +878,53 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
             </View>
           </View>
         ) : null}
+      </View>
 
-        {/* Game Over Card */}
-        {gameOver ? (
-          <View style={styles.overOverlay}>
-            <View style={styles.overCard}>
-              <Image
-                source={{ uri: uiAsset('/brand/tjoker-flappy.webp'), cache: 'force-cache' }}
-                style={styles.overIcon}
-                resizeMode="contain"
-              />
-              <Text style={styles.overTitle}>{t('kflappy_over_title')}</Text>
-              {isNewBest ? (
-                <Text style={styles.overNewBest}>{t('kflappy_new_best')}</Text>
-              ) : null}
-              <View style={styles.overStatsRow}>
-                <View style={styles.overStatBox}>
-                  <Text style={styles.overStatVal}>{formatDigits(score)}</Text>
-                  <Text style={styles.overStatLbl}>{t('kflappy_score', { a0: '' }).replace(/:\s*$/, '')}</Text>
-                </View>
-                <View style={styles.overStatBox}>
-                  <Text style={[styles.overStatVal, { color: '#6ee7b7' }]}>{formatDigits(bestScore)}</Text>
-                  <Text style={styles.overStatLbl}>{t('kflappy_best', { a0: '' }).replace(/:\s*$/, '')}</Text>
-                </View>
-                <View style={styles.overStatBox}>
-                  <Text style={[styles.overStatVal, { color: '#fde047' }]}>{formatDigits(coins)}</Text>
-                  <Text style={styles.overStatLbl}>{t('kflappy_coins', { a0: '' }).trim()}</Text>
-                </View>
+      {/* Game Over Card (sibling above touch surface so retry button taps never conflict) */}
+      {gameOver ? (
+        <View style={styles.overOverlay}>
+          <View style={styles.overCard}>
+            <Image
+              source={{ uri: uiAsset('/brand/tjoker-flappy.webp'), cache: 'force-cache' }}
+              style={styles.overIcon}
+              resizeMode="contain"
+            />
+            <Text style={styles.overTitle}>{t('kflappy_over_title')}</Text>
+            {isNewBest ? (
+              <Text style={styles.overNewBest}>{t('kflappy_new_best')}</Text>
+            ) : null}
+            <View style={styles.overStatsRow}>
+              <View style={styles.overStatBox}>
+                <Text style={styles.overStatVal}>{formatDigits(score)}</Text>
+                <Text style={styles.overStatLbl}>
+                  {t('kflappy_score', { a0: '' }).replace(/:\s*$/, '')}
+                </Text>
               </View>
-              <TouchableOpacity
-                activeOpacity={0.86}
-                onPress={resetAndStart}
-                style={styles.retryBtn}
-              >
-                <Text style={styles.retryBtnTxt}>{t('kflappy_retry')}</Text>
-              </TouchableOpacity>
+              <View style={styles.overStatBox}>
+                <Text style={[styles.overStatVal, { color: '#6ee7b7' }]}>
+                  {formatDigits(bestScore)}
+                </Text>
+                <Text style={styles.overStatLbl}>
+                  {t('kflappy_best', { a0: '' }).replace(/:\s*$/, '')}
+                </Text>
+              </View>
+              <View style={styles.overStatBox}>
+                <Text style={[styles.overStatVal, { color: '#fde047' }]}>
+                  {formatDigits(coins)}
+                </Text>
+                <Text style={styles.overStatLbl}>{t('kflappy_coins', { a0: '' }).trim()}</Text>
+              </View>
             </View>
+            <TouchableOpacity
+              activeOpacity={0.86}
+              onPress={() => resetAndStart(false)}
+              style={styles.retryBtn}
+            >
+              <Text style={styles.retryBtnTxt}>{t('kflappy_retry')}</Text>
+            </TouchableOpacity>
           </View>
-        ) : null}
-      </Pressable>
+        </View>
+      ) : null}
 
       {/* Top HUD Bar: Scoreboard Panel & Circular Back Button */}
       <View pointerEvents="box-none" style={styles.hudWrap}>
@@ -675,7 +975,15 @@ const styles = StyleSheet.create({
     height: '100%',
     position: 'relative',
     overflow: 'hidden',
-    ...(Platform.OS === 'web' ? ({ userSelect: 'none', touchAction: 'none' } as any) : {}),
+    ...(Platform.OS === 'web'
+      ? ({
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          touchAction: 'none',
+          WebkitTapHighlightColor: 'transparent',
+          cursor: 'pointer',
+        } as any)
+      : {}),
   },
   bgOrbTop: {
     position: 'absolute',
@@ -765,6 +1073,7 @@ const styles = StyleSheet.create({
   },
   pillarBody: {
     position: 'absolute',
+    left: 0,
     width: PILLAR_W,
     backgroundColor: '#0e4a3b',
     borderLeftWidth: 3,
@@ -773,6 +1082,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     overflow: 'hidden',
+    ...(Platform.OS === 'web' ? ({ willChange: 'transform' } as any) : {}),
   },
   pillarTop: {
     top: 0,
@@ -866,12 +1176,14 @@ const styles = StyleSheet.create({
   },
   collectible: {
     position: 'absolute',
+    left: 0,
     width: 28,
     height: 28,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
+    ...(Platform.OS === 'web' ? ({ willChange: 'transform' } as any) : {}),
   },
   collectibleCoin: {
     backgroundColor: '#eab308',
@@ -890,11 +1202,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
   },
+  sparkSlot: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    ...(Platform.OS === 'web' ? ({ willChange: 'transform, opacity' } as any) : {}),
+  },
+  popupTxt: {
+    color: '#fef08a',
+    fontSize: 14,
+    fontWeight: '900',
+  },
   playerWrap: {
     position: 'absolute',
+    top: 0,
     width: PLAYER_W,
     height: PLAYER_H,
     zIndex: 12,
+    ...(Platform.OS === 'web' ? ({ willChange: 'transform' } as any) : {}),
   },
   playerImg: {
     width: '100%',
