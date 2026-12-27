@@ -48,7 +48,7 @@ const JUMP_VELOCITY = 535; // px/s
 interface Obstacle {
   id: number;
   x: number;
-  kind: 'spade' | 'club' | 'double' | 'gem';
+  kind: 'spade' | 'club' | 'heart' | 'diamond' | 'double' | 'gem';
   w: number;
   h: number;
   yOffset: number; // height above ground
@@ -165,7 +165,7 @@ export function JokerJumpMiniGame() {
         const w = arenaWRef.current;
         const roll = Math.random();
         let nextObs: Obstacle;
-        if (roll < 0.22) {
+        if (roll < 0.20) {
           nextObs = {
             id: nextIdRef.current++,
             x: w + 18,
@@ -174,7 +174,25 @@ export function JokerJumpMiniGame() {
             h: 22,
             yOffset: 42 + Math.round(Math.random() * 28),
           };
-        } else if (roll < 0.48) {
+        } else if (roll < 0.38) {
+          nextObs = {
+            id: nextIdRef.current++,
+            x: w + 18,
+            kind: 'heart',
+            w: 24,
+            h: 26,
+            yOffset: 0,
+          };
+        } else if (roll < 0.56) {
+          nextObs = {
+            id: nextIdRef.current++,
+            x: w + 18,
+            kind: 'diamond',
+            w: 24,
+            h: 26,
+            yOffset: 0,
+          };
+        } else if (roll < 0.74) {
           nextObs = {
             id: nextIdRef.current++,
             x: w + 18,
@@ -183,7 +201,7 @@ export function JokerJumpMiniGame() {
             h: 28,
             yOffset: 0,
           };
-        } else if (roll < 0.74) {
+        } else if (roll < 0.87) {
           nextObs = {
             id: nextIdRef.current++,
             x: w + 18,
@@ -310,12 +328,14 @@ export function JokerJumpMiniGame() {
               </View>
             );
           }
+          const isRed = obs.kind === 'heart' || obs.kind === 'diamond';
           if (obs.kind === 'double') {
             return (
               <View
                 key={obs.id}
                 style={[
                   styles.obsWrap,
+                  styles.obsCardBadge,
                   {
                     left: obs.x,
                     bottom: GROUND_HEIGHT,
@@ -325,16 +345,18 @@ export function JokerJumpMiniGame() {
                   },
                 ]}
               >
-                <Text style={styles.obsDoubleText}>♠</Text>
-                <Text style={styles.obsDoubleText}>♣</Text>
+                <Text style={[styles.obsDoubleText, styles.redSuit]}>♥</Text>
+                <Text style={[styles.obsDoubleText, styles.blackSuit]}>♠</Text>
               </View>
             );
           }
+          const suitChar = obs.kind === 'heart' ? '♥' : obs.kind === 'diamond' ? '♦' : obs.kind === 'club' ? '♣' : '♠';
           return (
             <View
               key={obs.id}
               style={[
                 styles.obsWrap,
+                styles.obsCardBadge,
                 {
                   left: obs.x,
                   bottom: GROUND_HEIGHT,
@@ -343,8 +365,8 @@ export function JokerJumpMiniGame() {
                 },
               ]}
             >
-              <Text style={[styles.obsText, obs.kind === 'club' && { fontSize: 30 }]}>
-                {obs.kind === 'spade' ? '♠' : '♣'}
+              <Text style={[styles.obsText, isRed ? styles.redSuit : styles.blackSuit, obs.kind === 'club' && { fontSize: 26 }]}>
+                {suitChar}
               </Text>
             </View>
           );
@@ -820,25 +842,42 @@ const styles = StyleSheet.create({
   obsWrap: {
     position: 'absolute',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
+  },
+  obsCardBadge: {
+    backgroundColor: 'rgba(5, 36, 28, 0.95)',
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#f5d87d',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#f5d87d',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.7,
+    shadowRadius: 8,
+    elevation: 6,
   },
   obsText: {
-    color: '#0f172a',
-    fontSize: 27,
+    fontSize: 24,
     fontWeight: '900',
-    lineHeight: 28,
-    textShadowColor: '#94a3b8',
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 3,
+    lineHeight: 26,
   },
   obsDoubleText: {
-    color: '#0f172a',
-    fontSize: 22,
+    fontSize: 16,
     fontWeight: '900',
-    lineHeight: 24,
-    textShadowColor: '#94a3b8',
+    lineHeight: 18,
+  },
+  redSuit: {
+    color: '#ef4444',
+    textShadowColor: '#fca5a5',
     textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 3,
+    textShadowRadius: 8,
+  },
+  blackSuit: {
+    color: '#0f172a',
+    textShadowColor: '#fef08a',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 9,
   },
   gemWrap: {
     position: 'absolute',
