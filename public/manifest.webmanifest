@@ -11,9 +11,9 @@
   "background_color": "#03130f",
   "theme_color": "#051c17",
   "icons": [
-    { "src": "/icons/tjoker-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/tjoker-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/tjoker-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "/icons/tjoker-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+    { "src": "/icons/tjoker-round-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/tjoker-round-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/tjoker-round-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/tjoker-round-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
   ]
 }
