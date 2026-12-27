@@ -36,6 +36,7 @@ export interface BootSyncScreenProps {
 
 const BEST_SCORE_KEY = 'shelem_joker_jump_best';
 const GROUND_HEIGHT = 28;
+const FULL_GROUND_HEIGHT = 44;
 const ARENA_HEIGHT = 200;
 const PLAYER_SIZE = 44;
 /** Player sprite aspect (128 x 151 px asset: 100 px coin + crown resting on its rim). */
@@ -44,6 +45,12 @@ const PLAYER_H = Math.round(PLAYER_SIZE * PLAYER_SPRITE_RATIO * 10) / 10;
 const PLAYER_LEFT = 36;
 const GRAVITY = 1520; // px/s^2
 const JUMP_VELOCITY = 535; // px/s
+
+export interface JokerJumpMiniGameProps {
+  compact?: boolean;
+  onClose?: () => void;
+  onBestUpdated?: (best: number) => void;
+}
 
 interface Obstacle {
   id: number;
@@ -67,14 +74,24 @@ const SUIT_FLOATERS = [
  * Lightweight, zero-image-bloat Chrome Dino-style mini-game themed for Shelem & Hokm.
  * Pure React Native Views + requestAnimationFrame physics loop.
  */
-export function JokerJumpMiniGame() {
+export function JokerJumpMiniGame({
+  compact = false,
+  onClose,
+  onBestUpdated,
+}: JokerJumpMiniGameProps = {}) {
   const { t, formatDigits } = useI18n();
   const win = useWindowDimensions();
-  const [arenaW, setArenaW] = useState(Math.min(372, Math.max(280, win.width - 48)));
+  const isFullFrame = !compact && !!onClose;
+
+  const [arenaW, setArenaW] = useState(
+    isFullFrame ? Math.min(430, Math.max(300, win.width - 20)) : Math.min(372, Math.max(280, win.width - 48)),
+  );
+  const [arenaH, setArenaH] = useState(Math.min(620, Math.max(430, win.height - 84)));
   const [started, setStarted] = useState(false);
   const [gameOver, setGameOver] = useState(false);
   const [score, setScore] = useState(0);
   const [bestScore, setBestScore] = useState(0);
+  const [gems, setGems] = useState(0);
   const [playerY, setPlayerY] = useState(0);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [stripeOffset, setStripeOffset] = useState(0);
@@ -86,10 +103,15 @@ export function JokerJumpMiniGame() {
   const spawnTimerRef = useRef(0.9);
   const scoreRef = useRef(0);
   const bestScoreRef = useRef(0);
+  const gemsRef = useRef(0);
   const speedRef = useRef(210);
   const stripeRef = useRef(0);
   const arenaWRef = useRef(arenaW);
+  const arenaHRef = useRef(arenaH);
   arenaWRef.current = arenaW;
+  arenaHRef.current = arenaH;
+
+  const activeGroundH = isFullFrame ? FULL_GROUND_HEIGHT : GROUND_HEIGHT;
 
   useEffect(() => {
     void ShelemNative.getPref(BEST_SCORE_KEY).then((val) => {
@@ -107,10 +129,12 @@ export function JokerJumpMiniGame() {
     obstaclesRef.current = [];
     spawnTimerRef.current = 1.05;
     scoreRef.current = 0;
+    gemsRef.current = 0;
     speedRef.current = 215;
     setPlayerY(0);
     setObstacles([]);
     setScore(0);
+    setGems(0);
     setGameOver(false);
     setStarted(true);
   }, []);
@@ -249,6 +273,8 @@ export function JokerJumpMiniGame() {
             if (!obs.collected) {
               obs.collected = true;
               bonus += 15;
+              gemsRef.current += 1;
+              setGems(gemsRef.current);
             }
             continue;
           }
@@ -268,6 +294,7 @@ export function JokerJumpMiniGame() {
         if (intScore > bestScoreRef.current) {
           bestScoreRef.current = intScore;
           setBestScore(intScore);
+          onBestUpdated?.(intScore);
           void ShelemNative.setPref(BEST_SCORE_KEY, String(intScore)).catch(() => {});
         }
         setGameOver(true);
@@ -279,9 +306,244 @@ export function JokerJumpMiniGame() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [started, gameOver]);
+  }, [started, gameOver, onBestUpdated]);
 
   const cardTilt = playerY > 2 ? (playerVyRef.current > 0 ? '-11deg' : '9deg') : '0deg';
+
+  if (isFullFrame) {
+    return (
+      <View
+        style={styles.fullRoot}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 120 && height > 200) {
+            setArenaW(width);
+            setArenaH(height);
+          }
+        }}
+      >
+        <TouchableOpacity
+          activeOpacity={0.98}
+          onPress={handleTap}
+          style={styles.fullArenaTouch}
+        >
+          {/* Subtle background floater cards and glow */}
+          <View pointerEvents="none" style={styles.arenaGlow} />
+          {SUIT_FLOATERS.map((f, idx) => (
+            <View
+              key={idx}
+              pointerEvents="none"
+              style={[
+                styles.floater,
+                { left: f.leftPct as any, top: f.topPct as any },
+              ]}
+            >
+              <Text style={{ fontSize: f.size, color: f.color, fontWeight: '900' }}>
+                {f.symbol}
+              </Text>
+            </View>
+          ))}
+
+          {/* Obstacles & golden diamonds */}
+          {obstacles.map((obs) => {
+            if (obs.kind === 'gem') {
+              return (
+                <View
+                  key={obs.id}
+                  style={[
+                    styles.gemWrap,
+                    {
+                      left: obs.x,
+                      bottom: activeGroundH + obs.yOffset,
+                      width: obs.w,
+                      height: obs.h,
+                    },
+                  ]}
+                >
+                  <Text style={styles.gemText}>♦</Text>
+                </View>
+              );
+            }
+            const isRed = obs.kind === 'heart' || obs.kind === 'diamond';
+            if (obs.kind === 'double') {
+              return (
+                <View
+                  key={obs.id}
+                  style={[
+                    styles.obsWrap,
+                    styles.obsCardBadge,
+                    {
+                      left: obs.x,
+                      bottom: activeGroundH,
+                      width: obs.w,
+                      height: obs.h,
+                      flexDirection: 'row',
+                    },
+                  ]}
+                >
+                  <Text style={[styles.obsDoubleText, styles.redSuit]}>♥</Text>
+                  <Text style={[styles.obsDoubleText, styles.blackSuit]}>♠</Text>
+                </View>
+              );
+            }
+            const suitChar =
+              obs.kind === 'heart' ? '♥' : obs.kind === 'diamond' ? '♦' : obs.kind === 'club' ? '♣' : '♠';
+            return (
+              <View
+                key={obs.id}
+                style={[
+                  styles.obsWrap,
+                  styles.obsCardBadge,
+                  {
+                    left: obs.x,
+                    bottom: activeGroundH,
+                    width: obs.w,
+                    height: obs.h,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.obsText,
+                    isRed ? styles.redSuit : styles.blackSuit,
+                    obs.kind === 'club' && { fontSize: 26 },
+                  ]}
+                >
+                  {suitChar}
+                </Text>
+              </View>
+            );
+          })}
+
+          {/* Player: crowned Tjoker coin */}
+          <View
+            style={[
+              styles.playerSpriteWrap,
+              {
+                left: PLAYER_LEFT,
+                bottom: activeGroundH + playerY,
+                transform: [{ rotate: cardTilt }],
+              },
+            ]}
+          >
+            <Image
+              source={{ uri: uiAsset('/brand/tjoker-game-player.webp'), cache: 'force-cache' }}
+              style={styles.playerSprite}
+              resizeMode="contain"
+            />
+          </View>
+
+          {/* Full Emerald felt ground track with scrolling gold dashes */}
+          <View style={styles.fullGround}>
+            <View style={styles.groundRail} />
+            <View style={[styles.stripeRow, { left: -stripeOffset }]}>
+              {Array.from({ length: 24 }).map((_, i) => (
+                <View key={i} style={styles.groundDash} />
+              ))}
+            </View>
+          </View>
+
+          {/* Start instruction banner */}
+          {!started && !gameOver ? (
+            <View pointerEvents="none" style={styles.fullStartBannerWrap}>
+              <Text style={styles.fullTouchHand}>👆</Text>
+              <View style={styles.fullStartBanner}>
+                <Text style={styles.fullStartTitle}>{t('kboot_game_title')}</Text>
+                <Text style={styles.fullStartSub}>{t('kboot_start_hint')}</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Game Over Card */}
+          {gameOver ? (
+            <View style={styles.fullOverOverlay}>
+              <View style={styles.fullOverCard}>
+                <Image
+                  source={{ uri: uiAsset('/brand/tjoker-game-player.webp'), cache: 'force-cache' }}
+                  style={styles.fullOverIcon}
+                  resizeMode="contain"
+                />
+                <Text style={styles.fullOverTitle}>
+                  {t('kboot_over_title', { a0: formatDigits(score) })}
+                </Text>
+                {score >= bestScore && score > 0 ? (
+                  <Text style={styles.fullOverNewBest}>
+                    {t('kflappy_new_best') || 'رکورد جدید!'}
+                  </Text>
+                ) : null}
+                <View style={styles.fullOverStatsRow}>
+                  <View style={styles.fullOverStatBox}>
+                    <Text style={styles.fullOverStatVal}>{formatDigits(score)}</Text>
+                    <Text style={styles.fullOverStatLbl}>
+                      {t('kboot_score', { a0: '' }).replace(/:\s*$/, '')}
+                    </Text>
+                  </View>
+                  <View style={styles.fullOverStatBox}>
+                    <Text style={[styles.fullOverStatVal, { color: '#6ee7b7' }]}>
+                      {formatDigits(bestScore)}
+                    </Text>
+                    <Text style={styles.fullOverStatLbl}>
+                      {t('kboot_best', { a0: '' }).replace(/:\s*$/, '')}
+                    </Text>
+                  </View>
+                  <View style={styles.fullOverStatBox}>
+                    <Text style={[styles.fullOverStatVal, { color: '#fde047' }]}>
+                      {formatDigits(gems)}
+                    </Text>
+                    <Text style={styles.fullOverStatLbl}>الماس</Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  onPress={resetAndStart}
+                  style={styles.fullRetryBtn}
+                >
+                  <Text style={styles.fullRetryBtnTxt}>{t('kflappy_retry') || 'شروع مجدد'}</Text>
+                </TouchableOpacity>
+                {onClose ? (
+                  <TouchableOpacity
+                    activeOpacity={0.86}
+                    onPress={onClose}
+                    style={styles.fullCloseBtn}
+                  >
+                    <Text style={styles.fullCloseBtnTxt}>{t('kwr_leave_btn') || 'خروج'}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+
+        {/* Top HUD Bar */}
+        <View pointerEvents="box-none" style={styles.fullHudWrap}>
+          {onClose ? (
+            <TouchableOpacity
+              onPress={onClose}
+              activeOpacity={0.85}
+              style={styles.fullBackCircle}
+              accessibilityLabel={t('kzh0hg0')}
+            >
+              <Text style={styles.fullBackCircleTxt}>‹</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 38 }} />
+          )}
+
+          <View pointerEvents="none" style={styles.fullScoreBoard}>
+            <Text style={styles.fullScoreMain}>{t('kboot_score', { a0: formatDigits(score) })}</Text>
+            <Text style={styles.fullScoreBest}>
+              {t('kboot_best', { a0: formatDigits(Math.max(bestScore, score)) })}
+            </Text>
+            <View style={styles.fullCoinPill}>
+              <Text style={styles.fullCoinPillTxt}>{formatDigits(gems)} ♦</Text>
+            </View>
+          </View>
+
+          <View style={{ width: 38 }} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.gameCard}>
@@ -1133,6 +1395,223 @@ const styles = StyleSheet.create({
     color: '#211404',
     fontSize: 15,
     fontWeight: '900',
+  },
+  fullRoot: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#062c24',
+    overflow: 'hidden',
+    position: 'relative',
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: '#d2b47c',
+  },
+  fullArenaTouch: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  fullGround: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: FULL_GROUND_HEIGHT,
+    backgroundColor: '#041914',
+    overflow: 'hidden',
+  },
+  fullHudWrap: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    zIndex: 20,
+  },
+  fullBackCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(5, 36, 29, 0.92)',
+    borderWidth: 1.8,
+    borderColor: '#e0bf6a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullBackCircleTxt: {
+    color: '#f5d87d',
+    fontSize: 24,
+    fontWeight: '900',
+    lineHeight: 26,
+    marginTop: -2,
+  },
+  fullScoreBoard: {
+    minWidth: 146,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: 'rgba(5, 36, 29, 0.92)',
+    borderWidth: 1.6,
+    borderColor: 'rgba(224, 191, 106, 0.8)',
+    alignItems: 'center',
+    gap: 2,
+  },
+  fullScoreMain: {
+    color: '#f7e09c',
+    fontSize: 19,
+    fontWeight: '900',
+  },
+  fullScoreBest: {
+    color: '#d9c79b',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  fullCoinPill: {
+    marginTop: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.55)',
+  },
+  fullCoinPillTxt: {
+    color: '#fde68a',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  fullStartBannerWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 58,
+    alignItems: 'center',
+    gap: 4,
+    zIndex: 16,
+  },
+  fullTouchHand: {
+    fontSize: 28,
+    marginBottom: -4,
+  },
+  fullStartBanner: {
+    width: '100%',
+    maxWidth: 340,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 18,
+    backgroundColor: 'rgba(5, 34, 27, 0.94)',
+    borderWidth: 1.8,
+    borderColor: '#e0bf6a',
+    alignItems: 'center',
+    gap: 3,
+  },
+  fullStartTitle: {
+    color: '#f8e3a1',
+    fontSize: 16.5,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  fullStartSub: {
+    color: '#d4e9e0',
+    fontSize: 11.5,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  fullOverOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(3, 18, 14, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 25,
+  },
+  fullOverCard: {
+    width: '100%',
+    maxWidth: 310,
+    borderRadius: 22,
+    backgroundColor: '#07271f',
+    borderWidth: 2,
+    borderColor: '#e0bf6a',
+    padding: 18,
+    alignItems: 'center',
+    gap: 10,
+  },
+  fullOverIcon: {
+    width: 84,
+    height: 70,
+  },
+  fullOverTitle: {
+    color: '#f7e09c',
+    fontSize: 19,
+    fontWeight: '900',
+  },
+  fullOverNewBest: {
+    color: '#6ee7b7',
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  fullOverStatsRow: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 2,
+  },
+  fullOverStatBox: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(3, 16, 13, 0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(224, 191, 106, 0.35)',
+    alignItems: 'center',
+    gap: 2,
+  },
+  fullOverStatVal: {
+    color: '#f8e3a1',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  fullOverStatLbl: {
+    color: '#b7d4c8',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  fullRetryBtn: {
+    width: '100%',
+    marginTop: 4,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#e8c45b',
+    alignItems: 'center',
+  },
+  fullRetryBtnTxt: {
+    color: '#221303',
+    fontSize: 14.5,
+    fontWeight: '900',
+  },
+  fullCloseBtn: {
+    width: '100%',
+    marginTop: 2,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 216, 125, 0.5)',
+    alignItems: 'center',
+  },
+  fullCloseBtnTxt: {
+    color: '#f5d87d',
+    fontSize: 13.5,
+    fontWeight: '800',
   },
 });
 

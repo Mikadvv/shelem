@@ -859,7 +859,7 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
           ]}
         >
           <Image
-            source={{ uri: uiAsset('/brand/tjoker-flappy.webp'), cache: 'force-cache' }}
+            source={{ uri: uiAsset('/brand/tjoker-game-flappy.webp'), cache: 'force-cache' }}
             style={styles.playerImg}
             resizeMode="contain"
           />
@@ -885,7 +885,7 @@ export function FlappyTjokerMiniGame({ onClose, onBestUpdated }: FlappyTjokerMin
         <View style={styles.overOverlay}>
           <View style={styles.overCard}>
             <Image
-              source={{ uri: uiAsset('/brand/tjoker-flappy.webp'), cache: 'force-cache' }}
+              source={{ uri: uiAsset('/brand/tjoker-game-flappy.webp'), cache: 'force-cache' }}
               style={styles.overIcon}
               resizeMode="contain"
             />

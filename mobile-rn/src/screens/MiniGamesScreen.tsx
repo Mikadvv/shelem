@@ -447,6 +447,7 @@ export function MiniGamesScreen({
       </View>
 
       {/* Active Mini-Game Modal: Jump */}
+      {/* Active Mini-Game Modal: Jump (Tjoker Runner) */}
       <Modal
         visible={activeGame === 'jump'}
         transparent
@@ -456,22 +457,15 @@ export function MiniGamesScreen({
           refreshRecords();
         }}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{t('kmg_jump_title')}</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setActiveGame(null);
-                  refreshRecords();
-                }}
-                style={styles.closeBtn}
-                accessibilityLabel={t('kzh0hg0')}
-              >
-                <Text style={styles.closeTxt}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <JokerJumpMiniGame />
+        <View style={styles.flappyBackdrop}>
+          <View style={styles.flappyFrame}>
+            <JokerJumpMiniGame
+              onClose={() => {
+                setActiveGame(null);
+                refreshRecords();
+              }}
+              onBestUpdated={(best) => setJumpBest(best)}
+            />
           </View>
         </View>
       </Modal>
