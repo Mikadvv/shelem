@@ -157,7 +157,7 @@ const PIN_BOT_AVATAR = '/assets/brand/tjoker-player.webp';
 const MAX_ROUNDS = 4;
 const ROTATION_LIMIT = 3;
 const COUNTDOWN_MS = 3000;
-const ROUND_OVER_MS = 2800;
+const ROUND_OVER_MS = 4200;
 const ROOM_TTL_MS = 25 * 60 * 1000;
 const TWO_PI = Math.PI * 2;
 const LAUNCH_ANGLE = Math.PI / 2; // bottom arrow (6 o'clock)
@@ -990,8 +990,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
         fromUserId: acc.userId,
         fromName: acc.displayName || acc.handle,
         roomId: `pinwheel:${room.id}`,
-        roomTitle: 'توکر تیرانداز',
-        message: `${acc.displayName || acc.handle} شما را به توکر تیرانداز دعوت کرد! (کد: ${room.inviteCode})`,
+        roomTitle: 'توکر کماندار',
+        message: `${acc.displayName || acc.handle} شما را به توکر کماندار دعوت کرد! (کد: ${room.inviteCode})`,
       });
     }
     res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });

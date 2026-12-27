@@ -142,7 +142,7 @@ export function MiniGamesScreen({
       title: t('kmg_jump_title'),
       desc: t('kmg_jump_desc'),
       icon: uiAsset('/brand/tjoker-player.webp'),
-      iconRatio: 128 / 151,
+      iconRatio: 512 / 488,
       best: jumpBest,
       badge: t('kmg_badge_solo'),
       accent: 'emerald' as const,
@@ -153,7 +153,7 @@ export function MiniGamesScreen({
       title: t('kmg_flappy_title'),
       desc: t('kmg_flappy_desc'),
       icon: uiAsset('/brand/tjoker-flappy.webp'),
-      iconRatio: 220 / 168,
+      iconRatio: 512 / 512,
       best: flappyBest,
       badge: t('kmg_badge_solo'),
       accent: 'gold' as const,
@@ -382,7 +382,7 @@ export function MiniGamesScreen({
           </View>
 
           {/* Game List */}
-          <View style={{ width: rowW, gap: 14 }}>
+          <View style={{ width: rowW, gap: 18, paddingTop: 8 }}>
             {category === 'solo' ? (
               <>
                 {soloGames.map((game) => (
@@ -395,20 +395,28 @@ export function MiniGamesScreen({
                       game.accent === 'gold' && styles.gameCardGold,
                     ]}
                   >
-                    {/* Right-side icon medallion */}
+                    {/* Right-side 3D pop-out icon medallion */}
                     <View
                       style={[
                         styles.iconFrame,
                         game.accent === 'gold' && styles.iconFrameGold,
                       ]}
                     >
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.iconBackHalo,
+                          game.accent === 'gold' && styles.iconBackHaloGold,
+                        ]}
+                      />
                       <Image
                         source={{ uri: game.icon, cache: 'force-cache' }}
-                        style={
+                        style={[
+                          styles.popCharImg,
                           game.iconRatio >= 1
-                            ? { width: 98, height: Math.round(98 / game.iconRatio) }
-                            : { height: 98, width: Math.round(98 * game.iconRatio) }
-                        }
+                            ? { width: 120, height: Math.round(120 / game.iconRatio) }
+                            : { height: 120, width: Math.round(120 * game.iconRatio) },
+                        ]}
                         resizeMode="contain"
                       />
                     </View>
@@ -513,9 +521,10 @@ export function MiniGamesScreen({
                   style={styles.gameCard}
                 >
                   <View style={[styles.iconFrame, styles.iconFrameGold]}>
+                    <View pointerEvents="none" style={[styles.iconBackHalo, styles.iconBackHaloGold]} />
                     <Image
                       source={{ uri: uiAsset('/brand/tjoker-archer.webp'), cache: 'force-cache' }}
-                      style={{ width: 96, height: 82 }}
+                      style={[styles.popCharImg, { width: 112, height: 95 }]}
                       resizeMode="contain"
                     />
                   </View>
@@ -825,12 +834,13 @@ const styles = StyleSheet.create({
   gameCard: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
     padding: 12,
     borderRadius: 18,
     backgroundColor: 'rgba(6, 46, 36, 0.94)',
     borderWidth: 1.8,
     borderColor: '#d4af37',
+    overflow: 'visible',
   },
   gameCardGold: {
     backgroundColor: 'rgba(10, 52, 39, 0.95)',
@@ -840,21 +850,45 @@ const styles = StyleSheet.create({
     width: 82,
     height: 82,
     borderRadius: 16,
-    backgroundColor: 'rgba(3, 22, 17, 0.85)',
-    borderWidth: 1.6,
-    borderColor: 'rgba(212, 175, 55, 0.72)',
+    backgroundColor: 'rgba(3, 22, 17, 0.88)',
+    borderWidth: 1.8,
+    borderColor: 'rgba(212, 175, 55, 0.78)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
+    position: 'relative',
     shadowColor: '#f5d87d',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.6,
-    shadowRadius: 10,
-    elevation: 8,
+    shadowOpacity: 0.65,
+    shadowRadius: 11,
+    elevation: 9,
   },
   iconFrameGold: {
-    backgroundColor: 'rgba(20, 48, 36, 0.92)',
+    backgroundColor: 'rgba(20, 48, 36, 0.94)',
     borderColor: '#fde68a',
+  },
+  iconBackHalo: {
+    position: 'absolute',
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(245, 216, 125, 0.38)',
+    shadowColor: '#34d399',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.55,
+    shadowRadius: 14,
+  },
+  iconBackHaloGold: {
+    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+    borderColor: 'rgba(253, 230, 138, 0.45)',
+    shadowColor: '#fbbf24',
+  },
+  popCharImg: {
+    zIndex: 4,
+    marginTop: -12,
+    marginBottom: -4,
   },
   cardInfo: {
     flex: 1,

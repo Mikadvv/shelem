@@ -79,6 +79,67 @@ const SEAT_COLORS = [
   { shaft: '#0ea5e9', head: '#0ea5e9', border: '#0ea5e9', glow: 'rgba(14, 165, 233, 0.7)' },
 ] as const;
 
+const AMBIENT_ITEMS = [
+  { glyph: '♠', left: '8%', top: '10%', size: 28, color: '#86efac', phase: 0 },
+  { glyph: '♥', left: '82%', top: '13%', size: 26, color: '#fca5a5', phase: 1 },
+  { glyph: '♣', left: '13%', top: '42%', size: 24, color: '#86efac', phase: 2 },
+  { glyph: '♦', left: '85%', top: '46%', size: 26, color: '#fca5a5', phase: 0.5 },
+  { glyph: '🎯', left: '10%', top: '74%', size: 24, color: '#fde68a', phase: 1.5 },
+  { glyph: '🏹', left: '80%', top: '78%', size: 25, color: '#fde68a', phase: 2.5 },
+  { glyph: '♠', left: '48%', top: '8%', size: 22, color: '#6ee7b7', phase: 1.2 },
+] as const;
+
+function AmbientArenaBackdrop() {
+  const drift = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop?.(
+      Animated.sequence([
+        Animated.timing(drift, { toValue: 1, duration: 4200, useNativeDriver: false }),
+        Animated.timing(drift, { toValue: 0, duration: 4200, useNativeDriver: false }),
+      ])
+    );
+    loop?.start?.();
+    return () => loop?.stop?.();
+  }, [drift]);
+
+  const dyA = drift.interpolate({ inputRange: [0, 1], outputRange: [-7, 7] });
+  const dyB = drift.interpolate({ inputRange: [0, 1], outputRange: [7, -7] });
+  const rotA = drift.interpolate({ inputRange: [0, 1], outputRange: ['-8deg', '8deg'] });
+  const rotB = drift.interpolate({ inputRange: [0, 1], outputRange: ['8deg', '-8deg'] });
+
+  return (
+    <View pointerEvents="none" style={styles.ambientBackdrop}>
+      {AMBIENT_ITEMS.map((item, idx) => {
+        const even = idx % 2 === 0;
+        return (
+          <Animated.View
+            key={`amb_${idx}`}
+            style={{
+              position: 'absolute',
+              left: item.left,
+              top: item.top,
+              transform: [
+                { translateY: even ? dyA : dyB },
+                { rotate: even ? rotA : rotB },
+              ],
+            }}
+          >
+            <Text
+              style={[
+                styles.ambientGlyphText,
+                { fontSize: item.size, color: item.color },
+              ]}
+            >
+              {item.glyph}
+            </Text>
+          </Animated.View>
+        );
+      })}
+    </View>
+  );
+}
+
 export function PinWheelDuelGame({
   user,
   friends,
@@ -106,6 +167,7 @@ export function PinWheelDuelGame({
   const [inspectBusy, setInspectBusy] = useState(false);
   const [shooting, setShooting] = useState(false);
   const [pendingPin, setPendingPin] = useState<{ angle: number; seat: 0 | 1 } | null>(null);
+  const [revealResultOverlay, setRevealResultOverlay] = useState(true);
 
   const roomRef = useRef<PinWheelRoomView | null>(null);
   roomRef.current = room;
@@ -125,6 +187,7 @@ export function PinWheelDuelGame({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shootRecoilAnim = useRef(new Animated.Value(0)).current;
   const shakeAnim = useRef(new Animated.Value(0)).current;
+  const zoomScaleAnim = useRef(new Animated.Value(0.65)).current;
   const frozenAngleRef = useRef(0);
   const liveWheelAngleRef = useRef(0);
 
@@ -369,6 +432,34 @@ export function PinWheelDuelGame({
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [room?.id, room?.phase, room?.round, room?.roundStartsAt, room?.baseAngle, room?.speedRadPerSec, room?.lastCollisionAngle, room?.rotationLimit]);
+
+  // Show circular zoomed collision view for ~1.55s before presenting round/match result card
+  useEffect(() => {
+    if (!room) {
+      setRevealResultOverlay(true);
+      return;
+    }
+    const hasCollision =
+      (room.phase === 'round_over' || room.phase === 'finished') &&
+      room.lastCollisionAngle !== null;
+    if (!hasCollision) {
+      setRevealResultOverlay(true);
+      return;
+    }
+    setRevealResultOverlay(false);
+    zoomScaleAnim.setValue(0.62);
+    Animated.spring(zoomScaleAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 85,
+      useNativeDriver: false,
+    }).start();
+
+    const timer = setTimeout(() => {
+      if (mountedRef.current) setRevealResultOverlay(true);
+    }, 1550);
+    return () => clearTimeout(timer);
+  }, [room?.id, room?.phase, room?.round, room?.lastCollisionAngle, zoomScaleAnim]);
 
   const triggerShake = useCallback(() => {
     shakeAnim.setValue(0);
@@ -664,13 +755,13 @@ export function PinWheelDuelGame({
   const oppRemotePeer = opponent ? liveMedia.remotePeerByUserId.get(opponent.userId) : undefined;
   const oppAudioLevel = oppRemotePeer ? Number(liveMedia.audioLevels[oppRemotePeer.peerId] || 0) : 0;
 
-  // Responsive wheel geometry matched to exact SVG box (320x320) & archer height
+  // Responsive wheel geometry matched to exact SVG box (320x320) & larger/lower archer (520x709)
   const wheelGeom = useMemo(() => {
-    const archerH = Math.max(94, Math.min(124, Math.round(arenaSize.h * 0.255)));
-    const archerW = Math.round(archerH * (264 / 360));
-    const availH = arenaSize.h - archerH - 22;
-    const minDim = Math.min(arenaSize.w - 22, availH);
-    const boxSize = Math.max(200, Math.min(316, Math.round(minDim)));
+    const archerH = Math.max(122, Math.min(168, Math.round(arenaSize.h * 0.34)));
+    const archerW = Math.round(archerH * (520 / 709));
+    const availH = arenaSize.h - archerH - 14;
+    const minDim = Math.min(arenaSize.w - 20, availH);
+    const boxSize = Math.max(196, Math.min(312, Math.round(minDim)));
     const scale = boxSize / SVG_SIZE;
     const half = boxSize / 2;
     const rimR = SVG_RIM_R * scale;
@@ -1171,8 +1262,9 @@ export function PinWheelDuelGame({
         <TouchableOpacity
           activeOpacity={1}
           onPress={handleShoot}
-          style={[styles.stageTapArea, { paddingBottom: 0 }]}
+          style={[styles.stageTapArea, { justifyContent: 'flex-end', paddingBottom: 6 }]}
         >
+        <AmbientArenaBackdrop />
         <View style={styles.wheelStageCol}>
           <Animated.View
             style={[
@@ -1299,14 +1391,14 @@ export function PinWheelDuelGame({
                     fill="url(#pinBlockedTex)"
                   />
 
-                  {/* Outer circumference ring drawn BELOW the pin tail balls */}
+                  {/* Outer circumference ring matching blocked wedges background (#14532d) drawn BELOW pin tail balls */}
                   <circle
                     cx={SVG_C}
                     cy={SVG_C}
                     r={SVG_RIM_R}
                     fill="none"
-                    stroke="#22c55e"
-                    strokeWidth="2.4"
+                    stroke="#14532d"
+                    strokeWidth="2.8"
                   />
 
                   {/* Topmost layer: pin tail balls (same color border/fill, sitting cleanly above the outer ring) */}
@@ -1369,8 +1461,8 @@ export function PinWheelDuelGame({
                   height: wheelGeom.rimR * 2,
                   borderRadius: wheelGeom.rimR,
                   backgroundColor: '#020c09',
-                  borderWidth: 2,
-                  borderColor: '#22c55e',
+                  borderWidth: 2.5,
+                  borderColor: '#14532d',
                 }}
               />
             )}
@@ -1451,8 +1543,144 @@ export function PinWheelDuelGame({
           </View>
         ) : null}
 
+        {/* Optical Circular Collision Zoom before announcing loss */}
+        {!revealResultOverlay &&
+        (room.phase === 'round_over' || room.phase === 'finished') &&
+        room.lastCollisionAngle !== null ? (
+          <View pointerEvents="none" style={styles.zoomOverlayWrap}>
+            <Animated.View
+              style={[
+                styles.zoomCircleLens,
+                { transform: [{ scale: zoomScaleAnim }] },
+              ]}
+            >
+              {Platform.OS === 'web' ? (
+                <svg
+                  width={168}
+                  height={168}
+                  viewBox="104 236 112 112"
+                  style={{ display: 'block', pointerEvents: 'none' }}
+                >
+                  <defs>
+                    <pattern
+                      id="pinZoomBlockedTex"
+                      width="32"
+                      height="32"
+                      patternUnits="userSpaceOnUse"
+                    >
+                      <rect width="32" height="32" fill="#14532d" />
+                      <path
+                        d="M8 3.2 C6.4 5.3 3.8 6.8 3.8 8.9 C3.8 10.2 4.8 11 5.9 11 C6.6 11 7.2 10.6 7.5 10.1 L6.7 12.6 L9.3 12.6 L8.5 10.1 C8.8 10.6 9.4 11 10.1 11 C11.2 11 12.2 10.2 12.2 8.9 C12.2 6.8 9.6 5.3 8 3.2 Z"
+                        fill="#22c55e"
+                        fillOpacity="0.42"
+                      />
+                      <path
+                        d="M24 12.5 C24 12.5 19.6 9.6 19.6 6.7 C19.6 5.1 20.8 4 22.1 4 C23 4 23.6 4.5 24 5.2 C24.4 4.5 25 4 25.9 4 C27.2 4 28.4 5.1 28.4 6.7 C28.4 9.6 24 12.5 24 12.5 Z"
+                        fill="#22c55e"
+                        fillOpacity="0.42"
+                      />
+                      <g fill="#22c55e" fillOpacity="0.42">
+                        <circle cx="8" cy="21.4" r="2" />
+                        <circle cx="5.7" cy="24.2" r="2" />
+                        <circle cx="10.3" cy="24.2" r="2" />
+                        <path d="M7.3 24.4 L6.7 28.6 L9.3 28.6 L8.7 24.4 Z" />
+                      </g>
+                      <path
+                        d="M24 19.2 L28.1 24 L24 28.8 L19.9 24 Z"
+                        fill="#22c55e"
+                        fillOpacity="0.42"
+                      />
+                    </pattern>
+                  </defs>
+                  <rect x="0" y="0" width="320" height="360" fill="#03110d" />
+                  <circle cx={SVG_C} cy={SVG_C} r={SVG_RIM_R} fill="#020c09" />
+                  <g
+                    transform={`rotate(${radToDeg(Math.PI / 2 - room.lastCollisionAngle).toFixed(3)} ${SVG_C} ${SVG_C})`}
+                  >
+                    {room.blades.map((blade, idx) => (
+                      <path
+                        key={`zw_${idx}`}
+                        d={wedgeSvgPath(SVG_C, SVG_C, SVG_RIM_R, blade.angle, blade.halfAngle)}
+                        fill="url(#pinZoomBlockedTex)"
+                        stroke="none"
+                      />
+                    ))}
+                    {room.pins.map((pin) => {
+                      const c = SEAT_COLORS[pin.seat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(pin.angle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(pin.angle);
+                      return (
+                        <line
+                          key={`zs_${pin.id}`}
+                          x1={SVG_C}
+                          y1={SVG_C}
+                          x2={tx}
+                          y2={ty}
+                          stroke={c.shaft}
+                          strokeWidth="2.4"
+                        />
+                      );
+                    })}
+                    <line
+                      x1={SVG_C}
+                      y1={SVG_C}
+                      x2={SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle)}
+                      y2={SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle)}
+                      stroke="#ef4444"
+                      strokeWidth="3"
+                    />
+                    <circle
+                      cx={SVG_C}
+                      cy={SVG_C}
+                      r={SVG_RIM_R}
+                      fill="none"
+                      stroke="#14532d"
+                      strokeWidth="2.8"
+                    />
+                    {room.pins.map((pin) => {
+                      const c = SEAT_COLORS[pin.seat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(pin.angle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(pin.angle);
+                      return (
+                        <circle
+                          key={`zb_${pin.id}`}
+                          cx={tx}
+                          cy={ty}
+                          r={SVG_BALL_R}
+                          fill={c.head}
+                          stroke={c.head}
+                          strokeWidth="1"
+                        />
+                      );
+                    })}
+                    {(() => {
+                      const colSeat: 0 | 1 = room.lastCollisionSeat ?? 0;
+                      const c = SEAT_COLORS[colSeat];
+                      const tx = SVG_C + SVG_RIM_R * Math.cos(room.lastCollisionAngle);
+                      const ty = SVG_C + SVG_RIM_R * Math.sin(room.lastCollisionAngle);
+                      return (
+                        <g>
+                          <circle cx={tx} cy={ty} r={SVG_BALL_R + 1.2} fill={c.head} stroke="#ef4444" strokeWidth="2.4" />
+                          <circle cx={tx} cy={ty} r={14} fill="rgba(239,68,68,0.28)" stroke="#fef08a" strokeWidth="2" />
+                        </g>
+                      );
+                    })()}
+                  </g>
+                </svg>
+              ) : (
+                <Text style={styles.roundOverEmoji}>💥</Text>
+              )}
+            </Animated.View>
+            {lastRoundRes ? (
+              <View style={styles.zoomReasonPill}>
+                <Text style={styles.zoomReasonTxt}>{reasonLabel(lastRoundRes.reason)}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Round Over Overlay */}
-        {room.phase === 'round_over' && lastRoundRes ? (
+        {revealResultOverlay && room.phase === 'round_over' && lastRoundRes ? (
           <View style={styles.phaseOverlay}>
             <View style={styles.roundOverCard}>
               <Text style={styles.roundOverEmoji}>
@@ -1477,7 +1705,7 @@ export function PinWheelDuelGame({
         ) : null}
 
         {/* Match Finished Overlay */}
-        {room.phase === 'finished' ? (
+        {revealResultOverlay && room.phase === 'finished' ? (
           <View style={styles.phaseOverlay}>
             <View style={styles.finishCard}>
               <Text style={styles.finishEmoji}>
@@ -2191,13 +2419,26 @@ const styles = StyleSheet.create({
   stageTapArea: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
     backgroundColor: '#03110d',
     position: 'relative',
+    overflow: 'hidden',
+  },
+  ambientBackdrop: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+  },
+  ambientGlyphText: {
+    opacity: 0.085,
+    fontWeight: '900',
   },
   wheelStageCol: {
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
+    zIndex: 2,
   },
   wheelContainer: {
     position: 'relative',
@@ -2205,7 +2446,48 @@ const styles = StyleSheet.create({
   archerTapWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
+    marginTop: 0,
+  },
+  zoomOverlayWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    zIndex: 850,
+    backgroundColor: 'rgba(2, 12, 9, 0.45)',
+  },
+  zoomCircleLens: {
+    width: 168,
+    height: 168,
+    borderRadius: 84,
+    overflow: 'hidden',
+    borderWidth: 3.5,
+    borderColor: '#ef4444',
+    backgroundColor: '#03110d',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#ef4444',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.85,
+    shadowRadius: 18,
+    elevation: 14,
+  },
+  zoomReasonPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(127, 29, 29, 0.92)',
+    borderWidth: 1.4,
+    borderColor: '#fde68a',
+  },
+  zoomReasonTxt: {
+    color: '#fef08a',
+    fontSize: 12.5,
+    fontWeight: '900',
   },
   hubReadout: {
     position: 'absolute',

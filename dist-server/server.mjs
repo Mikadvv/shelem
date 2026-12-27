@@ -595,7 +595,7 @@ var PIN_BOT_AVATAR = "/assets/brand/tjoker-player.webp";
 var MAX_ROUNDS = 4;
 var ROTATION_LIMIT = 3;
 var COUNTDOWN_MS = 3e3;
-var ROUND_OVER_MS = 2800;
+var ROUND_OVER_MS = 4200;
 var ROOM_TTL_MS = 25 * 60 * 1e3;
 var TWO_PI = Math.PI * 2;
 var LAUNCH_ANGLE = Math.PI / 2;
@@ -1284,8 +1284,8 @@ function registerPinWheelRoutes(app, deps) {
         fromUserId: acc.userId,
         fromName: acc.displayName || acc.handle,
         roomId: `pinwheel:${room.id}`,
-        roomTitle: "\u062A\u0648\u06A9\u0631 \u062A\u06CC\u0631\u0627\u0646\u062F\u0627\u0632",
-        message: `${acc.displayName || acc.handle} \u0634\u0645\u0627 \u0631\u0627 \u0628\u0647 \u062A\u0648\u06A9\u0631 \u062A\u06CC\u0631\u0627\u0646\u062F\u0627\u0632 \u062F\u0639\u0648\u062A \u06A9\u0631\u062F! (\u06A9\u062F: ${room.inviteCode})`
+        roomTitle: "\u062A\u0648\u06A9\u0631 \u06A9\u0645\u0627\u0646\u062F\u0627\u0631",
+        message: `${acc.displayName || acc.handle} \u0634\u0645\u0627 \u0631\u0627 \u0628\u0647 \u062A\u0648\u06A9\u0631 \u06A9\u0645\u0627\u0646\u062F\u0627\u0631 \u062F\u0639\u0648\u062A \u06A9\u0631\u062F! (\u06A9\u062F: ${room.inviteCode})`
       });
     }
     res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
