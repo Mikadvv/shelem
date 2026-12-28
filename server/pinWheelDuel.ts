@@ -567,6 +567,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     accepted: boolean;
     outcome: 'stuck' | 'hit_blade' | 'hit_pin' | 'ignored';
     angle: number | null;
+    angleSource?: 'client' | 'server';
+    driftRad?: number;
   } => {
     if (
       room.phase !== 'playing' ||
@@ -582,21 +584,23 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       return { accepted: false, outcome: 'ignored', angle: null };
     }
 
-    // Use the exact angle under the archer's arrow tip when the player tapped.
-    // Allow a generous real-world ping/jitter window so mobile latency never causes
-    // false teleported shots or unfair losses; if the client clock is wildly stale
-    // (e.g. tab backgrounded), safely ignore instead of firing into a random wedge.
+    // Use the exact angle under the archer's arrow tip when the player tapped — but
+    // a stalled mobile request (we measured 2-10s on Iranian links) delivers an angle
+    // that is already behind the spinning wheel. Never swallow that shot: if it drifted
+    // past the tolerance, land it at the server's current wheel angle instead (the
+    // player's own screen shows the same wheel), rather than returning 'ignored'.
     const serverWheelAngle = getWheelAngleAt(room, now);
     const serverLocalAngle = normalizeAngle(LAUNCH_ANGLE - serverWheelAngle);
     let localAngle = serverLocalAngle;
+    let angleSource: 'client' | 'server' = 'server';
+    let driftRad = 0;
     if (typeof clientShotAngle === 'number' && Number.isFinite(clientShotAngle)) {
       const normalizedClient = normalizeAngle(clientShotAngle);
       const maxDriftRad = Math.min(Math.PI * 0.95, Math.abs(room.speedRadPerSec) * 1.6 + 0.25);
-      if (angularDist(normalizedClient, serverLocalAngle) <= maxDriftRad) {
+      driftRad = angularDist(normalizedClient, serverLocalAngle);
+      if (driftRad <= maxDriftRad) {
         localAngle = normalizedClient;
-      } else {
-        // Resync client cleanly without registering an unfair false collision
-        return { accepted: false, outcome: 'ignored', angle: null };
+        angleSource = 'client';
       }
     }
 
@@ -604,7 +608,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
 
     if (collision) {
       finishRound(room, player, collision, localAngle);
-      return { accepted: true, outcome: collision, angle: localAngle };
+      return { accepted: true, outcome: collision, angle: localAngle, angleSource, driftRad };
     }
 
     const pin: PinWheelPin = {
@@ -624,7 +628,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     broadcast(room);
     scheduleBotTurnIfNeeded(room);
 
-    return { accepted: true, outcome: 'stuck', angle: localAngle };
+    return { accepted: true, outcome: 'stuck', angle: localAngle, angleSource, driftRad };
   };
 
   const scheduleBotTurnIfNeeded = (room: PinWheelRoom) => {
@@ -946,6 +950,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       round: Number(round || 0),
       accepted: result.accepted,
       outcome: result.outcome,
+      angleSource: result.angleSource,
+      drift: result.driftRad === undefined ? undefined : Math.round(result.driftRad * 1000) / 1000,
       lateMs: Date.now() - deadlineBefore,
       stayMs: Date.now() - room.turnDeadlineAt,
       phaseBefore,

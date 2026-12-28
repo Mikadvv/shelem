@@ -1117,19 +1117,21 @@ function registerPinWheelRoutes(app, deps) {
     const serverWheelAngle = getWheelAngleAt(room, now);
     const serverLocalAngle = normalizeAngle(LAUNCH_ANGLE - serverWheelAngle);
     let localAngle = serverLocalAngle;
+    let angleSource = "server";
+    let driftRad = 0;
     if (typeof clientShotAngle === "number" && Number.isFinite(clientShotAngle)) {
       const normalizedClient = normalizeAngle(clientShotAngle);
       const maxDriftRad = Math.min(Math.PI * 0.95, Math.abs(room.speedRadPerSec) * 1.6 + 0.25);
-      if (angularDist(normalizedClient, serverLocalAngle) <= maxDriftRad) {
+      driftRad = angularDist(normalizedClient, serverLocalAngle);
+      if (driftRad <= maxDriftRad) {
         localAngle = normalizedClient;
-      } else {
-        return { accepted: false, outcome: "ignored", angle: null };
+        angleSource = "client";
       }
     }
     const collision = checkCollision(room, localAngle);
     if (collision) {
       finishRound(room, player, collision, localAngle);
-      return { accepted: true, outcome: collision, angle: localAngle };
+      return { accepted: true, outcome: collision, angle: localAngle, angleSource, driftRad };
     }
     const pin = {
       id: `p_${now}_${room.pins.length}`,
@@ -1146,7 +1148,7 @@ function registerPinWheelRoutes(app, deps) {
     armTurnTimer(room);
     broadcast(room);
     scheduleBotTurnIfNeeded(room);
-    return { accepted: true, outcome: "stuck", angle: localAngle };
+    return { accepted: true, outcome: "stuck", angle: localAngle, angleSource, driftRad };
   };
   const scheduleBotTurnIfNeeded = (room) => {
     clearBotTimer(room);
@@ -1414,6 +1416,8 @@ function registerPinWheelRoutes(app, deps) {
       round: Number(round || 0),
       accepted: result.accepted,
       outcome: result.outcome,
+      angleSource: result.angleSource,
+      drift: result.driftRad === void 0 ? void 0 : Math.round(result.driftRad * 1e3) / 1e3,
       lateMs: Date.now() - deadlineBefore,
       stayMs: Date.now() - room.turnDeadlineAt,
       phaseBefore,
