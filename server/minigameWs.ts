@@ -1,23 +1,28 @@
 /**
- * Tiny WebSocket hub for the 2-player mini-games (Tjoker Archer / Card Speed Duel).
+ * Tiny WebSocket hub for realtime game sync.
  *
- * Why: the games used long-polling (`/wait`), so a dropped network connection could
- * leave a client frozen for up to ~26s (18s server hold + 25s client timeout + retry).
- * With one persistent WebSocket per player the server pushes every room broadcast
- * immediately, and a dead link is detected in seconds (heartbeat), so reconnect is fast.
+ * Kinds:
+ *   - 'pinwheel' / 'duel' : 2-player mini-games → the server pushes the full room
+ *     snapshot on every broadcast (no long-poll wait, no 18s hold).
+ *   - 'table' / 'match'   : card tables (waiting room) and live Shelem/Hokm matches →
+ *     the server pushes a light `{type:'update'}` notification whenever the state
+ *     changed; the client then refreshes with its normal REST call. This removes the
+ *     1.2s–1.5s polling lag and, with hundreds/thousands of rooms, replaces
+ *     "poll every client every second" with one push per state change.
  *
- * Memory: 2 sockets per room, a few bytes per broadcast → negligible.
+ * Memory: a few sockets per room, a few bytes per update → negligible.
  * Auth: the socket connects to `/api/minigame-ws`, then sends
- *   { type:'sub', game:'pinwheel'|'duel', roomId, token, version }
+ *   { type:'sub', game:'pinwheel'|'duel'|'table'|'match', roomId, token, version }
  * The token is validated against the same sessions table as the REST API. The token is
- * NOT put in the URL (so it never lands in proxy access logs).
+ * NOT put in the URL (so it never lands in proxy access logs). One socket can hold
+ * several subscriptions (e.g. table + match + mini-game at the same time).
  *
- * The legacy long-poll endpoints stay in place as an automatic fallback.
+ * The legacy long-poll / polling endpoints stay in place as an automatic fallback.
  */
 import type { Server as HttpServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 
-export type MiniGameKind = 'pinwheel' | 'duel';
+export type MiniGameKind = 'pinwheel' | 'duel' | 'table' | 'match';
 
 export interface MiniGameAccess {
   /** Room membership check (same rule the REST endpoints use). */
@@ -57,16 +62,9 @@ export function subscribeMiniGame(kind: MiniGameKind, roomId: string, sock: Subs
   };
 }
 
-/** Push a room state to every socket subscribed to that room. Returns how many got it. */
-export function publishMiniGame(
-  kind: MiniGameKind,
-  roomId: string,
-  room: unknown,
-  serverTime: number
-): number {
+function broadcastToRoom(kind: MiniGameKind, roomId: string, msg: string): number {
   const set = subscribers.get(keyOf(kind, roomId));
   if (!set || set.size === 0) return 0;
-  const msg = JSON.stringify({ type: 'room', room, serverTime });
   let sent = 0;
   for (const s of set) {
     try {
@@ -79,6 +77,24 @@ export function publishMiniGame(
     }
   }
   return sent;
+}
+
+/** Push a room state to every socket subscribed to that room. Returns how many got it. */
+export function publishMiniGame(
+  kind: MiniGameKind,
+  roomId: string,
+  room: unknown,
+  serverTime: number
+): number {
+  return broadcastToRoom(kind, roomId, JSON.stringify({ type: 'room', room, serverTime }));
+}
+
+/**
+ * Push a light "state changed" notification for table/match rooms. The client uses it
+ * as a trigger to run its normal state fetch immediately.
+ */
+export function publishRealtimeUpdate(kind: MiniGameKind, roomId: string): number {
+  return broadcastToRoom(kind, roomId, JSON.stringify({ type: 'update', kind, id: roomId }));
 }
 
 /** Tell subscribers the room is gone and drop them. */
@@ -132,10 +148,8 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
   });
 
   wss.on('connection', (ws: WebSocket) => {
-    let unsub: (() => void) | null = null;
-    let subKind: MiniGameKind | null = null;
-    let subRoomId = '';
-    let subUserId = '';
+    // key ("kind:roomId") → unsubscribe fn; one socket may hold many subscriptions.
+    const subs = new Map<string, () => void>();
     let lastMsgAt = Date.now();
     let msgCount = 0;
 
@@ -155,9 +169,7 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
     const hb = setInterval(() => {
       if (!alive) {
         opts.log?.('minigame_ws_dead', {
-          kind: subKind,
-          roomId: subRoomId,
-          userId: subUserId,
+          subs: Array.from(subs.keys()),
           silentMs: Date.now() - lastMsgAt,
           msgCount,
         });
@@ -179,19 +191,22 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
 
     const cleanup = () => {
       clearInterval(hb);
-      if (unsub) {
-        unsub();
-        unsub = null;
+      for (const unsub of subs.values()) {
+        try {
+          unsub();
+        } catch {
+          // ignore
+        }
       }
+      subs.clear();
     };
     ws.on('error', cleanup);
     ws.on('close', (code: number) => {
+      const keys = Array.from(subs.keys());
       cleanup();
-      if (subKind) {
+      if (keys.length > 0) {
         opts.log?.('minigame_ws_close', {
-          kind: subKind,
-          roomId: subRoomId,
-          userId: subUserId,
+          subs: keys,
           code,
           silentMs: Date.now() - lastMsgAt,
           msgCount,
@@ -215,38 +230,62 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
         return;
       }
 
-      if (msg.type === 'sub' && !unsub) {
-        const kind: MiniGameKind = msg.game === 'duel' ? 'duel' : 'pinwheel';
+      const kindOf = (rawKind: unknown): MiniGameKind => {
+        const k = String(rawKind || '');
+        if (k === 'duel' || k === 'table' || k === 'match') return k;
+        return 'pinwheel';
+      };
+
+      if (msg.type === 'sub') {
+        const kind = kindOf(msg.game);
         const roomId = String(msg.roomId || '');
         const token = String(msg.token || '');
         const userId = token ? opts.resolveUserId(token) : null;
         const access = accessByName.get(kind);
         if (!userId || !roomId || !access || !access.isMember(roomId, userId)) {
-          send({ type: 'gone' });
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
+          // Do not kill the whole socket: it may carry other valid subscriptions.
+          send({ type: 'gone', kind, id: roomId });
           return;
         }
-        subKind = kind;
-        subRoomId = roomId;
-        subUserId = userId;
-        access.touch?.(roomId, userId);
-        unsub = subscribeMiniGame(kind, roomId, ws as unknown as Subscriber);
-        // Initial sync: answer immediately with the current state (so a reconnect
-        // catches up in one round-trip instead of waiting for the next broadcast).
+        const key = keyOf(kind, roomId);
+        if (!subs.has(key)) {
+          access.touch?.(roomId, userId);
+          subs.set(key, subscribeMiniGame(kind, roomId, ws as unknown as Subscriber));
+          opts.log?.('minigame_ws_sub', { kind, roomId, userId });
+        }
+        // Initial sync for state-pushing kinds (mini-games). Table/match clients fetch
+        // the state themselves right after subscribing.
         const view = access.getView(roomId);
         if (view) send({ type: 'room', room: view.room, serverTime: view.serverTime });
-        opts.log?.('minigame_ws_sub', { kind, roomId, userId });
         return;
       }
 
-      if (msg.type === 'resync' && subKind) {
-        const access = accessByName.get(subKind);
-        const view = access?.getView(subRoomId);
-        if (view) send({ type: 'room', room: view.room, serverTime: view.serverTime });
+      if (msg.type === 'unsub') {
+        const kind = kindOf(msg.game);
+        const roomId = String(msg.roomId || '');
+        const key = keyOf(kind, roomId);
+        const unsub = subs.get(key);
+        if (unsub) {
+          unsub();
+          subs.delete(key);
+        }
+        return;
+      }
+
+      if (msg.type === 'resync') {
+        if (msg.game && msg.roomId) {
+          const kind = kindOf(msg.game);
+          const view = accessByName.get(kind)?.getView(String(msg.roomId));
+          if (view) send({ type: 'room', room: view.room, serverTime: view.serverTime });
+          return;
+        }
+        for (const key of subs.keys()) {
+          const idx = key.indexOf(':');
+          const kind = key.slice(0, idx) as MiniGameKind;
+          const roomId = key.slice(idx + 1);
+          const view = accessByName.get(kind)?.getView(roomId);
+          if (view) send({ type: 'room', room: view.room, serverTime: view.serverTime });
+        }
       }
     });
   });

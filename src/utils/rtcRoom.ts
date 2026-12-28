@@ -291,8 +291,18 @@ export function useRtcRoom(opts: RtcApiOptions): {
     const ensurePeer = (info: { peerId: string; userId?: string; displayName?: string }): PeerEntry => {
       const existing = entries.get(info.peerId);
       if (existing) {
-        if (info.displayName) existing.displayName = info.displayName;
-        if (info.userId && !existing.userId) existing.userId = info.userId;
+        let changed = false;
+        if (info.displayName && existing.displayName !== info.displayName) {
+          existing.displayName = info.displayName;
+          changed = true;
+        }
+        if (info.userId && !existing.userId) {
+          existing.userId = info.userId;
+          changed = true;
+        }
+        // A peer entry can first be created from an offer (no userId); republish once the
+        // identity arrives so the seat lookup by userId picks up its video stream.
+        if (changed) publish();
         return existing;
       }
       const pc = new RTCPeerConnection({ iceServers });
@@ -347,6 +357,15 @@ export function useRtcRoom(opts: RtcApiOptions): {
         } else if (pc.connectionState === 'failed') {
           // ICE died (e.g. the laptop was hibernated / network switched) — rebuild the mesh.
           rejoinNow();
+        } else if (pc.connectionState === 'disconnected') {
+          // 'disconnected' is often transient (Wi-Fi blip); if it does not recover shortly,
+          // rebuild the mesh too, otherwise the camera/voice stays dead until a reload.
+          setTimeout(() => {
+            if (cancelled || entries.get(info.peerId)?.pc !== pc) return;
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+              rejoinNow();
+            }
+          }, 3500);
         }
       };
 

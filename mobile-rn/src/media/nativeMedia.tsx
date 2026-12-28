@@ -364,8 +364,19 @@ export function useRtcRoom(opts: {
     const ensurePeer = (info: any) => {
       const existing = entries.get(info.peerId);
       if (existing) {
-        if (info.displayName) existing.displayName = info.displayName;
-        if (info.userId && !existing.userId) existing.userId = info.userId;
+        let changed = false;
+        if (info.displayName && existing.displayName !== info.displayName) {
+          existing.displayName = info.displayName;
+          changed = true;
+        }
+        if (info.userId && !existing.userId) {
+          existing.userId = info.userId;
+          changed = true;
+        }
+        // An offer can arrive before the peer-joined message (so the entry was created
+        // without a userId); republish once the identity is known, otherwise the seat
+        // lookup by userId never picks up this peer's stream ("camera not connected").
+        if (changed) publish();
         return existing;
       }
       const pc = new RTCPeerConnection({ iceServers } as any);
@@ -406,12 +417,41 @@ export function useRtcRoom(opts: {
         }
         publish();
       };
+      // Auto-recover a dead media path (mobile network switch, ICE failure): the smaller
+      // peerId is always the offerer, so it restarts ICE itself, while the other side asks
+      // it to renegotiate. Without this the failed connection stayed dead until a reload.
+      let restartTimer: ReturnType<typeof setTimeout> | null = null;
       pc.onconnectionstatechange = () => {
-        if (!cancelled && pc.connectionState === 'connected') {
+        if (cancelled) return;
+        const st = pc.connectionState;
+        if (st === 'connected') {
+          if (restartTimer) {
+            clearTimeout(restartTimer);
+            restartTimer = null;
+          }
           setStatus('live');
           void ShelemNative.setSpeakerphoneOn(true);
           void applyLowBandwidthSenderParams(pc);
           void emit(info.peerId, { type: 'media-state', camOn: camOnRef.current, micOn: micOnRef.current });
+          return;
+        }
+        if (st === 'failed' || st === 'disconnected') {
+          if (restartTimer) return;
+          restartTimer = setTimeout(() => {
+            restartTimer = null;
+            if (cancelled || entries.get(entry.peerId)?.pc !== pc) return;
+            if (pc.connectionState === 'connected') return;
+            if (peerId < entry.peerId) {
+              try {
+                (pc as any).restartIce?.();
+              } catch {
+                // ignore
+              }
+              void makeOffer(entry);
+            } else {
+              void emit(entry.peerId, { type: 'renegotiate' });
+            }
+          }, st === 'failed' ? 700 : 3000);
         }
       };
       publish();
@@ -467,6 +507,18 @@ export function useRtcRoom(opts: {
           }
           if (changed) publish();
         }
+        return;
+      }
+      if (data.type === 'renegotiate') {
+        // The other side's ICE path died and it is not the offerer → restart our side.
+        const entry = entries.get(msg.from);
+        if (!entry) return;
+        try {
+          (entry.pc as any).restartIce?.();
+        } catch {
+          // ignore
+        }
+        await makeOffer(entry);
         return;
       }
       if (data.type === 'offer') {

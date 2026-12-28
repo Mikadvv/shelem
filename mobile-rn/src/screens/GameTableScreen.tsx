@@ -2,6 +2,7 @@ import { t } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, ImageBackground, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { bidLiveMatch, chooseLiveHokmTrump, discardLiveMatch, fetchLiveMatch, nextHandLiveMatch, playLiveMatchCard, requestServerBotBid, requestServerBotKittyDiscard, requestServerBotPlayCard, requestServerHokmBotPlayCard, requestServerHokmBotTrump, sendLiveMatchChat, setLiveMatchMediaPermission, updateActiveSkin } from '../api/client';
+import { subscribeRealtimeUpdate } from '../api/realtimeUpdate';
 import { CardView } from '../components/CardView';
 import { SeatPingBadge } from '../components/SeatPingBadge';
 import { VoiceLevelRing } from '../components/VoiceLevelRing';
@@ -1602,10 +1603,16 @@ export function GameTableScreen({
       }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 1200);
+    // Realtime push: fetch the match state the instant the server reports a change
+    // (slow poll kept only as a fallback when the WebSocket is unavailable).
+    const unsubRealtime = subscribeRealtimeUpdate('match', roomId, () => {
+      if (!cancelled) void poll();
+    });
+    const timer = setInterval(() => void poll(), 5000);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      unsubRealtime();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLive, roomId]);

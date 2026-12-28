@@ -611,10 +611,9 @@ function subscribeMiniGame(kind, roomId, sock) {
     if (cur.size === 0) subscribers.delete(key);
   };
 }
-function publishMiniGame(kind, roomId, room, serverTime) {
+function broadcastToRoom(kind, roomId, msg) {
   const set = subscribers.get(keyOf(kind, roomId));
   if (!set || set.size === 0) return 0;
-  const msg = JSON.stringify({ type: "room", room, serverTime });
   let sent = 0;
   for (const s of set) {
     try {
@@ -626,6 +625,12 @@ function publishMiniGame(kind, roomId, room, serverTime) {
     }
   }
   return sent;
+}
+function publishMiniGame(kind, roomId, room, serverTime) {
+  return broadcastToRoom(kind, roomId, JSON.stringify({ type: "room", room, serverTime }));
+}
+function publishRealtimeUpdate(kind, roomId) {
+  return broadcastToRoom(kind, roomId, JSON.stringify({ type: "update", kind, id: roomId }));
 }
 function closeMiniGameRoom(kind, roomId) {
   const key = keyOf(kind, roomId);
@@ -657,10 +662,7 @@ function attachMiniGameWebSocket(httpServer, opts) {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
   wss.on("connection", (ws) => {
-    let unsub = null;
-    let subKind = null;
-    let subRoomId = "";
-    let subUserId = "";
+    const subs = /* @__PURE__ */ new Map();
     let lastMsgAt = Date.now();
     let msgCount = 0;
     const send = (obj) => {
@@ -676,9 +678,7 @@ function attachMiniGameWebSocket(httpServer, opts) {
     const hb = setInterval(() => {
       if (!alive) {
         opts.log?.("minigame_ws_dead", {
-          kind: subKind,
-          roomId: subRoomId,
-          userId: subUserId,
+          subs: Array.from(subs.keys()),
           silentMs: Date.now() - lastMsgAt,
           msgCount
         });
@@ -697,19 +697,21 @@ function attachMiniGameWebSocket(httpServer, opts) {
     if (typeof hb.unref === "function") hb.unref();
     const cleanup = () => {
       clearInterval(hb);
-      if (unsub) {
-        unsub();
-        unsub = null;
+      for (const unsub of subs.values()) {
+        try {
+          unsub();
+        } catch {
+        }
       }
+      subs.clear();
     };
     ws.on("error", cleanup);
     ws.on("close", (code) => {
+      const keys = Array.from(subs.keys());
       cleanup();
-      if (subKind) {
+      if (keys.length > 0) {
         opts.log?.("minigame_ws_close", {
-          kind: subKind,
-          roomId: subRoomId,
-          userId: subUserId,
+          subs: keys,
           code,
           silentMs: Date.now() - lastMsgAt,
           msgCount
@@ -730,34 +732,56 @@ function attachMiniGameWebSocket(httpServer, opts) {
         send({ type: "pong", serverTime: Date.now() });
         return;
       }
-      if (msg.type === "sub" && !unsub) {
-        const kind = msg.game === "duel" ? "duel" : "pinwheel";
+      const kindOf = (rawKind) => {
+        const k = String(rawKind || "");
+        if (k === "duel" || k === "table" || k === "match") return k;
+        return "pinwheel";
+      };
+      if (msg.type === "sub") {
+        const kind = kindOf(msg.game);
         const roomId = String(msg.roomId || "");
         const token = String(msg.token || "");
         const userId = token ? opts.resolveUserId(token) : null;
         const access = accessByName.get(kind);
         if (!userId || !roomId || !access || !access.isMember(roomId, userId)) {
-          send({ type: "gone" });
-          try {
-            ws.close();
-          } catch {
-          }
+          send({ type: "gone", kind, id: roomId });
           return;
         }
-        subKind = kind;
-        subRoomId = roomId;
-        subUserId = userId;
-        access.touch?.(roomId, userId);
-        unsub = subscribeMiniGame(kind, roomId, ws);
+        const key = keyOf(kind, roomId);
+        if (!subs.has(key)) {
+          access.touch?.(roomId, userId);
+          subs.set(key, subscribeMiniGame(kind, roomId, ws));
+          opts.log?.("minigame_ws_sub", { kind, roomId, userId });
+        }
         const view = access.getView(roomId);
         if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
-        opts.log?.("minigame_ws_sub", { kind, roomId, userId });
         return;
       }
-      if (msg.type === "resync" && subKind) {
-        const access = accessByName.get(subKind);
-        const view = access?.getView(subRoomId);
-        if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
+      if (msg.type === "unsub") {
+        const kind = kindOf(msg.game);
+        const roomId = String(msg.roomId || "");
+        const key = keyOf(kind, roomId);
+        const unsub = subs.get(key);
+        if (unsub) {
+          unsub();
+          subs.delete(key);
+        }
+        return;
+      }
+      if (msg.type === "resync") {
+        if (msg.game && msg.roomId) {
+          const kind = kindOf(msg.game);
+          const view = accessByName.get(kind)?.getView(String(msg.roomId));
+          if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
+          return;
+        }
+        for (const key of subs.keys()) {
+          const idx = key.indexOf(":");
+          const kind = key.slice(0, idx);
+          const roomId = key.slice(idx + 1);
+          const view = accessByName.get(kind)?.getView(roomId);
+          if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
+        }
       }
     });
   });
@@ -5677,6 +5701,89 @@ async function startServer() {
     const free = room.seats.find((s) => !s.userId && !s.invitedUserId);
     return free ? free.seat : -1;
   };
+  registerMiniGameAccess("table", {
+    isMember: (roomId, userId) => Boolean(db.rooms[roomId]?.seats?.some((s) => s.userId === userId)),
+    getView: () => null
+  });
+  registerMiniGameAccess("match", {
+    isMember: (roomId, userId) => Boolean(liveMatches.get(roomId)?.seats?.some((s) => s.userId === userId)),
+    getView: () => null
+  });
+  const realtimeFingerprints = /* @__PURE__ */ new Map();
+  const realtimeFingerprintOf = (kind, id) => {
+    if (kind === "table") {
+      const room = db.rooms[id];
+      if (!room) return "";
+      return [
+        room.updatedAt || 0,
+        room.status,
+        (room.seats || []).map((s) => `${s.userId || "-"}:${s.ready ? 1 : 0}:${s.ruleVote || ""}:${s.mediaVote ? 1 : 0}`).join(","),
+        (room.messages || []).length,
+        room.ruleLockedByMajority || ""
+      ].join("|");
+    }
+    const m = liveMatches.get(id);
+    if (!m) return "";
+    return [
+      m.updatedAt || 0,
+      m.phase,
+      m.status,
+      m.roundNumber,
+      m.turnSeat,
+      m.turnStartedAt || 0,
+      (m.trickCards || []).length,
+      (m.hands || []).map((h) => h?.length || 0).join(","),
+      m.discardedCards?.length || 0,
+      `${m.scoreTeamA}:${m.scoreTeamB}:${m.cumulativeA}:${m.cumulativeB}:${m.roundsTeamA}:${m.roundsTeamB}`,
+      (m.nextHandReadySeats || []).length,
+      (m.chat || []).length,
+      m.trumpSuit || "",
+      m.currentBid || 0,
+      m.bidderSeat ?? ""
+    ].join("|");
+  };
+  const notifyRealtimeState = (kind, id) => {
+    try {
+      const fp = realtimeFingerprintOf(kind, id);
+      if (!fp) return;
+      const key = `${kind}:${id}`;
+      if (realtimeFingerprints.get(key) === fp) return;
+      if (realtimeFingerprints.size > 4e3) realtimeFingerprints.clear();
+      realtimeFingerprints.set(key, fp);
+      publishRealtimeUpdate(kind, id);
+    } catch {
+    }
+  };
+  app.use((req, res, next) => {
+    const reqPath = req.path || "";
+    if (reqPath === "/api/rooms/enter" || reqPath === "/api/rooms/create" || reqPath === "/api/matches/live/start") {
+      const origJson = res.json.bind(res);
+      res.json = ((body) => {
+        try {
+          const id2 = String(body && (body.room?.id || body.match?.roomId) || "");
+          if (id2) {
+            const kind2 = reqPath === "/api/matches/live/start" ? "match" : "table";
+            setTimeout(() => notifyRealtimeState(kind2, id2), 0);
+          }
+        } catch {
+        }
+        return origJson(body);
+      });
+      next();
+      return;
+    }
+    const m = /^\/api\/(rooms|matches\/live)\/([^/]+)/.exec(reqPath);
+    if (!m) {
+      next();
+      return;
+    }
+    const kind = m[1] === "rooms" ? "table" : "match";
+    const id = decodeURIComponent(m[2]);
+    const fire = () => notifyRealtimeState(kind, id);
+    res.on("finish", fire);
+    res.on("close", fire);
+    next();
+  });
   app.post("/api/rooms/enter", requireAuth, (req, res) => {
     try {
       pruneStaleRoomsAndSeats(new Set(liveMatches.keys()));
@@ -7871,24 +7978,25 @@ async function startServer() {
     const host = String(process.env.TURN_HOST || "shelem.ccmaker.ir");
     const tlsHost = String(process.env.TURN_TLS_HOST || "turn.ccmaker.ir");
     const publicIp = String(process.env.TURN_PUBLIC_IP || "40.233.70.119");
+    const reqHost = String(req.headers.host || "").toLowerCase().split(":")[0];
+    const viaMainDomain = reqHost === "shelem.ccmaker.ir";
     const iceServers = [];
     if (secret) {
       const ttl = 3600;
       const user = (req.authAccount?.userId || "player").slice(0, 24);
       const username = `${Math.floor(Date.now() / 1e3) + ttl}:${user}`;
       const credential = crypto2.createHmac("sha1", secret).update(username).digest("base64");
+      const turnUrls = viaMainDomain ? [
+        `turn:${host}:3478?transport=udp`,
+        `turn:${host}:3478?transport=tcp`,
+        `turn:${publicIp}:3478?transport=udp`,
+        `turn:${publicIp}:3478?transport=tcp`,
+        `turns:${tlsHost}:5349?transport=tcp`
+      ] : [`turn:${publicIp}:3478?transport=udp`, `turn:${publicIp}:3478?transport=tcp`];
+      iceServers.push({ urls: turnUrls, username, credential });
       iceServers.push({
-        urls: [
-          `turn:${host}:3478?transport=udp`,
-          `turn:${host}:3478?transport=tcp`,
-          `turn:${publicIp}:3478?transport=udp`,
-          `turn:${publicIp}:3478?transport=tcp`,
-          `turns:${tlsHost}:5349?transport=tcp`
-        ],
-        username,
-        credential
+        urls: viaMainDomain ? [`stun:${host}:3478`, `stun:${publicIp}:3478`] : [`stun:${publicIp}:3478`]
       });
-      iceServers.push({ urls: [`stun:${host}:3478`, `stun:${publicIp}:3478`] });
     } else {
       iceServers.push({ urls: ["stun:stun.l.google.com:19302"] });
     }

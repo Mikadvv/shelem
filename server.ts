@@ -27,6 +27,7 @@ import {
 import { registerPinWheelRoutes } from './server/pinWheelDuel.ts';
 import {
   publishMiniGame,
+  publishRealtimeUpdate,
   closeMiniGameRoom,
   registerMiniGameAccess,
   attachMiniGameWebSocket,
@@ -3774,6 +3775,104 @@ async function startServer() {
     return free ? free.seat : -1;
   };
 
+  // ---- Realtime push (WebSocket) for card tables & live matches -----------------
+  // Replaces "every client polls every 1.2s" with "push a tiny update when the state
+  // actually changed", so hundreds/thousands of concurrent rooms stay cheap and the
+  // UI reacts in one round-trip instead of waiting for the next poll tick.
+  registerMiniGameAccess('table', {
+    isMember: (roomId, userId) =>
+      Boolean(db.rooms[roomId]?.seats?.some((s) => s.userId === userId)),
+    getView: () => null,
+  });
+  registerMiniGameAccess('match', {
+    isMember: (roomId, userId) =>
+      Boolean(liveMatches.get(roomId)?.seats?.some((s) => s.userId === userId)),
+    getView: () => null,
+  });
+
+  const realtimeFingerprints = new Map<string, string>();
+  const realtimeFingerprintOf = (kind: 'table' | 'match', id: string): string => {
+    if (kind === 'table') {
+      const room = db.rooms[id];
+      if (!room) return '';
+      return [
+        room.updatedAt || 0,
+        room.status,
+        (room.seats || [])
+          .map((s) => `${s.userId || '-'}:${s.ready ? 1 : 0}:${s.ruleVote || ''}:${s.mediaVote ? 1 : 0}`)
+          .join(','),
+        (room.messages || []).length,
+        room.ruleLockedByMajority || '',
+      ].join('|');
+    }
+    const m = liveMatches.get(id);
+    if (!m) return '';
+    return [
+      m.updatedAt || 0,
+      m.phase,
+      m.status,
+      m.roundNumber,
+      m.turnSeat,
+      m.turnStartedAt || 0,
+      (m.trickCards || []).length,
+      (m.hands || []).map((h) => h?.length || 0).join(','),
+      m.discardedCards?.length || 0,
+      `${m.scoreTeamA}:${m.scoreTeamB}:${m.cumulativeA}:${m.cumulativeB}:${m.roundsTeamA}:${m.roundsTeamB}`,
+      (m.nextHandReadySeats || []).length,
+      (m.chat || []).length,
+      m.trumpSuit || '',
+      m.currentBid || 0,
+      m.bidderSeat ?? '',
+    ].join('|');
+  };
+  const notifyRealtimeState = (kind: 'table' | 'match', id: string) => {
+    try {
+      const fp = realtimeFingerprintOf(kind, id);
+      if (!fp) return;
+      const key = `${kind}:${id}`;
+      if (realtimeFingerprints.get(key) === fp) return;
+      if (realtimeFingerprints.size > 4000) realtimeFingerprints.clear();
+      realtimeFingerprints.set(key, fp);
+      publishRealtimeUpdate(kind, id);
+    } catch {
+      // never let a push failure affect the HTTP response
+    }
+  };
+  // After any REST call that touched a room / live match, compare the state fingerprint
+  // and push an update to the room's WebSocket subscribers when it actually changed.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const reqPath = req.path || '';
+    // Entry/creation endpoints carry the room id only in the response body.
+    if (reqPath === '/api/rooms/enter' || reqPath === '/api/rooms/create' || reqPath === '/api/matches/live/start') {
+      const origJson = res.json.bind(res);
+      res.json = ((body: any) => {
+        try {
+          const id = String((body && (body.room?.id || body.match?.roomId)) || '');
+          if (id) {
+            const kind: 'table' | 'match' = reqPath === '/api/matches/live/start' ? 'match' : 'table';
+            setTimeout(() => notifyRealtimeState(kind, id), 0);
+          }
+        } catch {
+          // ignore
+        }
+        return origJson(body);
+      }) as typeof res.json;
+      next();
+      return;
+    }
+    const m = /^\/api\/(rooms|matches\/live)\/([^/]+)/.exec(reqPath);
+    if (!m) {
+      next();
+      return;
+    }
+    const kind: 'table' | 'match' = m[1] === 'rooms' ? 'table' : 'match';
+    const id = decodeURIComponent(m[2]);
+    const fire = () => notifyRealtimeState(kind, id);
+    res.on('finish', fire);
+    res.on('close', fire);
+    next();
+  });
+
   /** Sit at a table: join an open waiting room for the tier, or open a new one. */
   app.post('/api/rooms/enter', requireAuth, (req: AuthedRequest, res: Response) => {
     try {
@@ -6357,24 +6456,31 @@ async function startServer() {
     const host = String(process.env.TURN_HOST || 'shelem.ccmaker.ir');
     const tlsHost = String(process.env.TURN_TLS_HOST || 'turn.ccmaker.ir');
     const publicIp = String(process.env.TURN_PUBLIC_IP || '40.233.70.119');
+    // The public domain was grey-listed by Iranian ISPs; when the page is served from
+    // the bare IP (or any other hostname) only advertise IP-based STUN/TURN, otherwise
+    // the browser burns seconds trying the blocked domain before failing over (which
+    // showed up as "the camera didn't connect the first time").
+    const reqHost = String(req.headers.host || '').toLowerCase().split(':')[0];
+    const viaMainDomain = reqHost === 'shelem.ccmaker.ir';
     const iceServers: Array<Record<string, unknown>> = [];
     if (secret) {
       const ttl = 3600;
       const user = (req.authAccount?.userId || 'player').slice(0, 24);
       const username = `${Math.floor(Date.now() / 1000) + ttl}:${user}`;
       const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+      const turnUrls = viaMainDomain
+        ? [
+            `turn:${host}:3478?transport=udp`,
+            `turn:${host}:3478?transport=tcp`,
+            `turn:${publicIp}:3478?transport=udp`,
+            `turn:${publicIp}:3478?transport=tcp`,
+            `turns:${tlsHost}:5349?transport=tcp`,
+          ]
+        : [`turn:${publicIp}:3478?transport=udp`, `turn:${publicIp}:3478?transport=tcp`];
+      iceServers.push({ urls: turnUrls, username, credential });
       iceServers.push({
-        urls: [
-          `turn:${host}:3478?transport=udp`,
-          `turn:${host}:3478?transport=tcp`,
-          `turn:${publicIp}:3478?transport=udp`,
-          `turn:${publicIp}:3478?transport=tcp`,
-          `turns:${tlsHost}:5349?transport=tcp`,
-        ],
-        username,
-        credential,
+        urls: viaMainDomain ? [`stun:${host}:3478`, `stun:${publicIp}:3478`] : [`stun:${publicIp}:3478`],
       });
-      iceServers.push({ urls: [`stun:${host}:3478`, `stun:${publicIp}:3478`] });
     } else {
       iceServers.push({ urls: ['stun:stun.l.google.com:19302'] });
     }

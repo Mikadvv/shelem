@@ -2,6 +2,7 @@ import { useI18n } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Keyboard, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { fetchFriendsPresence, fetchRoom, getLatestServerPingAt, getLatestServerPingMs, inviteToRoom, kickFromRoom, leaveRoom, lookupUsers, moveRoomSeat, sendRoomChat, setRoomMediaPermission, setRoomReady, setRoomRule, startLiveMatch, voteRoomRule } from '../api/client';
+import { subscribeRealtimeUpdate } from '../api/realtimeUpdate';
 import { APP_CONFIG } from '../config/env';
 import { ShelemNative, type ShareTarget } from '../native/ShelemNative';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
@@ -325,10 +326,15 @@ export function WaitingRoomScreen({
         // other errors are transient network hiccups
       }
     };
-    const timer = setInterval(() => void poll(), 1500);
+    // Realtime push: refresh the instant the room state changes (slow poll as a fallback).
+    const unsubRealtime = subscribeRealtimeUpdate('table', room.id, () => {
+      if (!cancelled) void poll();
+    });
+    const timer = setInterval(() => void poll(), 5000);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      unsubRealtime();
     };
   }, [room.id]);
 
