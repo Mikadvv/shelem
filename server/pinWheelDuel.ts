@@ -164,8 +164,9 @@ const ROTATION_LIMIT = 3;
 const COUNTDOWN_MS = 3000;
 const ROUND_OVER_MS = 15000;
 // Allowance for shots that were fired before the turn deadline but arrive late on a
-// jittery mobile link (Iran -> server RTT is ~200ms with frequent multi-second stalls).
-const TURN_DEADLINE_GRACE_MS = 1200;
+// jittery mobile link: we measured POSTs stalling 5-6s on Iranian connections, so a
+// turn keeps accepting the in-flight shot for this long before it is forfeited.
+const TURN_DEADLINE_GRACE_MS = 6000;
 const ROOM_TTL_MS = 25 * 60 * 1000;
 const TWO_PI = Math.PI * 2;
 const LAUNCH_ANGLE = Math.PI / 2; // bottom arrow (6 o'clock)
@@ -491,6 +492,16 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       reason,
       totalPins: room.pins.length,
       finishedAt: now,
+    });
+    logEvent('pinwheel_round_end', {
+      roomId: room.id,
+      round: room.round,
+      reason,
+      loserId: loser.userId,
+      winnerId: winner?.userId ?? null,
+      pins: room.pins.length,
+      playingMs: now - (room.roundStartsAt || now),
+      turnMs: getTurnDurationMs(room.speedRadPerSec),
     });
 
     if (room.round >= room.maxRounds) {
@@ -919,12 +930,28 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       return;
     }
     const { round, shotAngle } = (req.body || {}) as { round?: number; shotAngle?: number };
+    const deadlineBefore = room.turnDeadlineAt;
+    const phaseBefore = room.phase;
+    const roundBefore = room.round;
     const result = applyShot(
       room,
       player,
       Number(round || 0),
       typeof shotAngle === 'number' && Number.isFinite(shotAngle) ? shotAngle : null
     );
+    // Timing diagnostics: lateMs = how far past the turn deadline the request reached us.
+    logEvent('pinwheel_shoot', {
+      roomId: room.id,
+      uid: acc.userId,
+      round: Number(round || 0),
+      accepted: result.accepted,
+      outcome: result.outcome,
+      lateMs: Date.now() - deadlineBefore,
+      stayMs: Date.now() - room.turnDeadlineAt,
+      phaseBefore,
+      roundBefore,
+      phaseAfter: room.phase,
+    });
     res.json({
       accepted: result.accepted,
       outcome: result.outcome,

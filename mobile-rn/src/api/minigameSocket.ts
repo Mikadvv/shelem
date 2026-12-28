@@ -181,7 +181,8 @@ export function useMiniGameRoomSync(options: MiniGameSyncOptions): void {
           // ignore
         }
         // App-level heartbeat: if a silent blackhole swallows the link, the socket
-        // never fires `close`; after ~15s with no traffic we re-dial ourselves.
+        // never fires `close`; after ~7s with no traffic we re-dial ourselves.
+        // (The turn timer is only 8.6s in the last round, so detection must be fast.)
         pingTimer = setInterval(() => {
           if (!active || ws !== socket) return;
           if (socket.readyState !== 1) {
@@ -192,7 +193,7 @@ export function useMiniGameRoomSync(options: MiniGameSyncOptions): void {
             }
             return;
           }
-          if (Date.now() - lastMsgAt > 15000) {
+          if (Date.now() - lastMsgAt > 7000) {
             try {
               socket.close();
             } catch {
@@ -205,7 +206,7 @@ export function useMiniGameRoomSync(options: MiniGameSyncOptions): void {
           } catch {
             // ignore
           }
-        }, 6000);
+        }, 2500);
       };
 
       socket.onmessage = (ev) => {
@@ -248,12 +249,39 @@ export function useMiniGameRoomSync(options: MiniGameSyncOptions): void {
       };
     };
 
+    // When the phone/tab wakes up from background, ask for a fresh snapshot right away
+    // (and re-dial if the socket died while frozen).
+    const onVisible = () => {
+      if (!active || goneReported) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send('{"type":"resync"}');
+        } catch {
+          // ignore
+        }
+      } else {
+        failures = 0;
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        connect();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+
     connect();
 
     return () => {
       active = false;
       clearTimers();
       stopPolling();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
       if (ws) {
         const s = ws;
         ws = null;

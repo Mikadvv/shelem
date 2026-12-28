@@ -135,6 +135,9 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
     let unsub: (() => void) | null = null;
     let subKind: MiniGameKind | null = null;
     let subRoomId = '';
+    let subUserId = '';
+    let lastMsgAt = Date.now();
+    let msgCount = 0;
 
     const send = (obj: unknown) => {
       try {
@@ -151,6 +154,13 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
     });
     const hb = setInterval(() => {
       if (!alive) {
+        opts.log?.('minigame_ws_dead', {
+          kind: subKind,
+          roomId: subRoomId,
+          userId: subUserId,
+          silentMs: Date.now() - lastMsgAt,
+          msgCount,
+        });
         try {
           ws.terminate();
         } catch {
@@ -174,10 +184,24 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
         unsub = null;
       }
     };
-    ws.on('close', cleanup);
     ws.on('error', cleanup);
+    ws.on('close', (code: number) => {
+      cleanup();
+      if (subKind) {
+        opts.log?.('minigame_ws_close', {
+          kind: subKind,
+          roomId: subRoomId,
+          userId: subUserId,
+          code,
+          silentMs: Date.now() - lastMsgAt,
+          msgCount,
+        });
+      }
+    });
 
     ws.on('message', (raw) => {
+      lastMsgAt = Date.now();
+      msgCount += 1;
       let msg: any;
       try {
         msg = JSON.parse(String(raw));
@@ -208,6 +232,7 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
         }
         subKind = kind;
         subRoomId = roomId;
+        subUserId = userId;
         access.touch?.(roomId, userId);
         unsub = subscribeMiniGame(kind, roomId, ws as unknown as Subscriber);
         // Initial sync: answer immediately with the current state (so a reconnect

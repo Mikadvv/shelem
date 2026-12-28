@@ -660,6 +660,9 @@ function attachMiniGameWebSocket(httpServer, opts) {
     let unsub = null;
     let subKind = null;
     let subRoomId = "";
+    let subUserId = "";
+    let lastMsgAt = Date.now();
+    let msgCount = 0;
     const send = (obj) => {
       try {
         ws.send(JSON.stringify(obj));
@@ -672,6 +675,13 @@ function attachMiniGameWebSocket(httpServer, opts) {
     });
     const hb = setInterval(() => {
       if (!alive) {
+        opts.log?.("minigame_ws_dead", {
+          kind: subKind,
+          roomId: subRoomId,
+          userId: subUserId,
+          silentMs: Date.now() - lastMsgAt,
+          msgCount
+        });
         try {
           ws.terminate();
         } catch {
@@ -692,9 +702,23 @@ function attachMiniGameWebSocket(httpServer, opts) {
         unsub = null;
       }
     };
-    ws.on("close", cleanup);
     ws.on("error", cleanup);
+    ws.on("close", (code) => {
+      cleanup();
+      if (subKind) {
+        opts.log?.("minigame_ws_close", {
+          kind: subKind,
+          roomId: subRoomId,
+          userId: subUserId,
+          code,
+          silentMs: Date.now() - lastMsgAt,
+          msgCount
+        });
+      }
+    });
     ws.on("message", (raw) => {
+      lastMsgAt = Date.now();
+      msgCount += 1;
       let msg;
       try {
         msg = JSON.parse(String(raw));
@@ -722,6 +746,7 @@ function attachMiniGameWebSocket(httpServer, opts) {
         }
         subKind = kind;
         subRoomId = roomId;
+        subUserId = userId;
         access.touch?.(roomId, userId);
         unsub = subscribeMiniGame(kind, roomId, ws);
         const view = access.getView(roomId);
@@ -749,7 +774,7 @@ var MAX_ROUNDS = 4;
 var ROTATION_LIMIT = 3;
 var COUNTDOWN_MS = 3e3;
 var ROUND_OVER_MS = 15e3;
-var TURN_DEADLINE_GRACE_MS = 1200;
+var TURN_DEADLINE_GRACE_MS = 6e3;
 var ROOM_TTL_MS = 25 * 60 * 1e3;
 var TWO_PI = Math.PI * 2;
 var LAUNCH_ANGLE = Math.PI / 2;
@@ -1024,6 +1049,16 @@ function registerPinWheelRoutes(app, deps) {
       reason,
       totalPins: room.pins.length,
       finishedAt: now
+    });
+    logEvent("pinwheel_round_end", {
+      roomId: room.id,
+      round: room.round,
+      reason,
+      loserId: loser.userId,
+      winnerId: winner?.userId ?? null,
+      pins: room.pins.length,
+      playingMs: now - (room.roundStartsAt || now),
+      turnMs: getTurnDurationMs(room.speedRadPerSec)
     });
     if (room.round >= room.maxRounds) {
       room.phase = "finished";
@@ -1364,12 +1399,27 @@ function registerPinWheelRoutes(app, deps) {
       return;
     }
     const { round, shotAngle } = req.body || {};
+    const deadlineBefore = room.turnDeadlineAt;
+    const phaseBefore = room.phase;
+    const roundBefore = room.round;
     const result = applyShot(
       room,
       player,
       Number(round || 0),
       typeof shotAngle === "number" && Number.isFinite(shotAngle) ? shotAngle : null
     );
+    logEvent("pinwheel_shoot", {
+      roomId: room.id,
+      uid: acc.userId,
+      round: Number(round || 0),
+      accepted: result.accepted,
+      outcome: result.outcome,
+      lateMs: Date.now() - deadlineBefore,
+      stayMs: Date.now() - room.turnDeadlineAt,
+      phaseBefore,
+      roundBefore,
+      phaseAfter: room.phase
+    });
     res.json({
       accepted: result.accepted,
       outcome: result.outcome,
