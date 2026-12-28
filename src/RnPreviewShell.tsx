@@ -33,6 +33,19 @@ function dockFsBtnTopRight(): { x: number; y: number } {
   return clampFsBtn(window.innerWidth - FS_BTN_SIZE - FS_BTN_INSET, FS_BTN_INSET);
 }
 
+/**
+ * `100dvh` is unsupported on older Android Chrome (e.g. Chrome 99 on Samsung A12);
+ * an invalid `height: 100dvh` makes the fixed shell collapse to 0px and the whole
+ * RN app renders blank. Detect support so we can fall back to a px height.
+ */
+function supportsDynamicVh(): boolean {
+  try {
+    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('height', '100dvh');
+  } catch {
+    return false;
+  }
+}
+
 function getInitialMode(): PreviewMode {
   if (typeof window === 'undefined') return 'rn';
   const param = new URLSearchParams(window.location.search).get('view');
@@ -65,6 +78,11 @@ export function RnPreviewShell() {
   const userPlacedRef = useRef(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [lockedShellH, setLockedShellH] = useState<number | null>(null);
+  /** Fallback for browsers without `dvh` support (kept in sync with the visible viewport). */
+  const [dvhOk] = useState<boolean>(supportsDynamicVh);
+  const [fallbackVh, setFallbackVh] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight || 800 : 800
+  );
 
   useEffect(() => {
     return installKeyboardOverlay({
@@ -79,6 +97,10 @@ export function RnPreviewShell() {
   useEffect(() => {
     const onResize = () => {
       setBtnPos((p) => (userPlacedRef.current ? clampFsBtn(p.x, p.y) : dockFsBtnTopRight()));
+      if (!dvhOk) {
+        const h = window.innerHeight || document.documentElement.clientHeight || 800;
+        if (h > 0) setFallbackVh(h);
+      }
     };
     onResize();
     window.addEventListener('resize', onResize);
@@ -89,7 +111,7 @@ export function RnPreviewShell() {
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
     };
-  }, []);
+  }, [dvhOk]);
 
   // Track fullscreen: lock orientation to portrait inside fullscreen, release on exit.
   useEffect(() => {
@@ -184,7 +206,7 @@ export function RnPreviewShell() {
       ref={shellRef}
       className="fixed top-0 left-0 right-0 w-full overflow-hidden bg-[#020b09]"
       style={{
-        height: lockedShellH ? `${lockedShellH}px` : '100dvh',
+        height: lockedShellH ? `${lockedShellH}px` : dvhOk ? '100dvh' : `${fallbackVh}px`,
         fontFamily: 'Vazirmatn, system-ui, -apple-system, sans-serif',
       }}
     >
