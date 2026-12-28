@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type { Express, Request, RequestHandler, Response } from 'express';
+import { publishMiniGame, closeMiniGameRoom, registerMiniGameAccess } from './minigameWs.ts';
 
 export interface PinWheelAuthAccount {
   userId: string;
@@ -162,6 +163,9 @@ const MAX_ROUNDS = 4;
 const ROTATION_LIMIT = 3;
 const COUNTDOWN_MS = 3000;
 const ROUND_OVER_MS = 15000;
+// Allowance for shots that were fired before the turn deadline but arrive late on a
+// jittery mobile link (Iran -> server RTT is ~200ms with frequent multi-second stalls).
+const TURN_DEADLINE_GRACE_MS = 1200;
 const ROOM_TTL_MS = 25 * 60 * 1000;
 const TWO_PI = Math.PI * 2;
 const LAUNCH_ANGLE = Math.PI / 2; // bottom arrow (6 o'clock)
@@ -260,6 +264,23 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
   const rooms = new Map<string, PinWheelRoom>();
   const codeIndex = new Map<string, string>();
 
+  // WebSocket sync (real-time push). REST long-poll stays as a fallback.
+  registerMiniGameAccess('pinwheel', {
+    isMember: (roomId, userId) => {
+      const room = rooms.get(roomId);
+      return Boolean(room && room.players.some((p) => p.userId === userId));
+    },
+    getView: (roomId) => {
+      const room = rooms.get(roomId);
+      return room ? { room: serialize(room), serverTime: Date.now() } : null;
+    },
+    touch: (roomId, userId) => {
+      const room = rooms.get(roomId);
+      const p = room?.players.find((x) => x.userId === userId);
+      if (p) p.lastSeen = Date.now();
+    },
+  });
+
   const clearPhaseTimer = (room: PinWheelRoom) => {
     if (room.timer) {
       clearTimeout(room.timer);
@@ -348,6 +369,8 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
         // client disconnected
       }
     }
+    // Instant push to WebSocket subscribers (no extra request needed).
+    publishMiniGame('pinwheel', room.id, payload.room, payload.serverTime);
   };
 
   const pruneRooms = () => {
@@ -367,6 +390,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
             // ignore
           }
         }
+        closeMiniGameRoom('pinwheel', id);
         codeIndex.delete(r.inviteCode);
         rooms.delete(id);
       }
@@ -519,7 +543,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
       if (loser) {
         finishRound(active, loser, 'timeout', null);
       }
-    }, turnMs);
+    }, turnMs + TURN_DEADLINE_GRACE_MS);
     if (typeof room.turnTimer.unref === 'function') room.turnTimer.unref();
   };
 
@@ -542,7 +566,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
     }
 
     const now = Date.now();
-    if (now > room.turnDeadlineAt + 350) {
+    if (now > room.turnDeadlineAt + TURN_DEADLINE_GRACE_MS) {
       finishRound(room, player, 'timeout', null);
       return { accepted: false, outcome: 'ignored', angle: null };
     }
@@ -1065,6 +1089,7 @@ export function registerPinWheelRoutes(app: Express, deps: RegisterPinWheelDeps)
           // ignore
         }
       }
+      closeMiniGameRoom('pinwheel', room.id);
       codeIndex.delete(room.inviteCode);
       rooms.delete(room.id);
       res.json({ ok: true });

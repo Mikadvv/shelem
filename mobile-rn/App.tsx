@@ -375,8 +375,16 @@ export default function App() {
     // call then carries X-Client-Ping so opponents see this player's ping.
     if (route === 'LOGIN') return;
     let alive = true;
+    // Guard against pile-up: skip this tick while the previous probe is still in flight.
+    // On high-latency / stalled mobile links the old code stacked up to ~10 parallel
+    // /healthz requests, all of which then flushed together and starved the game's sync.
+    let pingInFlight = false;
     const tick = () => {
-      if (alive) void pingServerMs();
+      if (!alive || pingInFlight) return;
+      pingInFlight = true;
+      void pingServerMs().finally(() => {
+        pingInFlight = false;
+      });
     };
     tick();
     const pingTimer = setInterval(tick, 3000);

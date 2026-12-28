@@ -28,6 +28,7 @@ import {
   type PinWheelPlayerState,
   type PinWheelRoomView,
 } from '../api/client';
+import { useMiniGameRoomSync } from '../api/minigameSocket';
 import { APP_CONFIG } from '../config/env';
 import { getAbsoluteAssetUri, uiAsset } from '../data/tables';
 import { useI18n } from '../i18n';
@@ -296,41 +297,19 @@ export function PinWheelDuelGame({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRoomId, initialInviteCode, user.isGuest]);
 
-  // Long-poll loop for instant server-authoritative sync
-  useEffect(() => {
-    const roomId = room?.id;
-    if (!roomId) return;
-    let active = true;
-
-    const loop = async () => {
-      while (active && mountedRef.current) {
-        const controller = new AbortController();
-        waitAbortRef.current = controller;
-        try {
-          const res = await pinWheelWaitRoom(roomId, versionRef.current, controller.signal);
-          if (!active || !mountedRef.current) break;
-          if (res.gone) {
-            setRoom(null);
-            roomRef.current = null;
-            setErrorMsg(t('kpin_err_generic'));
-            break;
-          }
-          if (res.room && !res.unchanged) {
-            applyRoom(res.room);
-          }
-        } catch {
-          if (!active || controller.signal.aborted) break;
-          await new Promise((r) => setTimeout(r, 900));
-        }
-      }
-    };
-
-    void loop();
-    return () => {
-      active = false;
-      waitAbortRef.current?.abort();
-    };
-  }, [room?.id, applyRoom, t]);
+  // Real-time server-authoritative sync: WebSocket push with automatic long-poll fallback.
+  useMiniGameRoomSync({
+    game: 'pinwheel',
+    roomId: room?.id,
+    versionRef,
+    applyRoom,
+    onGone: useCallback(() => {
+      setRoom(null);
+      roomRef.current = null;
+      setErrorMsg(t('kpin_err_generic'));
+    }, [t]),
+    waitFallback: pinWheelWaitRoom,
+  });
 
   // Countdown tick synced with server timestamp
   useEffect(() => {

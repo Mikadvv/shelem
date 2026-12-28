@@ -25,6 +25,12 @@ import {
 } from './server/duelTestBot.ts';
 // [DUEL-TEST-BOT END]
 import { registerPinWheelRoutes } from './server/pinWheelDuel.ts';
+import {
+  publishMiniGame,
+  closeMiniGameRoom,
+  registerMiniGameAccess,
+  attachMiniGameWebSocket,
+} from './server/minigameWs.ts';
 import { KHAYYAM_RUBAIYAT, pickRandomKhayyam } from './server/khayyamRubaiyat.ts';
 import {
   calculateShelemHandScore,
@@ -6691,6 +6697,23 @@ async function startServer() {
   const duelRooms = new Map<string, DuelRoom>();
   const duelCodeIndex = new Map<string, string>(); // inviteCode -> roomId
 
+  // WebSocket sync (real-time push). REST long-poll stays as a fallback.
+  registerMiniGameAccess('duel', {
+    isMember: (roomId, userId) => {
+      const room = duelRooms.get(roomId);
+      return Boolean(room && room.players.some((p) => p.userId === userId));
+    },
+    getView: (roomId) => {
+      const room = duelRooms.get(roomId);
+      return room ? { room: serializeDuelRoom(room), serverTime: Date.now() } : null;
+    },
+    touch: (roomId, userId) => {
+      const room = duelRooms.get(roomId);
+      const p = room?.players.find((x) => x.userId === userId);
+      if (p) p.lastSeen = Date.now();
+    },
+  });
+
   const duelSuitsForRound = (round: number): DuelSuit[] => {
     const count = Math.max(1, Math.min(DUEL_MAX_ROUNDS, Math.floor(round)));
     return DUEL_SUITS_ORDER.slice(0, count);
@@ -6833,6 +6856,8 @@ async function startServer() {
         // client disconnected
       }
     }
+    // Instant push to WebSocket subscribers (no extra request needed).
+    publishMiniGame('duel', room.id, payload.room, payload.serverTime);
   };
 
   const startDuelRoundCountdown = (room: DuelRoom, roundNum: number) => {
@@ -6972,6 +6997,7 @@ async function startServer() {
             // ignore
           }
         }
+        closeMiniGameRoom('duel', id);
         duelCodeIndex.delete(room.inviteCode);
         duelRooms.delete(id);
       }
@@ -7331,6 +7357,7 @@ async function startServer() {
           // ignore
         }
       }
+      closeMiniGameRoom('duel', room.id);
       duelCodeIndex.delete(room.inviteCode);
       duelRooms.delete(room.id);
       res.json({ ok: true });
@@ -7527,13 +7554,25 @@ async function startServer() {
     res.status(500).json({ error: 'خطای داخلی سرور. لطفاً دوباره تلاش کنید.' });
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Tjoker server running on http://0.0.0.0:${PORT}`);
     log.log('dev', 'server_started', {
       port: PORT,
       channels: log.config.channels,
       logDir: log.dir,
     });
+  });
+  // Real-time push for the 2-player mini-games (Tjoker Archer / Card Speed Duel).
+  // Same sessions table as the REST API; the token is sent in the first message, not the URL.
+  attachMiniGameWebSocket(httpServer, {
+    resolveUserId: (token: string) => {
+      const session = db.sessions[token];
+      if (!session || session.expiresAt <= Date.now()) return null;
+      const account = db.accounts[session.userId];
+      if (!account) return null;
+      return account.userId;
+    },
+    log: (event, data) => log.log('dev', event, data, { throttleMs: 2000 }),
   });
 }
 

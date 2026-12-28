@@ -133,10 +133,16 @@ export async function pingServerMs(): Promise<number | null> {
   }
   if (ms === null) {
     const start = Date.now();
+    // Never let a stalled connection leave this probe hanging for tens of seconds
+    // (it is fired every 3s; a hung probe would otherwise pile up alongside the game's
+    // long-poll and amplify jitter on Iranian mobile links).
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
     try {
       const res = await fetch(`${APP_CONFIG.API_BASE_URL}/healthz`, {
         method: 'GET',
-        cache: 'no-store'
+        cache: 'no-store',
+        signal: controller.signal
       });
       if (!res.ok) {
         latestServerPingAt = 0;
@@ -146,6 +152,8 @@ export async function pingServerMs(): Promise<number | null> {
     } catch {
       latestServerPingAt = 0;
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (!isFinite(ms) || ms <= 0) {

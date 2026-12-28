@@ -587,6 +587,159 @@ function scheduleDuelBotStep(opts) {
 
 // server/pinWheelDuel.ts
 import crypto from "crypto";
+
+// server/minigameWs.ts
+import { WebSocketServer } from "ws";
+var accessByName = /* @__PURE__ */ new Map();
+function registerMiniGameAccess(kind, access) {
+  accessByName.set(kind, access);
+}
+var subscribers = /* @__PURE__ */ new Map();
+var keyOf = (kind, roomId) => `${kind}:${roomId}`;
+function subscribeMiniGame(kind, roomId, sock) {
+  const key = keyOf(kind, roomId);
+  let set = subscribers.get(key);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    subscribers.set(key, set);
+  }
+  set.add(sock);
+  return () => {
+    const cur = subscribers.get(key);
+    if (!cur) return;
+    cur.delete(sock);
+    if (cur.size === 0) subscribers.delete(key);
+  };
+}
+function publishMiniGame(kind, roomId, room, serverTime) {
+  const set = subscribers.get(keyOf(kind, roomId));
+  if (!set || set.size === 0) return 0;
+  const msg = JSON.stringify({ type: "room", room, serverTime });
+  let sent = 0;
+  for (const s of set) {
+    try {
+      if (s.readyState === void 0 || s.readyState === 1) {
+        s.send(msg);
+        sent += 1;
+      }
+    } catch {
+    }
+  }
+  return sent;
+}
+function closeMiniGameRoom(kind, roomId) {
+  const key = keyOf(kind, roomId);
+  const set = subscribers.get(key);
+  if (!set) return;
+  const msg = JSON.stringify({ type: "gone" });
+  for (const s of set) {
+    try {
+      s.send(msg);
+    } catch {
+    }
+  }
+  subscribers.delete(key);
+}
+function attachMiniGameWebSocket(httpServer, opts) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  httpServer.on("upgrade", (req, socket, head) => {
+    let url;
+    try {
+      url = new URL(req.url || "/", "http://localhost");
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (url.pathname !== "/api/minigame-ws") {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  });
+  wss.on("connection", (ws) => {
+    let unsub = null;
+    let subKind = null;
+    let subRoomId = "";
+    const send = (obj) => {
+      try {
+        ws.send(JSON.stringify(obj));
+      } catch {
+      }
+    };
+    let alive = true;
+    ws.on("pong", () => {
+      alive = true;
+    });
+    const hb = setInterval(() => {
+      if (!alive) {
+        try {
+          ws.terminate();
+        } catch {
+        }
+        return;
+      }
+      alive = false;
+      try {
+        ws.ping();
+      } catch {
+      }
+    }, 15e3);
+    if (typeof hb.unref === "function") hb.unref();
+    const cleanup = () => {
+      clearInterval(hb);
+      if (unsub) {
+        unsub();
+        unsub = null;
+      }
+    };
+    ws.on("close", cleanup);
+    ws.on("error", cleanup);
+    ws.on("message", (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "ping") {
+        send({ type: "pong", serverTime: Date.now() });
+        return;
+      }
+      if (msg.type === "sub" && !unsub) {
+        const kind = msg.game === "duel" ? "duel" : "pinwheel";
+        const roomId = String(msg.roomId || "");
+        const token = String(msg.token || "");
+        const userId = token ? opts.resolveUserId(token) : null;
+        const access = accessByName.get(kind);
+        if (!userId || !roomId || !access || !access.isMember(roomId, userId)) {
+          send({ type: "gone" });
+          try {
+            ws.close();
+          } catch {
+          }
+          return;
+        }
+        subKind = kind;
+        subRoomId = roomId;
+        access.touch?.(roomId, userId);
+        unsub = subscribeMiniGame(kind, roomId, ws);
+        const view = access.getView(roomId);
+        if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
+        opts.log?.("minigame_ws_sub", { kind, roomId, userId });
+        return;
+      }
+      if (msg.type === "resync" && subKind) {
+        const access = accessByName.get(subKind);
+        const view = access?.getView(subRoomId);
+        if (view) send({ type: "room", room: view.room, serverTime: view.serverTime });
+      }
+    });
+  });
+  return wss;
+}
+
+// server/pinWheelDuel.ts
 var PIN_BOT_PREFIX = "bot_pin_";
 var PIN_BOT_USER_ID = "bot_pin_tjoker";
 var PIN_BOT_HANDLE = "@tjoker_pinbot";
@@ -596,6 +749,7 @@ var MAX_ROUNDS = 4;
 var ROTATION_LIMIT = 3;
 var COUNTDOWN_MS = 3e3;
 var ROUND_OVER_MS = 15e3;
+var TURN_DEADLINE_GRACE_MS = 1200;
 var ROOM_TTL_MS = 25 * 60 * 1e3;
 var TWO_PI = Math.PI * 2;
 var LAUNCH_ANGLE = Math.PI / 2;
@@ -667,6 +821,21 @@ function registerPinWheelRoutes(app, deps) {
   const { requireAuth: requireAuth2, findAccountById, findAccountByHandle, canInvite, canNotify, pushNotification, logEvent } = deps;
   const rooms = /* @__PURE__ */ new Map();
   const codeIndex = /* @__PURE__ */ new Map();
+  registerMiniGameAccess("pinwheel", {
+    isMember: (roomId, userId) => {
+      const room = rooms.get(roomId);
+      return Boolean(room && room.players.some((p) => p.userId === userId));
+    },
+    getView: (roomId) => {
+      const room = rooms.get(roomId);
+      return room ? { room: serialize(room), serverTime: Date.now() } : null;
+    },
+    touch: (roomId, userId) => {
+      const room = rooms.get(roomId);
+      const p = room?.players.find((x) => x.userId === userId);
+      if (p) p.lastSeen = Date.now();
+    }
+  });
   const clearPhaseTimer = (room) => {
     if (room.timer) {
       clearTimeout(room.timer);
@@ -749,6 +918,7 @@ function registerPinWheelRoutes(app, deps) {
       } catch {
       }
     }
+    publishMiniGame("pinwheel", room.id, payload.room, payload.serverTime);
   };
   const pruneRooms = () => {
     const now = Date.now();
@@ -764,6 +934,7 @@ function registerPinWheelRoutes(app, deps) {
           } catch {
           }
         }
+        closeMiniGameRoom("pinwheel", id);
         codeIndex.delete(r.inviteCode);
         rooms.delete(id);
       }
@@ -896,7 +1067,7 @@ function registerPinWheelRoutes(app, deps) {
       if (loser) {
         finishRound(active, loser, "timeout", null);
       }
-    }, turnMs);
+    }, turnMs + TURN_DEADLINE_GRACE_MS);
     if (typeof room.turnTimer.unref === "function") room.turnTimer.unref();
   };
   const applyShot = (room, player, roundNum, clientShotAngle) => {
@@ -904,7 +1075,7 @@ function registerPinWheelRoutes(app, deps) {
       return { accepted: false, outcome: "ignored", angle: null };
     }
     const now = Date.now();
-    if (now > room.turnDeadlineAt + 350) {
+    if (now > room.turnDeadlineAt + TURN_DEADLINE_GRACE_MS) {
       finishRound(room, player, "timeout", null);
       return { accepted: false, outcome: "ignored", angle: null };
     }
@@ -1350,6 +1521,7 @@ function registerPinWheelRoutes(app, deps) {
         } catch {
         }
       }
+      closeMiniGameRoom("pinwheel", room.id);
       codeIndex.delete(room.inviteCode);
       rooms.delete(room.id);
       res.json({ ok: true });
@@ -7881,6 +8053,21 @@ async function startServer() {
   const DUEL_ROUND_OVER_MS = 15e3;
   const duelRooms = /* @__PURE__ */ new Map();
   const duelCodeIndex = /* @__PURE__ */ new Map();
+  registerMiniGameAccess("duel", {
+    isMember: (roomId, userId) => {
+      const room = duelRooms.get(roomId);
+      return Boolean(room && room.players.some((p) => p.userId === userId));
+    },
+    getView: (roomId) => {
+      const room = duelRooms.get(roomId);
+      return room ? { room: serializeDuelRoom(room), serverTime: Date.now() } : null;
+    },
+    touch: (roomId, userId) => {
+      const room = duelRooms.get(roomId);
+      const p = room?.players.find((x) => x.userId === userId);
+      if (p) p.lastSeen = Date.now();
+    }
+  });
   const duelSuitsForRound = (round) => {
     const count = Math.max(1, Math.min(DUEL_MAX_ROUNDS, Math.floor(round)));
     return DUEL_SUITS_ORDER.slice(0, count);
@@ -8014,6 +8201,7 @@ async function startServer() {
       } catch {
       }
     }
+    publishMiniGame("duel", room.id, payload.room, payload.serverTime);
   };
   const startDuelRoundCountdown = (room, roundNum) => {
     clearDuelTimer(room);
@@ -8129,6 +8317,7 @@ async function startServer() {
           } catch {
           }
         }
+        closeMiniGameRoom("duel", id);
         duelCodeIndex.delete(room.inviteCode);
         duelRooms.delete(id);
       }
@@ -8442,6 +8631,7 @@ async function startServer() {
         } catch {
         }
       }
+      closeMiniGameRoom("duel", room.id);
       duelCodeIndex.delete(room.inviteCode);
       duelRooms.delete(room.id);
       res.json({ ok: true });
@@ -8618,13 +8808,23 @@ async function startServer() {
     console.error("Unhandled server error:", msg);
     res.status(500).json({ error: "\u062E\u0637\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0633\u0631\u0648\u0631. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646\u06CC\u062F." });
   });
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Tjoker server running on http://0.0.0.0:${PORT}`);
     log.log("dev", "server_started", {
       port: PORT,
       channels: log.config.channels,
       logDir: log.dir
     });
+  });
+  attachMiniGameWebSocket(httpServer, {
+    resolveUserId: (token) => {
+      const session = db.sessions[token];
+      if (!session || session.expiresAt <= Date.now()) return null;
+      const account = db.accounts[session.userId];
+      if (!account) return null;
+      return account.userId;
+    },
+    log: (event, data) => log.log("dev", event, data, { throttleMs: 2e3 })
   });
 }
 startServer().catch((err) => {
