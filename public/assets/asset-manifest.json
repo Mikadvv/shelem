@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "id": "e68763bafe19a8ad",
-  "generatedAt": "2026-12-27T23:38:56.433Z",
+  "id": "b6ce6fd0e5217810",
+  "generatedAt": "2026-12-29T23:19:45.140Z",
   "base": "assets",
-  "count": 161,
-  "totalBytes": 2175947,
+  "count": 169,
+  "totalBytes": 2402311,
   "files": [
     {
       "p": "av-1.webp",
@@ -23,8 +23,40 @@
       "s": 15900
     },
     {
+      "p": "brand/bg-board.webp",
+      "s": 106144
+    },
+    {
+      "p": "brand/bg-btn-gold.webp",
+      "s": 4334
+    },
+    {
+      "p": "brand/bg-checker-gold.webp",
+      "s": 8474
+    },
+    {
+      "p": "brand/bg-checker-green-matte.webp",
+      "s": 8930
+    },
+    {
+      "p": "brand/bg-checker-green.webp",
+      "s": 9238
+    },
+    {
+      "p": "brand/bg-footer.webp",
+      "s": 25128
+    },
+    {
+      "p": "brand/bg-header.webp",
+      "s": 23784
+    },
+    {
       "p": "brand/khayyam-frame.webp",
       "s": 13666
+    },
+    {
+      "p": "brand/tjoker-backgammon.webp",
+      "s": 40332
     },
     {
       "p": "brand/tjoker-coin.webp",

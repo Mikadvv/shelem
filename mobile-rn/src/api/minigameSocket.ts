@@ -2,7 +2,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import { APP_CONFIG } from '../config/env';
 import { getAuthToken } from './client';
 
-export type MiniGameSyncKind = 'pinwheel' | 'duel';
+export type MiniGameSyncKind = 'pinwheel' | 'duel' | 'backgammon';
 
 export interface MiniGameSyncOptions {
   game: MiniGameSyncKind;

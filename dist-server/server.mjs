@@ -1,5 +1,5 @@
 // server.ts
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs2 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -734,7 +734,7 @@ function attachMiniGameWebSocket(httpServer, opts) {
       }
       const kindOf = (rawKind) => {
         const k = String(rawKind || "");
-        if (k === "duel" || k === "table" || k === "match") return k;
+        if (k === "duel" || k === "backgammon" || k === "table" || k === "match") return k;
         return "pinwheel";
       };
       if (msg.type === "sub") {
@@ -1612,6 +1612,1020 @@ function registerPinWheelRoutes(app, deps) {
       room.forfeitById = acc.userId;
     }
     broadcast(room);
+    res.json({ ok: true });
+  });
+}
+
+// server/backgammonDuel.ts
+import crypto2 from "crypto";
+var TARGET_SCORE = 3;
+var COUNTDOWN_MS2 = 2200;
+var ROUND_OVER_REST_MS = 15e3;
+var TURN_MS = 45e3;
+var TURN_GRACE_MS = 6e3;
+var BLOCKED_AUTO_PASS_MS = 2e3;
+var ROOM_TTL_MS2 = 30 * 6e4;
+var BG_BOT_USER_ID = "bot_bg_practice";
+var BG_BOT_HANDLE = "@tjoker_bg_bot";
+var BG_BOT_NAME = "\u0628\u0627\u062A \u062A\u062E\u062A\u0647 \u062A\u0648\u06A9\u0631";
+var BG_BOT_AVATAR = "/assets/brand/tjoker-backgammon.webp";
+function isBgBotId(uid) {
+  return Boolean(uid && uid.startsWith("bot_bg_"));
+}
+function makeInviteCode2() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "";
+  for (let i = 0; i < 4; i++) out += chars[crypto2.randomInt(chars.length)];
+  return `BG-${out}`;
+}
+function rollDie() {
+  return crypto2.randomInt(1, 7);
+}
+function createInitialBoard() {
+  const points = new Array(24).fill(0);
+  points[23] = 2;
+  points[12] = 5;
+  points[7] = 3;
+  points[5] = 5;
+  points[0] = -2;
+  points[11] = -5;
+  points[16] = -3;
+  points[18] = -5;
+  return { points, bar: [0, 0], borneOff: [0, 0] };
+}
+function cloneBoard(b) {
+  return {
+    points: b.points.slice(),
+    bar: [b.bar[0], b.bar[1]],
+    borneOff: [b.borneOff[0], b.borneOff[1]]
+  };
+}
+function canBearOff(b, seat) {
+  if (b.bar[seat] > 0) return false;
+  if (seat === 0) {
+    for (let i = 6; i < 24; i++) {
+      if (b.points[i] > 0) return false;
+    }
+    return true;
+  }
+  for (let i = 0; i < 18; i++) {
+    if (b.points[i] < 0) return false;
+  }
+  return true;
+}
+function furthestHomePoint(b, seat) {
+  if (seat === 0) {
+    for (let i = 5; i >= 0; i--) {
+      if (b.points[i] > 0) return i;
+    }
+    return -1;
+  }
+  for (let i = 18; i <= 23; i++) {
+    if (b.points[i] < 0) return i;
+  }
+  return -1;
+}
+function getSingleDieSteps(b, seat, die) {
+  const sign = seat === 0 ? 1 : -1;
+  const oppSign = -sign;
+  const steps = [];
+  if (b.bar[seat] > 0) {
+    const dest = seat === 0 ? 24 - die : die - 1;
+    const val = b.points[dest];
+    if (val * oppSign >= 2) return [];
+    steps.push({ from: "bar", to: dest, die, hit: val === oppSign });
+    return steps;
+  }
+  const bearAllowed = canBearOff(b, seat);
+  const furthest = bearAllowed ? furthestHomePoint(b, seat) : -1;
+  for (let i = 0; i < 24; i++) {
+    if (b.points[i] * sign <= 0) continue;
+    const dest = seat === 0 ? i - die : i + die;
+    if (dest >= 0 && dest < 24) {
+      const val = b.points[dest];
+      if (val * oppSign >= 2) continue;
+      steps.push({ from: i, to: dest, die, hit: val === oppSign });
+    } else if (bearAllowed) {
+      if (seat === 0) {
+        if (dest === -1 || dest < -1 && i === furthest) {
+          steps.push({ from: i, to: "off", die, hit: false });
+        }
+      } else {
+        if (dest === 24 || dest > 24 && i === furthest) {
+          steps.push({ from: i, to: "off", die, hit: false });
+        }
+      }
+    }
+  }
+  return steps;
+}
+function applyStepMut(b, seat, step) {
+  const sign = seat === 0 ? 1 : -1;
+  const oppSeat = seat === 0 ? 1 : 0;
+  const oppSign = -sign;
+  if (step.from === "bar") {
+    if (b.bar[seat] <= 0) return false;
+    b.bar[seat] -= 1;
+  } else {
+    if (b.points[step.from] * sign <= 0) return false;
+    b.points[step.from] -= sign;
+  }
+  if (step.to === "off") {
+    b.borneOff[seat] += 1;
+    return true;
+  }
+  const destVal = b.points[step.to];
+  if (destVal * oppSign >= 2) return false;
+  if (destVal === oppSign) {
+    b.points[step.to] = sign;
+    b.bar[oppSeat] += 1;
+  } else {
+    b.points[step.to] += sign;
+  }
+  return true;
+}
+function stateSig(b) {
+  return `${b.bar[0]},${b.bar[1]}|${b.borneOff[0]},${b.borneOff[1]}|${b.points.join(",")}`;
+}
+function findAllMaxTurnSequences(initial, seat, dice) {
+  const uniqueDice = Array.from(new Set(dice)).sort((a, b) => b - a);
+  const allSeqs = [];
+  const seenAtDepth = /* @__PURE__ */ new Set();
+  let bestLen = 0;
+  const dfs = (b, rem, path3) => {
+    const remSorted = rem.slice().sort((a, b2) => b2 - a);
+    if (path3.length > 0 && remSorted.length > 0) {
+      const key = `${path3.length}:${remSorted.join(",")}:${stateSig(b)}`;
+      if (seenAtDepth.has(key)) return;
+      seenAtDepth.add(key);
+    }
+    let moved = false;
+    const triedDice = /* @__PURE__ */ new Set();
+    for (let di = 0; di < rem.length; di++) {
+      const die = rem[di];
+      if (triedDice.has(die)) continue;
+      triedDice.add(die);
+      const steps = getSingleDieSteps(b, seat, die);
+      if (steps.length === 0) continue;
+      moved = true;
+      const nextRem = rem.slice();
+      nextRem.splice(di, 1);
+      for (const st of steps) {
+        const nb = cloneBoard(b);
+        applyStepMut(nb, seat, st);
+        path3.push(st);
+        dfs(nb, nextRem, path3);
+        path3.pop();
+        if (allSeqs.length > 600 && bestLen >= rem.length + path3.length) {
+          break;
+        }
+      }
+    }
+    if (!moved) {
+      if (path3.length > bestLen) bestLen = path3.length;
+      allSeqs.push(path3.slice());
+    }
+  };
+  if (dice.length === 0 || uniqueDice.length === 0) {
+    return { maxLen: 0, maxDie: 0, sequences: [[]] };
+  }
+  dfs(initial, dice, []);
+  let filtered = allSeqs.filter((s) => s.length === bestLen);
+  let maxDie = 0;
+  if (bestLen === 1 && uniqueDice.length > 1) {
+    maxDie = Math.max(...filtered.map((s) => s[0].die));
+    filtered = filtered.filter((s) => s[0].die === maxDie);
+  }
+  return { maxLen: bestLen, maxDie, sequences: filtered };
+}
+function validateTurnSequence(initial, seat, dice, steps) {
+  const { maxLen, maxDie } = findAllMaxTurnSequences(initial, seat, dice);
+  if (maxLen === 0) {
+    if (steps.length === 0) {
+      return { ok: true, nextBoard: cloneBoard(initial), normalized: [] };
+    }
+    return { ok: false, error: "\u0647\u06CC\u0686 \u062D\u0631\u06A9\u062A \u0645\u062C\u0627\u0632\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." };
+  }
+  if (steps.length !== maxLen) {
+    return { ok: false, error: "\u0628\u0627\u06CC\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u062A\u0639\u062F\u0627\u062F \u062A\u0627\u0633\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0627\u062C\u0631\u0627 \u0631\u0627 \u0628\u0627\u0632\u06CC \u06A9\u0646\u06CC\u062F." };
+  }
+  if (maxLen === 1 && maxDie > 0 && steps[0].die !== maxDie) {
+    return { ok: false, error: "\u0628\u0627\u06CC\u062F \u062A\u0627\u0633 \u0628\u0632\u0631\u06AF\u200C\u062A\u0631 \u0631\u0627 \u0628\u0627\u0632\u06CC \u06A9\u0646\u06CC\u062F." };
+  }
+  const b = cloneBoard(initial);
+  const rem = dice.slice();
+  const normalized = [];
+  for (const st of steps) {
+    const die = Number(st.die);
+    const di = rem.indexOf(die);
+    if (di === -1) return { ok: false, error: "\u0645\u0642\u062F\u0627\u0631 \u062A\u0627\u0633 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." };
+    const legal = getSingleDieSteps(b, seat, die);
+    const match = legal.find((l) => l.from === st.from && l.to === st.to && l.die === die);
+    if (!match) return { ok: false, error: "\u062D\u0631\u06A9\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." };
+    applyStepMut(b, seat, match);
+    normalized.push(match);
+    rem.splice(di, 1);
+  }
+  return { ok: true, nextBoard: b, normalized };
+}
+function evaluateBoard(b, seat) {
+  const sign = seat === 0 ? 1 : -1;
+  const oppSeat = seat === 0 ? 1 : 0;
+  const oppSign = -sign;
+  if (b.borneOff[seat] >= 15) return 1e5;
+  let score = 0;
+  score += b.borneOff[seat] * 26;
+  score += b.bar[oppSeat] * 22;
+  score -= b.bar[seat] * 30;
+  let pip = b.bar[seat] * 25;
+  let oppPip = b.bar[oppSeat] * 25;
+  let homeAnchors = 0;
+  for (let i = 0; i < 24; i++) {
+    const v = b.points[i];
+    if (v * sign > 0) {
+      const cnt = Math.abs(v);
+      const dist = seat === 0 ? i + 1 : 24 - i;
+      pip += cnt * dist;
+      const inHome = seat === 0 ? i <= 5 : i >= 18;
+      if (cnt >= 2) {
+        score += inHome ? 14 : 8.5;
+        if (inHome) homeAnchors += 1;
+        if (cnt > 4) score -= (cnt - 4) * 2.2;
+      } else {
+        const danger = inHome ? 9.5 : 6;
+        score -= danger;
+      }
+    } else if (v * oppSign > 0) {
+      const cnt = Math.abs(v);
+      const dist = oppSeat === 0 ? i + 1 : 24 - i;
+      oppPip += cnt * dist;
+    }
+  }
+  score += (oppPip - pip) * 0.48;
+  score += homeAnchors * 3;
+  score += crypto2.randomInt(100) / 100 * 0.6;
+  return score;
+}
+function pickBotMove(b, seat, dice) {
+  const { sequences } = findAllMaxTurnSequences(b, seat, dice);
+  if (sequences.length === 0) return [];
+  let best = sequences[0];
+  let bestScore = -Infinity;
+  for (const seq of sequences) {
+    const nb = cloneBoard(b);
+    for (const st of seq) applyStepMut(nb, seat, st);
+    const sc = evaluateBoard(nb, seat);
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = seq;
+    }
+  }
+  return best;
+}
+function computeWinTypeAndPoints(b, winnerSeat) {
+  const loserSeat = winnerSeat === 0 ? 1 : 0;
+  if (b.borneOff[loserSeat] > 0) {
+    return { winType: "normal", points: 1 };
+  }
+  const hasLoserInWinnerHome = b.bar[loserSeat] > 0 || (winnerSeat === 0 ? b.points.slice(0, 6).some((v) => v < 0) : b.points.slice(18, 24).some((v) => v > 0));
+  if (hasLoserInWinnerHome) {
+    return { winType: "black_mars", points: 3 };
+  }
+  return { winType: "mars", points: 2 };
+}
+function registerBackgammonRoutes(app, deps) {
+  const { requireAuth: requireAuth2, findAccountById, findAccountByHandle, canInvite, canNotify, pushNotification, logEvent } = deps;
+  const rooms = /* @__PURE__ */ new Map();
+  const codeIndex = /* @__PURE__ */ new Map();
+  const serialize = (room) => ({
+    id: room.id,
+    inviteCode: room.inviteCode,
+    isPublic: room.isPublic,
+    hostUserId: room.hostUserId,
+    phase: room.phase,
+    round: room.round,
+    targetScore: room.targetScore,
+    points: room.points.slice(),
+    bar: [room.bar[0], room.bar[1]],
+    borneOff: [room.borneOff[0], room.borneOff[1]],
+    players: room.players.map((p) => ({
+      userId: p.userId,
+      handle: p.handle,
+      displayName: p.displayName,
+      avatarUrl: p.avatarUrl,
+      level: p.level,
+      isVip: p.isVip,
+      seat: p.seat,
+      score: p.score,
+      micOn: p.micOn
+    })),
+    turnSeat: room.turnSeat,
+    turnUserId: room.players.find((p) => p.seat === room.turnSeat)?.userId || null,
+    turnPhase: room.turnPhase,
+    dice: room.dice.slice(),
+    remainingDice: room.remainingDice.slice(),
+    openingRoll: room.openingRoll ? [room.openingRoll[0], room.openingRoll[1]] : null,
+    lastMoveSteps: room.lastMoveSteps.slice(),
+    lastMoveSeat: room.lastMoveSeat,
+    lastMoveId: room.lastMoveId,
+    turnStartedAt: room.turnStartedAt,
+    turnDeadlineAt: room.turnDeadlineAt,
+    roundStartsAt: room.roundStartsAt,
+    roundOverEndsAt: room.roundOverEndsAt,
+    nextRoundVotes: room.nextRoundVotes.slice(),
+    roundWinnerId: room.roundWinnerId,
+    roundLoserId: room.roundLoserId,
+    roundWinType: room.roundWinType,
+    roundPoints: room.roundPoints,
+    winnerId: room.winnerId,
+    forfeitById: room.forfeitById,
+    roundHistory: room.roundHistory.slice(),
+    rematchVotes: room.rematchVotes.slice(),
+    serverTime: Date.now(),
+    version: room.version,
+    updatedAt: room.updatedAt
+  });
+  registerMiniGameAccess("backgammon", {
+    isMember: (roomId, userId) => {
+      const r = rooms.get(roomId);
+      return Boolean(r && r.players.some((p) => p.userId === userId));
+    },
+    getView: (roomId) => {
+      const r = rooms.get(roomId);
+      if (!r) return null;
+      return { room: serialize(r), serverTime: Date.now() };
+    },
+    touch: (roomId, userId) => {
+      const p = rooms.get(roomId)?.players.find((x) => x.userId === userId);
+      if (p) p.lastSeen = Date.now();
+    }
+  });
+  const clearPhaseTimer = (room) => {
+    if (room.phaseTimer) {
+      clearTimeout(room.phaseTimer);
+      room.phaseTimer = null;
+    }
+  };
+  const clearTurnTimer = (room) => {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+  };
+  const clearBotTimer = (room) => {
+    if (room.botTimer) {
+      clearTimeout(room.botTimer);
+      room.botTimer = null;
+    }
+  };
+  const clearAllTimers = (room) => {
+    clearPhaseTimer(room);
+    clearTurnTimer(room);
+    clearBotTimer(room);
+  };
+  const broadcast = (room) => {
+    room.version += 1;
+    room.updatedAt = Date.now();
+    const payload = { room: serialize(room), serverTime: Date.now() };
+    const waiters = room.waiters.splice(0, room.waiters.length);
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      try {
+        w.res.json(payload);
+      } catch {
+      }
+    }
+    publishMiniGame("backgammon", room.id, payload.room, payload.serverTime);
+  };
+  const pruneRooms = () => {
+    const now = Date.now();
+    for (const [id, r] of rooms.entries()) {
+      if (now - r.updatedAt > ROOM_TTL_MS2) {
+        clearAllTimers(r);
+        for (const w of r.waiters.splice(0, r.waiters.length)) {
+          clearTimeout(w.timer);
+          try {
+            w.res.json({ gone: true });
+          } catch {
+          }
+        }
+        codeIndex.delete(r.inviteCode);
+        rooms.delete(id);
+        closeMiniGameRoom("backgammon", id);
+      }
+    }
+  };
+  const createRoom = (acc, isPublic) => {
+    const id = `bg_${crypto2.randomBytes(6).toString("hex")}`;
+    let inviteCode = makeInviteCode2();
+    while (codeIndex.has(inviteCode)) inviteCode = makeInviteCode2();
+    const board = createInitialBoard();
+    const now = Date.now();
+    const room = {
+      id,
+      inviteCode,
+      isPublic,
+      hostUserId: acc.userId,
+      phase: "waiting",
+      round: 1,
+      targetScore: TARGET_SCORE,
+      points: board.points,
+      bar: board.bar,
+      borneOff: board.borneOff,
+      players: [
+        {
+          userId: acc.userId,
+          handle: acc.handle,
+          displayName: acc.displayName || acc.handle,
+          avatarUrl: acc.avatarUrl || "",
+          level: acc.level || 1,
+          isVip: Boolean(acc.isVip),
+          seat: 0,
+          score: 0,
+          micOn: false,
+          lastSeen: now
+        }
+      ],
+      turnSeat: 0,
+      turnPhase: "roll",
+      dice: [],
+      remainingDice: [],
+      openingRoll: null,
+      lastMoveSteps: [],
+      lastMoveSeat: null,
+      lastMoveId: 0,
+      turnStartedAt: 0,
+      turnDeadlineAt: 0,
+      roundStartsAt: 0,
+      roundOverEndsAt: 0,
+      nextRoundVotes: [],
+      roundWinnerId: null,
+      roundLoserId: null,
+      roundWinType: null,
+      roundPoints: 0,
+      winnerId: null,
+      forfeitById: null,
+      roundHistory: [],
+      rematchVotes: [],
+      version: 1,
+      updatedAt: now,
+      waiters: [],
+      phaseTimer: null,
+      turnTimer: null,
+      botTimer: null
+    };
+    rooms.set(id, room);
+    codeIndex.set(inviteCode, id);
+    return room;
+  };
+  const finishRound = (room, winner, winType, points) => {
+    clearTurnTimer(room);
+    clearBotTimer(room);
+    clearPhaseTimer(room);
+    const loser = room.players.find((p) => p.userId !== winner.userId);
+    winner.score += points;
+    room.roundWinnerId = winner.userId;
+    room.roundLoserId = loser?.userId || null;
+    room.roundWinType = winType;
+    room.roundPoints = points;
+    room.roundHistory.push({
+      round: room.round,
+      points,
+      winType,
+      winnerId: winner.userId,
+      winnerName: winner.displayName,
+      loserId: loser?.userId || "",
+      loserName: loser?.displayName || "",
+      finishedAt: Date.now()
+    });
+    room.nextRoundVotes = [];
+    logEvent?.("backgammon_round_end", {
+      roomId: room.id,
+      round: room.round,
+      winType,
+      points,
+      winnerId: winner.userId
+    });
+    if (winner.score >= room.targetScore || winType === "forfeit") {
+      room.phase = "finished";
+      room.winnerId = winner.userId;
+      room.roundOverEndsAt = 0;
+      broadcast(room);
+      return;
+    }
+    room.phase = "round_over";
+    room.roundOverEndsAt = Date.now() + ROUND_OVER_REST_MS;
+    broadcast(room);
+    room.phaseTimer = setTimeout(() => {
+      if (room.phase !== "round_over") return;
+      startRoundCountdown(room, room.round + 1);
+    }, ROUND_OVER_REST_MS);
+    if (typeof room.phaseTimer.unref === "function") room.phaseTimer.unref();
+  };
+  const switchTurnTo = (room, nextSeat) => {
+    clearTurnTimer(room);
+    clearBotTimer(room);
+    const now = Date.now();
+    room.turnSeat = nextSeat;
+    room.turnPhase = "roll";
+    room.dice = [];
+    room.remainingDice = [];
+    room.turnStartedAt = now;
+    room.turnDeadlineAt = now + TURN_MS;
+    armTurnTimer(room);
+    broadcast(room);
+    scheduleBotIfNeeded(room);
+  };
+  const performRollForCurrentTurn = (room) => {
+    const d1 = rollDie();
+    const d2 = rollDie();
+    const dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
+    const now = Date.now();
+    room.dice = [d1, d2];
+    room.remainingDice = dice;
+    room.turnStartedAt = now;
+    room.turnDeadlineAt = now + TURN_MS;
+    const { maxLen } = findAllMaxTurnSequences(
+      { points: room.points, bar: room.bar, borneOff: room.borneOff },
+      room.turnSeat,
+      dice
+    );
+    if (maxLen === 0) {
+      room.turnPhase = "blocked";
+      clearTurnTimer(room);
+      clearBotTimer(room);
+      broadcast(room);
+      room.phaseTimer = setTimeout(() => {
+        if (room.phase !== "playing" || room.turnPhase !== "blocked") return;
+        switchTurnTo(room, room.turnSeat === 0 ? 1 : 0);
+      }, BLOCKED_AUTO_PASS_MS);
+      if (typeof room.phaseTimer.unref === "function") room.phaseTimer.unref();
+      return;
+    }
+    room.turnPhase = "move";
+    armTurnTimer(room);
+    broadcast(room);
+    scheduleBotIfNeeded(room);
+  };
+  const commitTurnMove = (room, seat, steps) => {
+    const res = validateTurnSequence(
+      { points: room.points, bar: room.bar, borneOff: room.borneOff },
+      seat,
+      room.remainingDice,
+      steps
+    );
+    if (!res.ok) return res;
+    room.points = res.nextBoard.points;
+    room.bar = res.nextBoard.bar;
+    room.borneOff = res.nextBoard.borneOff;
+    room.lastMoveSteps = res.normalized;
+    room.lastMoveSeat = seat;
+    room.lastMoveId += 1;
+    if (room.borneOff[seat] >= 15) {
+      const winner = room.players.find((p) => p.seat === seat);
+      if (winner) {
+        const { winType, points } = computeWinTypeAndPoints(
+          { points: room.points, bar: room.bar, borneOff: room.borneOff },
+          seat
+        );
+        finishRound(room, winner, winType, points);
+        return { ok: true };
+      }
+    }
+    switchTurnTo(room, seat === 0 ? 1 : 0);
+    return { ok: true };
+  };
+  const armTurnTimer = (room) => {
+    clearTurnTimer(room);
+    const delay = Math.max(1e3, room.turnDeadlineAt - Date.now() + TURN_GRACE_MS);
+    const expectedTurnStart = room.turnStartedAt;
+    room.turnTimer = setTimeout(() => {
+      if (room.phase !== "playing" || room.turnStartedAt !== expectedTurnStart) return;
+      if (room.turnPhase === "roll") {
+        performRollForCurrentTurn(room);
+      } else if (room.turnPhase === "move") {
+        const autoSteps = pickBotMove(
+          { points: room.points, bar: room.bar, borneOff: room.borneOff },
+          room.turnSeat,
+          room.remainingDice
+        );
+        commitTurnMove(room, room.turnSeat, autoSteps);
+      }
+    }, delay);
+    if (typeof room.turnTimer.unref === "function") room.turnTimer.unref();
+  };
+  const scheduleBotIfNeeded = (room) => {
+    clearBotTimer(room);
+    if (room.phase !== "playing") return;
+    const cur = room.players.find((p) => p.seat === room.turnSeat);
+    if (!cur || !isBgBotId(cur.userId)) return;
+    if (room.turnPhase === "roll") {
+      room.botTimer = setTimeout(() => {
+        if (room.phase !== "playing" || room.turnSeat !== cur.seat || room.turnPhase !== "roll") return;
+        performRollForCurrentTurn(room);
+      }, 950);
+      if (typeof room.botTimer.unref === "function") room.botTimer.unref();
+    } else if (room.turnPhase === "move") {
+      room.botTimer = setTimeout(() => {
+        if (room.phase !== "playing" || room.turnSeat !== cur.seat || room.turnPhase !== "move") return;
+        const botSteps = pickBotMove(
+          { points: room.points, bar: room.bar, borneOff: room.borneOff },
+          cur.seat,
+          room.remainingDice
+        );
+        commitTurnMove(room, cur.seat, botSteps);
+      }, 1350);
+      if (typeof room.botTimer.unref === "function") room.botTimer.unref();
+    }
+  };
+  const startRoundCountdown = (room, roundNum) => {
+    clearAllTimers(room);
+    const board = createInitialBoard();
+    let d0 = rollDie();
+    let d1 = rollDie();
+    while (d0 === d1) {
+      d0 = rollDie();
+      d1 = rollDie();
+    }
+    const starter = d0 > d1 ? 0 : 1;
+    room.phase = "countdown";
+    room.round = roundNum;
+    room.points = board.points;
+    room.bar = board.bar;
+    room.borneOff = board.borneOff;
+    room.openingRoll = [d0, d1];
+    room.turnSeat = starter;
+    room.dice = [d0, d1];
+    room.remainingDice = [d0, d1];
+    room.turnPhase = "move";
+    room.lastMoveSteps = [];
+    room.lastMoveSeat = null;
+    room.roundWinnerId = null;
+    room.roundLoserId = null;
+    room.roundWinType = null;
+    room.roundPoints = 0;
+    room.nextRoundVotes = [];
+    room.roundOverEndsAt = 0;
+    room.roundStartsAt = Date.now() + COUNTDOWN_MS2;
+    broadcast(room);
+    room.phaseTimer = setTimeout(() => {
+      if (room.phase !== "countdown" || room.round !== roundNum) return;
+      room.phase = "playing";
+      const now = Date.now();
+      room.turnStartedAt = now;
+      room.turnDeadlineAt = now + TURN_MS;
+      const { maxLen } = findAllMaxTurnSequences(
+        { points: room.points, bar: room.bar, borneOff: room.borneOff },
+        room.turnSeat,
+        room.remainingDice
+      );
+      if (maxLen === 0) {
+        room.turnPhase = "blocked";
+        broadcast(room);
+        room.phaseTimer = setTimeout(() => {
+          if (room.phase === "playing" && room.turnPhase === "blocked") {
+            switchTurnTo(room, room.turnSeat === 0 ? 1 : 0);
+          }
+        }, BLOCKED_AUTO_PASS_MS);
+        return;
+      }
+      armTurnTimer(room);
+      broadcast(room);
+      scheduleBotIfNeeded(room);
+    }, COUNTDOWN_MS2);
+    if (typeof room.phaseTimer.unref === "function") room.phaseTimer.unref();
+  };
+  app.post("/api/backgammon/matchmake", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const now = Date.now();
+    for (const r of rooms.values()) {
+      if (r.phase === "waiting" && r.isPublic && r.players.some((p) => p.userId === acc.userId)) {
+        res.json({ room: serialize(r), matched: false });
+        return;
+      }
+    }
+    for (const r of rooms.values()) {
+      if (r.phase === "waiting" && r.isPublic && r.players.length === 1 && r.players[0].userId !== acc.userId) {
+        r.players.push({
+          userId: acc.userId,
+          handle: acc.handle,
+          displayName: acc.displayName || acc.handle,
+          avatarUrl: acc.avatarUrl || "",
+          level: acc.level || 1,
+          isVip: Boolean(acc.isVip),
+          seat: 1,
+          score: 0,
+          micOn: false,
+          lastSeen: now
+        });
+        startRoundCountdown(r, 1);
+        logEvent?.("backgammon_matched", { roomId: r.id, uid: acc.userId });
+        res.json({ room: serialize(r), matched: true });
+        return;
+      }
+    }
+    const room = createRoom(acc, true);
+    logEvent?.("backgammon_queue_created", { roomId: room.id, uid: acc.userId });
+    res.json({ room: serialize(room), matched: false });
+  });
+  app.post("/api/backgammon/create", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const room = createRoom(acc, false);
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/backgammon/join", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const body = req.body || {};
+    const targetId = (body.roomId ? String(body.roomId).trim() : "") || (body.inviteCode ? codeIndex.get(String(body.inviteCode).trim().toUpperCase()) || "" : "");
+    const room = targetId ? rooms.get(targetId) : void 0;
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    if (room.players.some((p) => p.userId === acc.userId)) {
+      res.json({ room: serialize(room) });
+      return;
+    }
+    if (room.phase !== "waiting" || room.players.length >= 2) {
+      res.status(409).json({ error: "\u0627\u06CC\u0646 \u0627\u062A\u0627\u0642 \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F\u0647 \u0627\u0633\u062A." });
+      return;
+    }
+    room.players.push({
+      userId: acc.userId,
+      handle: acc.handle,
+      displayName: acc.displayName || acc.handle,
+      avatarUrl: acc.avatarUrl || "",
+      level: acc.level || 1,
+      isVip: Boolean(acc.isVip),
+      seat: 1,
+      score: 0,
+      micOn: false,
+      lastSeen: Date.now()
+    });
+    startRoundCountdown(room, 1);
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/backgammon/bot", requireAuth2, (req, res) => {
+    pruneRooms();
+    const acc = req.authAccount;
+    const room = createRoom(acc, false);
+    room.players.push({
+      userId: BG_BOT_USER_ID,
+      handle: BG_BOT_HANDLE,
+      displayName: BG_BOT_NAME,
+      avatarUrl: BG_BOT_AVATAR,
+      level: 10,
+      isVip: true,
+      seat: 1,
+      score: 0,
+      micOn: false,
+      lastSeen: Date.now()
+    });
+    startRoundCountdown(room, 1);
+    logEvent?.("backgammon_practice_bot", { roomId: room.id, uid: acc.userId });
+    res.json({ room: serialize(room) });
+  });
+  app.get("/api/backgammon/rooms/:roomId", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.get("/api/backgammon/rooms/:roomId/wait", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.json({ gone: true });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const clientVersion = Number(req.query.version || 0);
+    if (room.version > clientVersion) {
+      res.json({ room: serialize(room), serverTime: Date.now() });
+      return;
+    }
+    const timer = setTimeout(() => {
+      const idx = room.waiters.findIndex((w) => w.res === res);
+      if (idx !== -1) room.waiters.splice(idx, 1);
+      try {
+        res.json({ unchanged: true, serverTime: Date.now() });
+      } catch {
+      }
+    }, 18e3);
+    if (typeof timer.unref === "function") timer.unref();
+    room.waiters.push({ res, timer });
+    req.on("close", () => {
+      clearTimeout(timer);
+      const idx = room.waiters.findIndex((w) => w.res === res);
+      if (idx !== -1) room.waiters.splice(idx, 1);
+    });
+  });
+  app.post("/api/backgammon/rooms/:roomId/roll", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "playing" || room.turnSeat !== player.seat || room.turnPhase !== "roll") {
+      res.status(409).json({ error: "\u0627\u0644\u0627\u0646 \u0646\u0648\u0628\u062A \u062A\u0627\u0633 \u0627\u0646\u062F\u0627\u062E\u062A\u0646 \u0646\u06CC\u0633\u062A.", room: serialize(room) });
+      return;
+    }
+    performRollForCurrentTurn(room);
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/move", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "playing" || room.turnSeat !== player.seat || room.turnPhase !== "move") {
+      res.status(409).json({ error: "\u0627\u0644\u0627\u0646 \u0646\u0648\u0628\u062A \u062D\u0631\u06A9\u062A \u0646\u06CC\u0633\u062A.", room: serialize(room) });
+      return;
+    }
+    const rawSteps = Array.isArray((req.body || {}).steps) ? (req.body || {}).steps : [];
+    const result = commitTurnMove(room, player.seat, rawSteps);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error, room: serialize(room) });
+      return;
+    }
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/mic", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.micOn = Boolean((req.body || {}).micOn);
+    player.lastSeen = Date.now();
+    broadcast(room);
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/next-round", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "round_over" || room.players.length < 2) {
+      res.json({ room: serialize(room) });
+      return;
+    }
+    if (!room.nextRoundVotes.includes(acc.userId)) {
+      room.nextRoundVotes.push(acc.userId);
+    }
+    const bot = room.players.find((p) => isBgBotId(p.userId));
+    if (bot && !room.nextRoundVotes.includes(bot.userId)) {
+      room.nextRoundVotes.push(bot.userId);
+    }
+    if (room.nextRoundVotes.length >= 2) {
+      clearPhaseTimer(room);
+      startRoundCountdown(room, room.round + 1);
+    } else {
+      broadcast(room);
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/rematch", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (room.phase !== "finished" || room.players.length < 2) {
+      res.status(409).json({ error: "\u0628\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    if (!room.rematchVotes.includes(acc.userId)) {
+      room.rematchVotes.push(acc.userId);
+    }
+    const bot = room.players.find((p) => isBgBotId(p.userId));
+    if (bot && !room.rematchVotes.includes(bot.userId)) {
+      room.rematchVotes.push(bot.userId);
+    }
+    if (room.rematchVotes.length >= 2) {
+      room.rematchVotes = [];
+      room.roundHistory = [];
+      room.winnerId = null;
+      room.forfeitById = null;
+      for (const p of room.players) p.score = 0;
+      startRoundCountdown(room, 1);
+    } else {
+      broadcast(room);
+    }
+    res.json({ room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/invite", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    if (!room.players.some((p) => p.userId === acc.userId)) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    const body = req.body || {};
+    const target = (body.userId ? findAccountById(String(body.userId)) : null) || (body.handle ? findAccountByHandle(String(body.handle)) : null);
+    if (!target) {
+      res.status(404).json({ error: "\u06A9\u0627\u0631\u0628\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    if (target.userId === acc.userId) {
+      res.status(400).json({ error: "\u0646\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062E\u0648\u062F\u062A\u0627\u0646 \u0631\u0627 \u062F\u0639\u0648\u062A \u06A9\u0646\u06CC\u062F." });
+      return;
+    }
+    if (!canInvite(target.userId, acc.userId)) {
+      res.status(403).json({ error: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062D\u0631\u06CC\u0645 \u062E\u0635\u0648\u0635\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u062C\u0627\u0632\u0647 \u062F\u0639\u0648\u062A \u0646\u0645\u06CC\u200C\u062F\u0647\u062F." });
+      return;
+    }
+    const notified = canNotify(target.userId, acc.userId);
+    if (notified) {
+      pushNotification(target.userId, {
+        type: "TABLE_INVITE",
+        fromUserId: acc.userId,
+        fromName: acc.displayName || acc.handle,
+        roomId: `backgammon:${room.id}`,
+        roomTitle: "\u062A\u062E\u062A\u0647 \u0646\u0631\u062F \u0622\u0646\u0644\u0627\u06CC\u0646",
+        message: `${acc.displayName || acc.handle} \u0634\u0645\u0627 \u0631\u0627 \u0628\u0647 \u06CC\u06A9 \u0645\u0633\u0627\u0628\u0642\u0647 \u062A\u062E\u062A\u0647 \u0646\u0631\u062F \u062F\u0639\u0648\u062A \u06A9\u0631\u062F! (\u06A9\u062F: ${room.inviteCode})`
+      });
+    }
+    res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
+  });
+  app.post("/api/backgammon/rooms/:roomId/leave", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.json({ ok: true });
+      return;
+    }
+    const acc = req.authAccount;
+    const idx = room.players.findIndex((p) => p.userId === acc.userId);
+    if (idx === -1) {
+      res.json({ ok: true });
+      return;
+    }
+    if (room.phase === "waiting" || room.players.length < 2) {
+      clearAllTimers(room);
+      codeIndex.delete(room.inviteCode);
+      rooms.delete(room.id);
+      closeMiniGameRoom("backgammon", room.id);
+      res.json({ ok: true });
+      return;
+    }
+    if (room.phase === "countdown" || room.phase === "playing" || room.phase === "round_over") {
+      const winner = room.players.find((p) => p.userId !== acc.userId);
+      if (winner) {
+        room.forfeitById = acc.userId;
+        finishRound(room, winner, "forfeit", 1);
+      }
+    }
     res.json({ ok: true });
   });
 }
@@ -3040,7 +4054,7 @@ var SYSTEM_LABELS = {
   SUPPORT_VAULT: "\u0648\u0627\u062D\u062F \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0648 \u0622\u0646\u062A\u06CC\u200C\u0686\u06CC\u062A"
 };
 function makeWalletAddress(seed) {
-  const digest = crypto2.createHash("sha256").update(seed).digest("hex").toUpperCase();
+  const digest = crypto3.createHash("sha256").update(seed).digest("hex").toUpperCase();
   return `SHLM${digest.slice(0, 26)}`;
 }
 function getFaDateString(ts) {
@@ -3057,11 +4071,11 @@ function getFaDateString(ts) {
   }
 }
 function computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp) {
-  return crypto2.createHash("sha256").update(`${prevHash}|${blockHeight}|${fromAccount}|${toAccount}|${asset}|${amount}|${timestamp}`).digest("hex");
+  return crypto3.createHash("sha256").update(`${prevHash}|${blockHeight}|${fromAccount}|${toAccount}|${asset}|${amount}|${timestamp}`).digest("hex");
 }
 function hashSecret(secret) {
-  const salt = crypto2.randomBytes(16).toString("hex");
-  const derived = crypto2.scryptSync(secret, salt, 64).toString("hex");
+  const salt = crypto3.randomBytes(16).toString("hex");
+  const derived = crypto3.scryptSync(secret, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
 function verifySecret(secret, storedHash) {
@@ -3070,9 +4084,9 @@ function verifySecret(secret, storedHash) {
   const [salt, keyHex] = parts;
   if (!salt || !keyHex) return false;
   const expected = Buffer.from(keyHex, "hex");
-  const actual = crypto2.scryptSync(secret, salt, expected.length);
+  const actual = crypto3.scryptSync(secret, salt, expected.length);
   if (expected.length !== actual.length) return false;
-  return crypto2.timingSafeEqual(expected, actual);
+  return crypto3.timingSafeEqual(expected, actual);
 }
 function createInitialDb() {
   const db2 = {
@@ -3191,7 +4205,7 @@ function appendDoubleEntryTx(params) {
   const timestamp = Date.now();
   const txHash = computeTxHash(prevHash, blockHeight, fromAccount, toAccount, asset, amount, timestamp);
   const tx = {
-    id: `tx_${timestamp}_${crypto2.randomBytes(3).toString("hex")}`,
+    id: `tx_${timestamp}_${crypto3.randomBytes(3).toString("hex")}`,
     blockHeight,
     txHash,
     prevHash,
@@ -3383,7 +4397,7 @@ function pruneStaleRoomsAndSeats(activeMatchRoomIds) {
           seat.invitedAt = void 0;
           if (!room.messages) room.messages = [];
           room.messages.push({
-            id: `rm_${now}_${crypto2.randomBytes(2).toString("hex")}`,
+            id: `rm_${now}_${crypto3.randomBytes(2).toString("hex")}`,
             userId: "system",
             sender: "\u0633\u06CC\u0633\u062A\u0645",
             text: `\xAB${acc?.displayName || "\u0628\u0627\u0632\u06CC\u06A9\u0646"}\xBB \u062A\u06CC\u06A9 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0646\u0632\u062F \u0648 \u0627\u0632 \u0645\u06CC\u0632 \u062E\u0627\u0631\u062C \u0634\u062F.`,
@@ -3632,7 +4646,7 @@ async function startServer() {
       return;
     }
     const ticket = {
-      id: `tkt_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`,
+      id: `tkt_${Date.now()}_${crypto3.randomBytes(3).toString("hex")}`,
       userId: account.userId,
       handle: account.handle,
       subject: cleanSubject,
@@ -3803,7 +4817,7 @@ async function startServer() {
       const normalizedHandle = rawNormalized;
       const lookupByHandle = db.handleIndex[normalizedHandle.toLowerCase()];
       const safeUserId = typeof userId === "string" && /^[A-Za-z0-9_-]{3,40}$/.test(userId.trim()) ? userId.trim() : void 0;
-      const resolvedId = (safeUserId && db.accounts[safeUserId] ? safeUserId : void 0) || lookupByHandle || safeUserId || `usr_${crypto2.randomBytes(6).toString("hex")}`;
+      const resolvedId = (safeUserId && db.accounts[safeUserId] ? safeUserId : void 0) || lookupByHandle || safeUserId || `usr_${crypto3.randomBytes(6).toString("hex")}`;
       const authHeader = req.headers.authorization || "";
       const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
       const callerSession = bearerToken && db.sessions[bearerToken] && db.sessions[bearerToken].expiresAt > Date.now() ? db.sessions[bearerToken] : null;
@@ -3865,7 +4879,7 @@ async function startServer() {
       account.lastActiveAt = Date.now();
       const vipActive = isAccountVipActive(account);
       pruneExpiredSessions();
-      const token = crypto2.randomBytes(32).toString("hex");
+      const token = crypto3.randomBytes(32).toString("hex");
       const now = Date.now();
       db.sessions[token] = {
         token,
@@ -3995,7 +5009,7 @@ async function startServer() {
           res.status(400).json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u06CC\u0627 \u0622\u062F\u0631\u0633 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0645\u0642\u0635\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A." });
           return;
         }
-        recipientId = `usr_${crypto2.createHash("sha256").update(normalizedHandle.toLowerCase()).digest("hex").slice(0, 10)}`;
+        recipientId = `usr_${crypto3.createHash("sha256").update(normalizedHandle.toLowerCase()).digest("hex").slice(0, 10)}`;
         const walletAddress = makeWalletAddress(recipientId);
         db.accounts[recipientId] = {
           userId: recipientId,
@@ -4374,7 +5388,7 @@ async function startServer() {
         const reqPrizeId = typeof req.body.prizeId === "string" ? req.body.prizeId : void 0;
         const reqLabel = typeof req.body.label === "string" ? req.body.label.trim() : "";
         const matchedPrize = reqPrizeId && SERVER_WHEEL_PRIZES.find((p) => p.id === reqPrizeId) || reqLabel && SERVER_WHEEL_PRIZES.find((p) => p.label === reqLabel) || SERVER_WHEEL_PRIZES.find((p) => p.type === asset && p.value === Number(amount));
-        const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto2.randomInt(0, SERVER_WHEEL_PRIZES.length)];
+        const prize = matchedPrize || SERVER_WHEEL_PRIZES[crypto3.randomInt(0, SERVER_WHEEL_PRIZES.length)];
         if (prize.type === "COINS" || prize.type === "USDT") {
           appendDoubleEntryTx({
             type: "WHEEL_SPIN",
@@ -4510,7 +5524,7 @@ async function startServer() {
       const refPrice = asset === "COINS" ? TOMAN_PER_USDT / COINS_PER_USDT : TOMAN_PER_USDT;
       const discountPercent = Math.round((refPrice - cleanUnitPrice) / refPrice * 100);
       const order = {
-        id: `p2p_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
+        id: `p2p_${Date.now()}_${crypto3.randomBytes(2).toString("hex")}`,
         sellerUserId: account.userId,
         sellerHandle: account.handle,
         sellerName: account.displayName,
@@ -4628,7 +5642,7 @@ async function startServer() {
         res.json({ coins: account.coins, usdt: account.usdt });
         return;
       }
-      const escrowId = `esc_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`;
+      const escrowId = `esc_${Date.now()}_${crypto3.randomBytes(3).toString("hex")}`;
       appendDoubleEntryTx({
         type: "MATCH_ENTRY_FEE",
         titleFa: `\u0648\u0631\u0648\u062F\u06CC \u0645\u06CC\u0632 ${tableTitle || "\u0634\u0644\u0645"}`,
@@ -5227,7 +6241,7 @@ async function startServer() {
       }
       let inviteCode = "";
       for (let i = 0; i < 8; i++) {
-        const candidate = `SHLM-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
+        const candidate = `SHLM-${crypto3.randomBytes(2).toString("hex").toUpperCase()}`;
         if (!db.tables[candidate]) {
           inviteCode = candidate;
           break;
@@ -5238,7 +6252,7 @@ async function startServer() {
       }
       const rawPassword = !cleanIsPublic && password?.trim() ? password.trim().slice(0, 64) : "";
       const table = {
-        id: `tbl_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
+        id: `tbl_${Date.now()}_${crypto3.randomBytes(2).toString("hex")}`,
         inviteCode,
         hostUserId: account.userId,
         hostHandle: account.handle,
@@ -5286,7 +6300,7 @@ async function startServer() {
     } else if (table.password) {
       const a = Buffer.from(table.password);
       const b = Buffer.from(candidate);
-      if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) {
+      if (a.length !== b.length || !crypto3.timingSafeEqual(a, b)) {
         res.status(403).json({ error: "\u0631\u0645\u0632 \u0639\u0628\u0648\u0631 \u0645\u06CC\u0632 \u0635\u062D\u06CC\u062D \u0646\u06CC\u0633\u062A." });
         return;
       }
@@ -5653,7 +6667,7 @@ async function startServer() {
   const appendRoomLog = (room, entry) => {
     if (!room.messages) room.messages = [];
     room.messages.push({
-      id: `rm_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
+      id: `rm_${Date.now()}_${crypto3.randomBytes(2).toString("hex")}`,
       ...entry,
       time: nowHm()
     });
@@ -5663,7 +6677,7 @@ async function startServer() {
   };
   const pushNotification = (userId, n) => {
     const notif = {
-      id: `ntf_${Date.now()}_${crypto2.randomBytes(3).toString("hex")}`,
+      id: `ntf_${Date.now()}_${crypto3.randomBytes(3).toString("hex")}`,
       userId,
       ...n,
       createdAt: Date.now(),
@@ -5866,7 +6880,7 @@ async function startServer() {
       }
       if (!inviteCode) {
         for (let i = 0; i < 8; i++) {
-          const cand = `SHLM-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
+          const cand = `SHLM-${crypto3.randomBytes(2).toString("hex").toUpperCase()}`;
           if (!db.rooms[cand] && !Object.values(db.rooms).some((r) => r.inviteCode === cand) && !db.tables[cand]) {
             inviteCode = cand;
             break;
@@ -5877,7 +6891,7 @@ async function startServer() {
       const now = Date.now();
       const initialJokerMode = derivedGameType === "hokm" ? false : customTable ? Boolean(customTable.jokerMode) : typeof body.jokerMode === "boolean" ? body.jokerMode : tierId !== "classic_no_joker";
       const newRoom = {
-        id: `room_${now}_${crypto2.randomBytes(2).toString("hex")}`,
+        id: `room_${now}_${crypto3.randomBytes(2).toString("hex")}`,
         tierId,
         gameType: derivedGameType,
         targetRounds: derivedGameType === "hokm" ? customTable?.targetRounds || Number(body.targetRounds) || HOKM_TARGET_ROUNDS : void 0,
@@ -7475,7 +8489,7 @@ async function startServer() {
       return;
     }
     m.chat.push({
-      id: `mc_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
+      id: `mc_${Date.now()}_${crypto3.randomBytes(2).toString("hex")}`,
       seat: mySeat,
       sender: account.displayName,
       text,
@@ -7506,7 +8520,7 @@ async function startServer() {
     }
     m.mediaAllowed = yes >= 3;
     m.chat.push({
-      id: `mc_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`,
+      id: `mc_${Date.now()}_${crypto3.randomBytes(2).toString("hex")}`,
       seat: mySeat,
       sender: "\u0645\u062C\u0648\u0632 \u0631\u0633\u0627\u0646\u0647",
       text: allow ? `${account.displayName} \u0628\u0627 \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0645\u0648\u0627\u0641\u0642\u062A \u06A9\u0631\u062F (${yes}/\u06F3).` : `${account.displayName} \u0645\u0648\u0627\u0641\u0642\u062A \u062F\u0648\u0631\u0628\u06CC\u0646 \u0648 \u0645\u06CC\u06A9\u0631\u0648\u0641\u0648\u0646 \u0631\u0627 \u0644\u063A\u0648 \u06A9\u0631\u062F (${yes}/\u06F3).`,
@@ -7894,7 +8908,7 @@ async function startServer() {
       return;
     }
     const msg = {
-      id: `dm_${now}_${crypto2.randomBytes(4).toString("hex")}`,
+      id: `dm_${now}_${crypto3.randomBytes(4).toString("hex")}`,
       threadKey: makeThreadKey(me.userId, target.userId),
       fromUserId: me.userId,
       toUserId: target.userId,
@@ -7907,7 +8921,7 @@ async function startServer() {
       db.directMessages.splice(0, db.directMessages.length - 2500);
     }
     db.notifications.push({
-      id: `ntf_dm_${now}_${crypto2.randomBytes(3).toString("hex")}`,
+      id: `ntf_dm_${now}_${crypto3.randomBytes(3).toString("hex")}`,
       userId: target.userId,
       type: "INFO",
       fromUserId: me.userId,
@@ -7985,7 +8999,7 @@ async function startServer() {
       const ttl = 3600;
       const user = (req.authAccount?.userId || "player").slice(0, 24);
       const username = `${Math.floor(Date.now() / 1e3) + ttl}:${user}`;
-      const credential = crypto2.createHmac("sha1", secret).update(username).digest("base64");
+      const credential = crypto3.createHmac("sha1", secret).update(username).digest("base64");
       const turnUrls = viaMainDomain ? [
         `turn:${host}:3478?transport=udp`,
         `turn:${host}:3478?transport=tcp`,
@@ -8024,7 +9038,7 @@ async function startServer() {
       })
     );
     const sig = b64Url(
-      crypto2.createHmac("sha256", opts.apiSecret).update(`${header}.${payload}`).digest()
+      crypto3.createHmac("sha256", opts.apiSecret).update(`${header}.${payload}`).digest()
     );
     return `${header}.${payload}.${sig}`;
   };
@@ -8237,7 +9251,7 @@ async function startServer() {
   const duelShuffle = (arr) => {
     const copy = [...arr];
     for (let i = copy.length - 1; i > 0; i -= 1) {
-      const j = crypto2.randomInt(0, i + 1);
+      const j = crypto3.randomInt(0, i + 1);
       [copy[i], copy[j]] = [copy[j], copy[i]];
     }
     return copy;
@@ -8285,10 +9299,10 @@ async function startServer() {
   };
   const makeDuelInviteCode = () => {
     for (let i = 0; i < 20; i += 1) {
-      const cand = `DUEL-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
+      const cand = `DUEL-${crypto3.randomBytes(2).toString("hex").toUpperCase()}`;
       if (!duelCodeIndex.has(cand)) return cand;
     }
-    return `DUEL-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
+    return `DUEL-${crypto3.randomBytes(3).toString("hex").toUpperCase()}`;
   };
   const makeDuelPlayer = (acc) => {
     const now = Date.now();
@@ -8489,7 +9503,7 @@ async function startServer() {
   if (typeof duelPruneTimer.unref === "function") duelPruneTimer.unref();
   const createDuelRoomInternal = (host, isPublic) => {
     const now = Date.now();
-    const id = `duel_${now}_${crypto2.randomBytes(3).toString("hex")}`;
+    const id = `duel_${now}_${crypto3.randomBytes(3).toString("hex")}`;
     const inviteCode = makeDuelInviteCode();
     const room = {
       id,
@@ -8855,6 +9869,37 @@ async function startServer() {
     res.json({ ok: true, notified, target: { userId: target.userId, handle: target.handle } });
   });
   registerPinWheelRoutes(app, {
+    requireAuth,
+    findAccountById: (uid) => {
+      const a = db.accounts[uid];
+      return a ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip } : null;
+    },
+    findAccountByHandle: (handle) => {
+      const raw = String(handle).trim();
+      const norm = raw.startsWith("@") ? raw : `@${raw}`;
+      const id = db.handleIndex[norm.toLowerCase()];
+      const a = id ? db.accounts[id] : void 0;
+      return a ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip } : null;
+    },
+    canInvite: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && inviteAllowedByPolicy(target, from));
+    },
+    canNotify: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && notifyAllowedByPolicy(target, from));
+    },
+    pushNotification: (targetUid, notif) => {
+      pushNotification(targetUid, notif);
+      saveDb(db);
+    },
+    logEvent: (event, data) => {
+      log.log("room", event, data || {});
+    }
+  });
+  registerBackgammonRoutes(app, {
     requireAuth,
     findAccountById: (uid) => {
       const a = db.accounts[uid];

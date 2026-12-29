@@ -25,6 +25,7 @@ import {
 } from './server/duelTestBot.ts';
 // [DUEL-TEST-BOT END]
 import { registerPinWheelRoutes } from './server/pinWheelDuel.ts';
+import { registerBackgammonRoutes } from './server/backgammonDuel.ts';
 import {
   publishMiniGame,
   publishRealtimeUpdate,
@@ -7529,6 +7530,43 @@ async function startServer() {
 
   // ---------------- Pin Wheel Duel (2-Player Real-Time Turn-Based Mini-Game) ----------------
   registerPinWheelRoutes(app, {
+    requireAuth,
+    findAccountById: (uid) => {
+      const a = db.accounts[uid];
+      return a
+        ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip }
+        : null;
+    },
+    findAccountByHandle: (handle) => {
+      const raw = String(handle).trim();
+      const norm = raw.startsWith('@') ? raw : `@${raw}`;
+      const id = db.handleIndex[norm.toLowerCase()];
+      const a = id ? db.accounts[id] : undefined;
+      return a
+        ? { userId: a.userId, handle: a.handle, displayName: a.displayName, avatarUrl: a.avatarUrl, level: a.level, isVip: a.isVip }
+        : null;
+    },
+    canInvite: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && inviteAllowedByPolicy(target, from));
+    },
+    canNotify: (targetUid, fromUid) => {
+      const target = db.accounts[targetUid];
+      const from = db.accounts[fromUid];
+      return Boolean(target && from && notifyAllowedByPolicy(target, from));
+    },
+    pushNotification: (targetUid, notif) => {
+      pushNotification(targetUid, notif);
+      saveDb(db);
+    },
+    logEvent: (event, data) => {
+      log.log('room', event, data || {});
+    },
+  });
+
+  // ---------------- Backgammon Duel (2-Player Real-Time Turn-Based Mini-Game) ----------------
+  registerBackgammonRoutes(app, {
     requireAuth,
     findAccountById: (uid) => {
       const a = db.accounts[uid];

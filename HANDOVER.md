@@ -280,3 +280,53 @@ When ready to scale beyond a single Node instance or move mini-games into `go-ba
 - [ ] **Solo Games**:
   - Verify **توکر دونده** and **پرواز توکر** launch, persist personal best records, and show crisp 3D icons cleanly framed on `MiniGamesScreen`.
 
+---
+
+## 7. Online Backgammon (`تخته نرد آنلاین`) & Recent Updates (2026-12-29)
+
+> **CRITICAL PRODUCT RULE — DO NOT REMOVE PRACTICE BOTS:**
+> All three 2-player mini-games must keep their Practice Bot enabled permanently:
+> 1. **Card Speed Duel**: `POST /api/duel/test-bot`
+> 2. **Tjoker Archer**: `POST /api/pinwheel/bot`
+> 3. **Online Backgammon**: `POST /api/backgammon/bot` (`bot_bg_practice`)
+
+### 7.1 Backgammon Architecture & Assets
+
+- **Server engine**: `server/backgammonDuel.ts` (`registerBackgammonRoutes` wired in `server.ts`).
+  - Official tournament rules: standard 24-point starting layout, per-player home board at bottom-right, doubles (4 moves), forced max-die / higher-die rule, bar re-entry priority, hitting blots, bearing off (exact or furthest-point overshoot), match to **3 points** (**Normal +1**, **Mars/Gammon +2**, **Black Mars/Backgammon +3**).
+  - Real-time sync via shared WebSocket hub `server/minigameWs.ts` (`game: 'backgammon'`) with automatic REST long-poll fallback (`GET /api/backgammon/rooms/:roomId/wait`).
+  - Mutual 15s round rest with early **«برو دست بعد»** skip (`POST /api/backgammon/rooms/:roomId/next-round`), rematch voting, WebRTC voice chat (`backgammon_${room.id}`), and friend invites (`TABLE_INVITE`, `roomId: backgammon:<id>`, deep link `?backgammon=BG-XXXX`).
+  - Routes:
+    - `POST /api/backgammon/matchmake`
+    - `POST /api/backgammon/create`
+    - `POST /api/backgammon/join`
+    - `POST /api/backgammon/bot`
+    - `GET  /api/backgammon/rooms/:roomId`
+    - `GET  /api/backgammon/rooms/:roomId/wait`
+    - `POST /api/backgammon/rooms/:roomId/roll`
+    - `POST /api/backgammon/rooms/:roomId/move`
+    - `POST /api/backgammon/rooms/:roomId/mic`
+    - `POST /api/backgammon/rooms/:roomId/next-round`
+    - `POST /api/backgammon/rooms/:roomId/rematch`
+    - `POST /api/backgammon/rooms/:roomId/invite`
+    - `POST /api/backgammon/rooms/:roomId/leave`
+- **Client UI**:
+  - `mobile-rn/src/components/BackgammonDuelGame.tsx` — replaces the "Coming Soon" (`duoPreviewGames`) card in `mobile-rn/src/screens/MiniGamesScreen.tsx`.
+  - Deep link `?backgammon=BG-XXXX` and `backgammon:` notification acceptance wired in `mobile-rn/App.tsx`.
+  - Full `kbg_*` translations in `mobile-rn/src/i18n/rn-{fa,en,ar}.json`.
+  - Optimized WebP assets under `public/assets/brand/` (added to `public/assets/asset-manifest.json`):
+    - `bg-board.webp` (`724x834`), `bg-checker-green.webp`, `bg-checker-green-matte.webp`, `bg-checker-gold.webp`, `bg-header.webp`, `bg-footer.webp`, `bg-btn-gold.webp`, `tjoker-backgammon.webp`.
+  - Brushed-gold 3D SVG dice rendered crisply at runtime with tumbling animation (optional custom dice sprites can be swapped later if desired).
+  - Also includes the earlier **Khayyam Rubaiyat** backend endpoints (`GET /api/khayyam/random`, `GET /api/khayyam/list`) and bundled **Nastaliq/Serif** fonts + global Android/Web non-pushing keyboard overlay (`android/app/src/main/AndroidManifest.xml`, `MainActivity.java` — requires Android APK rebuild for native `adjustNothing`).
+
+### 7.2 Deploy & Post-Deploy Checklist
+
+1. On the VPS: `git pull origin main`, `npm install`, `npm run build:all` (builds both `dist/` and `dist-server/server.mjs`), then `sudo systemctl restart shelem-web`.
+2. Smoke tests:
+   - `curl -I https://shelem.ccmaker.ir/assets/brand/tjoker-backgammon.webp` -> `200 image/webp`
+   - `curl -I https://shelem.ccmaker.ir/assets/brand/bg-board.webp` -> `200 image/webp`
+   - Open **مینی‌گیم‌ها → دونفره → تخته نرد آنلاین**: verify **بازی تمرینی با بات** rolls dice, highlights legal moves with `+die` trajectory arcs, allows **Undo**, enforces max-die rule, updates pip/off counts, and switches turns cleanly over WebSocket.
+   - Test 2 real devices via **بازی با حریف تصادفی** and `?backgammon=BG-XXXX` invite code, verify mic audio and 15s mutual rest + **«برو دست بعد»**.
+3. If migrating to `go-backend/`, port `server/backgammonDuel.ts` + Redis room state and keep `bot_bg_*` excluded from any future coin/XP rewards.
+
+

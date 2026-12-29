@@ -18,13 +18,14 @@ import { JokerJumpMiniGame } from '../components/BootSyncScreen';
 import { FLAPPY_BEST_SCORE_KEY, FlappyTjokerMiniGame } from '../components/FlappyTjokerMiniGame';
 import { CardSpeedDuelGame } from '../components/CardSpeedDuelGame';
 import { PinWheelDuelGame } from '../components/PinWheelDuelGame';
+import { BackgammonDuelGame } from '../components/BackgammonDuelGame';
 import type { PublicPlayerInspectPayload } from '../components/ExtraModals';
 import type { FriendItem, UserAccount } from '../types';
 
 const JUMP_BEST_SCORE_KEY = 'shelem_joker_jump_best';
 
 type MiniCategory = 'solo' | 'duo';
-type ActiveMiniGameId = 'jump' | 'flappy' | 'duel' | 'pinwheel' | null;
+type ActiveMiniGameId = 'jump' | 'flappy' | 'duel' | 'pinwheel' | 'backgammon' | null;
 
 interface MiniGamesScreenProps {
   user: UserAccount;
@@ -33,8 +34,11 @@ interface MiniGamesScreenProps {
   initialDuelRoomId?: string | null;
   initialPinCode?: string | null;
   initialPinRoomId?: string | null;
+  initialBgCode?: string | null;
+  initialBgRoomId?: string | null;
   onDuelLinkConsumed?: () => void;
   onPinLinkConsumed?: () => void;
+  onBgLinkConsumed?: () => void;
   onInspectPlayer?: (player: PublicPlayerInspectPayload) => void;
   onRequestAuth?: () => void;
   onOpenWallet: () => void;
@@ -55,8 +59,11 @@ export function MiniGamesScreen({
   initialDuelRoomId = null,
   initialPinCode = null,
   initialPinRoomId = null,
+  initialBgCode = null,
+  initialBgRoomId = null,
   onDuelLinkConsumed,
   onPinLinkConsumed,
+  onBgLinkConsumed,
   onInspectPlayer,
   onRequestAuth,
   onOpenWallet,
@@ -70,10 +77,12 @@ export function MiniGamesScreen({
   const W = Math.min(rawW, 460);
 
   const [category, setCategory] = useState<MiniCategory>(
-    initialDuelCode || initialDuelRoomId || initialPinCode || initialPinRoomId ? 'duo' : 'solo'
+    initialDuelCode || initialDuelRoomId || initialPinCode || initialPinRoomId || initialBgCode || initialBgRoomId ? 'duo' : 'solo'
   );
   const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(
-    initialPinCode || initialPinRoomId
+    initialBgCode || initialBgRoomId
+      ? 'backgammon'
+      : initialPinCode || initialPinRoomId
       ? 'pinwheel'
       : initialDuelCode || initialDuelRoomId
       ? 'duel'
@@ -83,6 +92,8 @@ export function MiniGamesScreen({
   const [duelRoomId, setDuelRoomId] = useState<string | null>(initialDuelRoomId);
   const [pinCode, setPinCode] = useState<string | null>(initialPinCode);
   const [pinRoomId, setPinRoomId] = useState<string | null>(initialPinRoomId);
+  const [bgCode, setBgCode] = useState<string | null>(initialBgCode);
+  const [bgRoomId, setBgRoomId] = useState<string | null>(initialBgRoomId);
   const [jumpBest, setJumpBest] = useState(0);
   const [flappyBest, setFlappyBest] = useState(0);
 
@@ -107,6 +118,17 @@ export function MiniGamesScreen({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPinCode, initialPinRoomId]);
+
+  useEffect(() => {
+    if (initialBgCode || initialBgRoomId) {
+      setCategory('duo');
+      setBgCode(initialBgCode || null);
+      setBgRoomId(initialBgRoomId || null);
+      setActiveGame('backgammon');
+      onBgLinkConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBgCode, initialBgRoomId]);
 
   const refreshRecords = useCallback(() => {
     void ShelemNative.getPref(JUMP_BEST_SCORE_KEY).then((val) => {
@@ -158,15 +180,6 @@ export function MiniGamesScreen({
       badge: t('kmg_badge_solo'),
       accent: 'gold' as const,
       isNew: true,
-    },
-  ];
-
-  const duoPreviewGames = [
-    {
-      id: 'memory',
-      title: t('kmg_duo_mem_title'),
-      desc: t('kmg_duo_mem_desc'),
-      icon: '🃏',
     },
   ];
 
@@ -557,26 +570,49 @@ export function MiniGamesScreen({
                   </View>
                 </TouchableOpacity>
 
-                {duoPreviewGames.map((game) => (
-                  <View key={game.id} style={styles.duoPreviewCard}>
-                    <View style={styles.duoIconBox}>
-                      <Text style={styles.duoIconEmoji}>{game.icon}</Text>
-                    </View>
-                    <View style={styles.cardInfo}>
-                      <View style={styles.titleRow}>
-                        <View style={styles.soonTag}>
-                          <Text style={styles.soonTagTxt}>{t('kmg_badge_soon')}</Text>
-                        </View>
-                        <Text style={styles.cardTitle} numberOfLines={1}>
-                          {game.title}
-                        </Text>
+                {/* Live 2-Player Game: Online Backgammon (تخته نرد آنلاین) */}
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() => {
+                    setBgCode(null);
+                    setBgRoomId(null);
+                    setActiveGame('backgammon');
+                  }}
+                  style={[styles.gameCard, styles.gameCardGold]}
+                >
+                  <View style={[styles.iconFrame, styles.iconFrameGold]}>
+                    <View pointerEvents="none" style={[styles.iconBackHalo, styles.iconBackHaloGold]} />
+                    <Image
+                      source={{ uri: uiAsset('/brand/tjoker-backgammon.webp'), cache: 'force-cache' }}
+                      style={[styles.popCharImg, { width: 108, height: 84 }]}
+                      resizeMode="contain"
+                    />
+                  </View>
+
+                  <View style={styles.cardInfo}>
+                    <View style={styles.titleRow}>
+                      <View style={styles.newTag}>
+                        <Text style={styles.newTagTxt}>{t('kmg_badge_new')}</Text>
                       </View>
-                      <Text style={styles.cardDesc} numberOfLines={2}>
-                        {game.desc}
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {t('kbg_title')}
+                      </Text>
+                    </View>
+                    <Text style={styles.cardDesc} numberOfLines={2}>
+                      {t('kbg_card_desc')}
+                    </Text>
+                    <View style={styles.metaRow}>
+                      <View style={styles.recordChip}>
+                        <Text style={styles.recordChipTxt}>{t('kbg_badge_live')}</Text>
+                      </View>
+                    </View>
+                    <View style={[styles.playBtn, styles.playBtnGold]}>
+                      <Text style={[styles.playBtnTxt, styles.playBtnTxtGold]}>
+                        {t('kmg_play_btn')}
                       </Text>
                     </View>
                   </View>
-                ))}
+                </TouchableOpacity>
               </>
             )}
           </View>
@@ -690,6 +726,38 @@ export function MiniGamesScreen({
                 setActiveGame(null);
                 setPinCode(null);
                 setPinRoomId(null);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+      {/* Active Mini-Game Modal: Online Backgammon (2-Player Turn-Based) */}
+      <Modal
+        visible={activeGame === 'backgammon'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setActiveGame(null);
+          setBgCode(null);
+          setBgRoomId(null);
+        }}
+      >
+        <View style={styles.flappyBackdrop}>
+          <View style={styles.flappyFrame}>
+            <BackgammonDuelGame
+              user={user}
+              friends={friends}
+              initialInviteCode={bgCode}
+              initialRoomId={bgRoomId}
+              onInspectPlayer={onInspectPlayer}
+              onRequestAuth={() => {
+                setActiveGame(null);
+                onRequestAuth?.();
+              }}
+              onClose={() => {
+                setActiveGame(null);
+                setBgCode(null);
+                setBgRoomId(null);
               }}
             />
           </View>

@@ -1512,3 +1512,150 @@ export async function pinWheelInviteFriend(
   });
 }
 
+/* ---------------- Backgammon Duel (2-Player Turn-Based Persian Backgammon) ---------------- */
+export interface BackgammonMoveStep {
+  from: number | 'bar';
+  to: number | 'off';
+  die: number;
+  hit?: boolean;
+}
+
+export interface BackgammonPlayerState {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  isVip: boolean;
+  seat: 0 | 1;
+  score: number;
+  micOn: boolean;
+}
+
+export type BackgammonWinType = 'normal' | 'mars' | 'black_mars' | 'forfeit' | null;
+
+export interface BackgammonRoundResult {
+  round: number;
+  points: number;
+  winType: Exclude<BackgammonWinType, null>;
+  winnerId: string;
+  winnerName: string;
+  loserId: string;
+  loserName: string;
+  finishedAt: number;
+}
+
+export interface BackgammonRoomView {
+  id: string;
+  inviteCode: string;
+  isPublic: boolean;
+  hostUserId: string;
+  phase: 'waiting' | 'countdown' | 'playing' | 'round_over' | 'finished';
+  round: number;
+  targetScore: number;
+  points: number[];
+  bar: [number, number];
+  borneOff: [number, number];
+  players: BackgammonPlayerState[];
+  turnSeat: 0 | 1;
+  turnUserId: string | null;
+  turnPhase: 'roll' | 'move' | 'blocked';
+  dice: number[];
+  remainingDice: number[];
+  openingRoll: [number, number] | null;
+  lastMoveSteps: BackgammonMoveStep[];
+  lastMoveSeat: 0 | 1 | null;
+  lastMoveId: number;
+  turnStartedAt: number;
+  turnDeadlineAt: number;
+  roundStartsAt: number;
+  roundOverEndsAt: number;
+  nextRoundVotes: string[];
+  roundWinnerId: string | null;
+  roundLoserId: string | null;
+  roundWinType: BackgammonWinType;
+  roundPoints: number;
+  winnerId: string | null;
+  forfeitById: string | null;
+  roundHistory: BackgammonRoundResult[];
+  rematchVotes: string[];
+  serverTime: number;
+  version: number;
+  updatedAt: number;
+}
+
+export async function backgammonMatchmake(): Promise<{ room: BackgammonRoomView; matched: boolean }> {
+  return apiRequest('/api/backgammon/matchmake', { method: 'POST' });
+}
+
+export async function backgammonCreateRoom(): Promise<{ room: BackgammonRoomView }> {
+  return apiRequest('/api/backgammon/create', { method: 'POST' });
+}
+
+export async function backgammonJoinRoom(payload: { inviteCode?: string; roomId?: string }): Promise<{ room: BackgammonRoomView }> {
+  return apiRequest('/api/backgammon/join', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function backgammonStartPracticeBot(): Promise<{ room: BackgammonRoomView }> {
+  return apiRequest('/api/backgammon/bot', { method: 'POST' });
+}
+
+export async function backgammonWaitRoom(
+  roomId: string,
+  version: number,
+  signal?: AbortSignal
+): Promise<{ room?: BackgammonRoomView; serverTime?: number; unchanged?: boolean; gone?: boolean }> {
+  return apiRequest(
+    `/api/backgammon/rooms/${encodeURIComponent(roomId)}/wait?version=${encodeURIComponent(String(version))}`,
+    { method: 'GET', signal },
+    25000
+  );
+}
+
+export async function backgammonRoll(roomId: string): Promise<{ ok: boolean; room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/roll`, { method: 'POST' });
+}
+
+export async function backgammonMove(
+  roomId: string,
+  steps: BackgammonMoveStep[]
+): Promise<{ ok: boolean; room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/move`, {
+    method: 'POST',
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export async function backgammonSetMic(roomId: string, micOn: boolean): Promise<{ ok: boolean; room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/mic`, {
+    method: 'POST',
+    body: JSON.stringify({ micOn }),
+  });
+}
+
+export async function backgammonReadyNextRound(roomId: string): Promise<{ room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/next-round`, { method: 'POST' });
+}
+
+export async function backgammonRequestRematch(roomId: string): Promise<{ room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/rematch`, { method: 'POST' });
+}
+
+export async function backgammonInviteFriend(
+  roomId: string,
+  payload: { handle?: string; userId?: string }
+): Promise<{ ok: boolean; notified: boolean }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function backgammonLeaveRoom(roomId: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/leave`, { method: 'POST' });
+}
+
+

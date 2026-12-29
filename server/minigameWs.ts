@@ -22,7 +22,7 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 
-export type MiniGameKind = 'pinwheel' | 'duel' | 'table' | 'match';
+export type MiniGameKind = 'pinwheel' | 'duel' | 'backgammon' | 'table' | 'match';
 
 export interface MiniGameAccess {
   /** Room membership check (same rule the REST endpoints use). */
@@ -232,7 +232,7 @@ export function attachMiniGameWebSocket(httpServer: HttpServer, opts: AttachMini
 
       const kindOf = (rawKind: unknown): MiniGameKind => {
         const k = String(rawKind || '');
-        if (k === 'duel' || k === 'table' || k === 'match') return k;
+        if (k === 'duel' || k === 'backgammon' || k === 'table' || k === 'match') return k;
         return 'pinwheel';
       };
 
