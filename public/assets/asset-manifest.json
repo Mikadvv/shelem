@@ -3,8 +3,8 @@
   "id": "b6ce6fd0e5217810",
   "generatedAt": "2026-12-29T23:19:45.140Z",
   "base": "assets",
-  "count": 169,
-  "totalBytes": 2402311,
+  "count": 170,
+  "totalBytes": 2406117,
   "files": [
     {
       "p": "av-1.webp",
@@ -669,6 +669,10 @@
     {
       "p": "ui-s/s-row4.webp",
       "s": 13756
+    },
+    {
+      "p": "ui-s/s-tog-blank.webp",
+      "s": 3806
     },
     {
       "p": "ui-s/s-tog.webp",

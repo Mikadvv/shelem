@@ -1181,5 +1181,16 @@
   "kbg_off_count": "خارج: {a0}/۱۵",
   "kbg_err_generic": "خطا در ارتباط با سرور بازی.",
   "kbg_err_code": "کد دعوت را وارد کنید.",
-  "kbg_must_max": "ابتدا همه تاس‌های قابل‌اجرا را حرکت دهید."
+  "kbg_must_max": "ابتدا همه تاس‌های قابل‌اجرا را حرکت دهید.",
+  "kbg_exit_confirm_title": "خروج از بازی؟",
+  "kbg_exit_confirm_body": "در صورت خروج از مسابقه فعال، این دست به نفع حریف ثبت می‌شود. مطمئن هستید؟",
+  "kbg_exit_confirm_yes": "بله، خارج شو",
+  "kbg_exit_confirm_cancel": "ادامه بازی",
+  "kbg_win_double_drop": "انصراف از دوبل",
+  "kbg_double_btn": "پیشنهاد دوبل ×{a0}",
+  "kbg_double_offer_title": "پیشنهاد دوبل ×{a0}",
+  "kbg_double_offer_body": "{a0} بازی را دوبل کرد! اگر قبول کنید ارزش این دست ×{a1} می‌شود؛ در صورت انصراف، این دست با ×{a2} امتیاز به حریف می‌رسد.",
+  "kbg_double_accept": "قبول دوبل (×{a0})",
+  "kbg_double_decline": "انصراف (باخت این دست)",
+  "kbg_double_waiting": "در انتظار پاسخ {a0} به پیشنهاد دوبل..."
 }

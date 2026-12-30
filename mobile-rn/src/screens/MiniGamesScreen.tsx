@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Image,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -46,11 +47,76 @@ interface MiniGamesScreenProps {
   onBack: () => void;
 }
 
+function PlayerCountTabIcon({ duo, active, size }: { duo: boolean; active: boolean; size: number }) {
+  const fill = active ? '#fffdf3' : '#e6d8b5';
+  const stroke = 'rgba(18, 12, 4, 0.72)';
+  if (Platform.OS !== 'web') {
+    return (
+      <Text style={{ fontSize: size * 0.8, opacity: active ? 1 : 0.72 }}>
+        {duo ? '👥' : '👤'}
+      </Text>
+    );
+  }
+  if (!duo) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        style={{
+          opacity: active ? 1 : 0.72,
+          filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.55))',
+        }}
+      >
+        <circle cx="12" cy="7.5" r="4.1" fill={fill} stroke={stroke} strokeWidth="1.2" />
+        <path
+          d="M4.5 20.5c0-3.9 3.35-6.6 7.5-6.6s7.5 2.7 7.5 6.6a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"
+          fill={fill}
+          stroke={stroke}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={Math.round(size * 1.18)}
+      height={size}
+      viewBox="0 0 28 24"
+      fill="none"
+      style={{
+        opacity: active ? 1 : 0.72,
+        filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.55))',
+      }}
+    >
+      <circle cx="19" cy="8.2" r="3.2" fill={fill} fillOpacity="0.88" stroke={stroke} strokeWidth="1.1" />
+      <path
+        d="M13.8 20.2c0-3.1 2.3-5.3 5.2-5.3 2.9 0 5.2 2.2 5.2 5.3a.9.9 0 0 1-.9.9h-8.6a.9.9 0 0 1-.9-.9z"
+        fill={fill}
+        fillOpacity="0.88"
+        stroke={stroke}
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      <circle cx="10" cy="7.5" r="3.8" fill={fill} stroke={stroke} strokeWidth="1.2" />
+      <path
+        d="M3.4 20.5c0-3.65 2.95-6.3 6.6-6.3s6.6 2.65 6.6 6.3a1 1 0 0 1-1 1H4.4a1 1 0 0 1-1-1z"
+        fill={fill}
+        stroke={stroke}
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /**
  * Mini Games Hub styled to match TablesScreen pixel-for-pixel:
  * - TwoPieceHeaderFrame (back, gear, title, coin/Tjoker balance chips)
  * - s-ground.webp fixed royal backdrop
- * - s-tog.webp top toggle switched to "یک‌نفره" (Solo) and "دونفره" (2-Player)
+ * - s-tog-blank.webp top toggle with 1-player ("یک‌نفره" Left) & 2-player ("دونفره" Right, default)
  */
 export function MiniGamesScreen({
   user,
@@ -76,9 +142,7 @@ export function MiniGamesScreen({
   const rawW = boxWidth > 40 ? boxWidth : win.width > 40 ? win.width : 390;
   const W = Math.min(rawW, 460);
 
-  const [category, setCategory] = useState<MiniCategory>(
-    initialDuelCode || initialDuelRoomId || initialPinCode || initialPinRoomId || initialBgCode || initialBgRoomId ? 'duo' : 'solo'
-  );
+  const [category, setCategory] = useState<MiniCategory>('duo');
   const [activeGame, setActiveGame] = useState<ActiveMiniGameId>(
     initialBgCode || initialBgRoomId
       ? 'backgammon'
@@ -329,7 +393,7 @@ export function MiniGamesScreen({
           }}
           showsVerticalScrollIndicator={false}
         >
-          {/* Top Toggle Bar: یک‌نفره (Right) / دونفره (Left) over s-tog.webp */}
+          {/* Top Toggle Bar: یک‌نفره (Left) / دونفره (Right, Default) over s-tog-blank.webp */}
           <View style={{ width: W, height: controlsH, position: 'relative' }}>
             <View
               style={{
@@ -341,41 +405,21 @@ export function MiniGamesScreen({
               }}
             >
               <Image
-                source={{ uri: uiAsset('/ui-s/s-tog.webp'), cache: 'force-cache' }}
+                source={{ uri: uiAsset('/ui-s/s-tog-blank.webp'), cache: 'force-cache' }}
                 style={styles.full}
                 resizeMode="stretch"
               />
 
-              {/* Left Side: دونفره */}
-              <TouchableOpacity
-                activeOpacity={0.9}
-                onPress={() => setCategory('duo')}
-                style={styles.togLeftHit}
-              >
-                <View style={styles.togLeftLabelBox}>
-                  <Text
-                    style={[
-                      styles.togText,
-                      { fontSize: W * 0.037 },
-                      category === 'duo' ? styles.togTextOn : styles.togTextOff,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {t('kmg_tab_duo')}
-                  </Text>
-                </View>
-                {category === 'duo' ? (
-                  <View style={[styles.togUnderline, styles.togUnderlineLeft]} />
-                ) : null}
-              </TouchableOpacity>
-
-              {/* Right Side: یک‌نفره */}
+              {/* Left Side: یک‌نفره (1-Player Icon + Label) */}
               <TouchableOpacity
                 activeOpacity={0.9}
                 onPress={() => setCategory('solo')}
-                style={styles.togRightHit}
+                style={styles.togLeftHit}
               >
-                <View style={styles.togRightLabelBox}>
+                <View style={styles.togLeftIconBox}>
+                  <PlayerCountTabIcon duo={false} active={category === 'solo'} size={Math.round(togH * 0.52)} />
+                </View>
+                <View style={styles.togLeftLabelBox}>
                   <Text
                     style={[
                       styles.togText,
@@ -388,6 +432,32 @@ export function MiniGamesScreen({
                   </Text>
                 </View>
                 {category === 'solo' ? (
+                  <View style={[styles.togUnderline, styles.togUnderlineLeft]} />
+                ) : null}
+              </TouchableOpacity>
+
+              {/* Right Side: دونفره (2-Player Icon + Label, Default) */}
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => setCategory('duo')}
+                style={styles.togRightHit}
+              >
+                <View style={styles.togRightIconBox}>
+                  <PlayerCountTabIcon duo active={category === 'duo'} size={Math.round(togH * 0.52)} />
+                </View>
+                <View style={styles.togRightLabelBox}>
+                  <Text
+                    style={[
+                      styles.togText,
+                      { fontSize: W * 0.037 },
+                      category === 'duo' ? styles.togTextOn : styles.togTextOff,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {t('kmg_tab_duo')}
+                  </Text>
+                </View>
+                {category === 'duo' ? (
                   <View style={[styles.togUnderline, styles.togUnderlineRight]} />
                 ) : null}
               </TouchableOpacity>
@@ -743,7 +813,7 @@ export function MiniGamesScreen({
         }}
       >
         <View style={styles.flappyBackdrop}>
-          <View style={styles.flappyFrame}>
+          <View style={styles.backgammonFrame}>
             <BackgammonDuelGame
               user={user}
               friends={friends}
@@ -858,10 +928,28 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
   },
+  togLeftIconBox: {
+    position: 'absolute',
+    left: '14%',
+    width: '24%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   togLeftLabelBox: {
     position: 'absolute',
     left: '38%',
     width: '56%',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  togRightIconBox: {
+    position: 'absolute',
+    left: '7%',
+    width: '24%',
     top: 0,
     bottom: 0,
     alignItems: 'center',
@@ -1177,6 +1265,12 @@ const styles = StyleSheet.create({
     maxWidth: 436,
     height: '100%',
     maxHeight: 740,
+  },
+  backgammonFrame: {
+    width: '100%',
+    maxWidth: 436,
+    height: '100%',
+    maxHeight: 920,
   },
 });
 

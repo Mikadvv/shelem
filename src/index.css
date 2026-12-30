@@ -131,6 +131,37 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Disable accidental text/image selection & Android/iOS long-press menus app-wide */
+*,
+*::before,
+*::after {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+img,
+picture {
+  pointer-events: none !important;
+  -webkit-user-drag: none !important;
+  user-drag: none !important;
+  -webkit-touch-callout: none !important;
+}
+svg,
+canvas {
+  -webkit-user-drag: none !important;
+  user-drag: none !important;
+  -webkit-touch-callout: none !important;
+}
+input,
+textarea,
+[contenteditable="true"],
+[data-selectable="true"],
+.selectable-text {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  -webkit-touch-callout: default !important;
+}
+
 .font-display {
   font-family: var(--font-display);
 }

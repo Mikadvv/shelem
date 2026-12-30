@@ -1181,5 +1181,16 @@
   "kbg_off_count": "Off: {a0}/15",
   "kbg_err_generic": "Could not reach game server.",
   "kbg_err_code": "Enter an invite code.",
-  "kbg_must_max": "Play all legal dice before confirming."
+  "kbg_must_max": "Play all legal dice before confirming.",
+  "kbg_exit_confirm_title": "Leave match?",
+  "kbg_exit_confirm_body": "Leaving an active match forfeits the round to your opponent. Are you sure?",
+  "kbg_exit_confirm_yes": "Yes, Leave",
+  "kbg_exit_confirm_cancel": "Keep Playing",
+  "kbg_win_double_drop": "Double Declined",
+  "kbg_double_btn": "Offer Double ×{a0}",
+  "kbg_double_offer_title": "Double Offered ×{a0}",
+  "kbg_double_offer_body": "{a0} offered to double! Accepting raises this round to ×{a1}. Declining forfeits the round for ×{a2} point(s).",
+  "kbg_double_accept": "Accept (×{a0})",
+  "kbg_double_decline": "Drop (Lose Round)",
+  "kbg_double_waiting": "Waiting for {a0} to answer double..."
 }

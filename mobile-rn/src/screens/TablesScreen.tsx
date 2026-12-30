@@ -123,7 +123,7 @@ export function TablesScreen({
   const [boxWidth, setBoxWidth] = useState(0);
   const rawW = boxWidth > 40 ? boxWidth : win.width > 40 ? win.width : 390;
   const W = Math.min(rawW, 460);
-  const [selectedGame, setSelectedGame] = useState<GameType>('shelem');
+  const [selectedGame, setSelectedGame] = useState<GameType>('hokm');
   const [joinOpen, setJoinOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [codeInput, setCodeInput] = useState('');
@@ -133,8 +133,8 @@ export function TablesScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Custom table form (exact defaults from web)
-  const [customGameType, setCustomGameType] = useState<GameType>('shelem');
+  // Custom table form (default Hokm)
+  const [customGameType, setCustomGameType] = useState<GameType>('hokm');
   const [customTitle, setCustomTitle] = useState(t("k13t4hq5"));
   const [customMediaMode, setCustomMediaMode] = useState<'OPTIONAL' | 'REQUIRED' | 'OFF'>('OPTIONAL');
   const [customJoker, setCustomJoker] = useState(true);
@@ -488,24 +488,24 @@ export function TablesScreen({
               cache: 'force-cache'
             }} style={styles.full} resizeMode="stretch" />
 
-              {/* Left Side: حکم */}
-              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('hokm')} style={styles.togPubHit}>
+              {/* Left Side: شلم */}
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('shelem')} style={styles.togPubHit}>
                 <View style={styles.togPubLabelBox}>
-                  <Text style={[styles.togText, {
-                  fontSize: W * 0.039
-                }, selectedGame === 'hokm' ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>حکم</Text>
-                </View>
-                {selectedGame === 'hokm' && <View style={[styles.togUnderline, styles.togUnderlinePub]} />}
-              </TouchableOpacity>
-
-              {/* Right Side: شلم */}
-              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('shelem')} style={styles.togPrivHit}>
-                <View style={styles.togPrivLabelBox}>
                   <Text style={[styles.togText, {
                   fontSize: W * 0.039
                 }, selectedGame === 'shelem' ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>شلم</Text>
                 </View>
-                {selectedGame === 'shelem' && <View style={[styles.togUnderline, styles.togUnderlinePriv]} />}
+                {selectedGame === 'shelem' && <View style={[styles.togUnderline, styles.togUnderlinePub]} />}
+              </TouchableOpacity>
+
+              {/* Right Side: حکم (Default) */}
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setSelectedGame('hokm')} style={styles.togPrivHit}>
+                <View style={styles.togPrivLabelBox}>
+                  <Text style={[styles.togText, {
+                  fontSize: W * 0.039
+                }, selectedGame === 'hokm' ? styles.togTextOn : styles.togTextOff]} numberOfLines={1}>حکم</Text>
+                </View>
+                {selectedGame === 'hokm' && <View style={[styles.togUnderline, styles.togUnderlinePriv]} />}
               </TouchableOpacity>
             </View>
 

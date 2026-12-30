@@ -944,10 +944,18 @@ export function PinWheelDuelGame({
             </Text>
             <Text style={styles.waitSub}>{t('kpin_waiting_hint')}</Text>
 
-            <View style={styles.codeBox}>
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => {
+                void ShelemNative.setClipboard(room.inviteCode).then((ok) =>
+                  showToast(ok ? t('kpin_copied') : t('kpin_err_generic'))
+                );
+              }}
+              style={styles.codeBox}
+            >
               <Text style={styles.codeLabel}>{t('kpin_code_label')}</Text>
               <Text style={styles.codeValue}>{room.inviteCode}</Text>
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.waitBtnsRow}>
               <TouchableOpacity

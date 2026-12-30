@@ -1181,5 +1181,16 @@
   "kbg_off_count": "خارج: {a0}/١٥",
   "kbg_err_generic": "تعذر الاتصال بخادم اللعبة.",
   "kbg_err_code": "أدخل رمز الدعوة.",
-  "kbg_must_max": "العب جميع حركات النرد المتاحة أولاً."
+  "kbg_must_max": "العب جميع حركات النرد المتاحة أولاً.",
+  "kbg_exit_confirm_title": "مغادرة المباراة؟",
+  "kbg_exit_confirm_body": "إذا غادرت المباراة النشطة فستُحتسب الجولة لصالح الخصم. هل أنت متأكد؟",
+  "kbg_exit_confirm_yes": "نعم، مغادرة",
+  "kbg_exit_confirm_cancel": "متابعة اللعب",
+  "kbg_win_double_drop": "رفض المضاعفة",
+  "kbg_double_btn": "مضاعفة ×{a0}",
+  "kbg_double_offer_title": "عرض مضاعفة ×{a0}",
+  "kbg_double_offer_body": "عرض {a0} المضاعفة! القبول يرفع قيمة الجولة إلى ×{a1}، والرفض يخسر الجولة بـ ×{a2} نقطة.",
+  "kbg_double_accept": "قبول (×{a0})",
+  "kbg_double_decline": "انسحاب (خسارة الجولة)",
+  "kbg_double_waiting": "بانتظار رد {a0} على المضاعفة..."
 }

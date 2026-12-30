@@ -13,6 +13,44 @@ createRoot(document.getElementById('root')!).render(
   </ErrorBoundary>
 );
 
+if (typeof document !== 'undefined') {
+  const isAllowedSelectable = (target: EventTarget | null): boolean => {
+    const el = target instanceof Element ? target : (target as Node | null)?.parentElement;
+    if (!el) return false;
+    return Boolean(el.closest('input, textarea, [contenteditable="true"], [data-selectable="true"], .selectable-text'));
+  };
+
+  document.addEventListener(
+    'contextmenu',
+    (ev) => {
+      if (!isAllowedSelectable(ev.target)) {
+        ev.preventDefault();
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'selectstart',
+    (ev) => {
+      if (!isAllowedSelectable(ev.target)) {
+        ev.preventDefault();
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'dragstart',
+    (ev) => {
+      if (!isAllowedSelectable(ev.target)) {
+        ev.preventDefault();
+      }
+    },
+    true
+  );
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   // When a new service worker takes over (a fresh deploy bumped CACHE_NAME), the
   // already-open page keeps running the previous JS bundle. Reload once so the

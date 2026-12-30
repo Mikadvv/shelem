@@ -1893,6 +1893,15 @@ function computeWinTypeAndPoints(b, winnerSeat) {
   }
   return { winType: "mars", points: 2 };
 }
+function computeServerPipCount(b, seat) {
+  let pips = b.bar[seat] * 25;
+  for (let i = 0; i < 24; i++) {
+    const v = b.points[i];
+    if (seat === 0 && v > 0) pips += v * (i + 1);
+    else if (seat === 1 && v < 0) pips += Math.abs(v) * (24 - i);
+  }
+  return pips;
+}
 function registerBackgammonRoutes(app, deps) {
   const { requireAuth: requireAuth2, findAccountById, findAccountByHandle, canInvite, canNotify, pushNotification, logEvent } = deps;
   const rooms = /* @__PURE__ */ new Map();
@@ -1924,6 +1933,11 @@ function registerBackgammonRoutes(app, deps) {
     turnPhase: room.turnPhase,
     dice: room.dice.slice(),
     remainingDice: room.remainingDice.slice(),
+    doubleValue: room.doubleValue,
+    doubleOwnerSeat: room.doubleOwnerSeat,
+    doubleOfferPending: room.doubleOfferPending,
+    doubleOfferedBySeat: room.doubleOfferedBySeat,
+    doubleCount: room.doubleCount,
     openingRoll: room.openingRoll ? [room.openingRoll[0], room.openingRoll[1]] : null,
     lastMoveSteps: room.lastMoveSteps.slice(),
     lastMoveSeat: room.lastMoveSeat,
@@ -2050,6 +2064,11 @@ function registerBackgammonRoutes(app, deps) {
       turnPhase: "roll",
       dice: [],
       remainingDice: [],
+      doubleValue: 1,
+      doubleOwnerSeat: null,
+      doubleOfferPending: false,
+      doubleOfferedBySeat: null,
+      doubleCount: 0,
       openingRoll: null,
       lastMoveSteps: [],
       lastMoveSeat: null,
@@ -2188,12 +2207,41 @@ function registerBackgammonRoutes(app, deps) {
           { points: room.points, bar: room.bar, borneOff: room.borneOff },
           seat
         );
-        finishRound(room, winner, winType, points);
+        finishRound(room, winner, winType, points * room.doubleValue);
         return { ok: true };
       }
     }
     switchTurnTo(room, seat === 0 ? 1 : 0);
     return { ok: true };
+  };
+  const resolveDoubleResponse = (room, responderSeat, accept) => {
+    const offererSeat = room.doubleOfferedBySeat;
+    if (offererSeat === null || responderSeat === offererSeat) return;
+    clearTurnTimer(room);
+    clearBotTimer(room);
+    if (!accept) {
+      const winner = room.players.find((p) => p.seat === offererSeat);
+      const stake = room.doubleValue;
+      room.doubleOfferPending = false;
+      room.doubleOfferedBySeat = null;
+      if (winner) {
+        finishRound(room, winner, "double_drop", stake);
+      }
+      return;
+    }
+    room.doubleValue = Math.min(64, room.doubleValue * 2);
+    room.doubleCount += 1;
+    room.doubleOwnerSeat = responderSeat;
+    room.doubleOfferPending = false;
+    room.doubleOfferedBySeat = null;
+    room.turnSeat = offererSeat;
+    room.turnPhase = "roll";
+    const now = Date.now();
+    room.turnStartedAt = now;
+    room.turnDeadlineAt = now + TURN_MS;
+    armTurnTimer(room);
+    broadcast(room);
+    scheduleBotIfNeeded(room);
   };
   const armTurnTimer = (room) => {
     clearTurnTimer(room);
@@ -2201,7 +2249,10 @@ function registerBackgammonRoutes(app, deps) {
     const expectedTurnStart = room.turnStartedAt;
     room.turnTimer = setTimeout(() => {
       if (room.phase !== "playing" || room.turnStartedAt !== expectedTurnStart) return;
-      if (room.turnPhase === "roll") {
+      if (room.turnPhase === "double_response" && room.doubleOfferPending && room.doubleOfferedBySeat !== null) {
+        const responderSeat = room.doubleOfferedBySeat === 0 ? 1 : 0;
+        resolveDoubleResponse(room, responderSeat, false);
+      } else if (room.turnPhase === "roll") {
         performRollForCurrentTurn(room);
       } else if (room.turnPhase === "move") {
         const autoSteps = pickBotMove(
@@ -2258,6 +2309,11 @@ function registerBackgammonRoutes(app, deps) {
     room.dice = [d0, d1];
     room.remainingDice = [d0, d1];
     room.turnPhase = "move";
+    room.doubleValue = 1;
+    room.doubleOwnerSeat = null;
+    room.doubleOfferPending = false;
+    room.doubleOfferedBySeat = null;
+    room.doubleCount = 0;
     room.lastMoveSteps = [];
     room.lastMoveSeat = null;
     room.roundWinnerId = null;
@@ -2451,6 +2507,72 @@ function registerBackgammonRoutes(app, deps) {
       return;
     }
     performRollForCurrentTurn(room);
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/double", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "playing" || room.turnSeat !== player.seat || room.turnPhase !== "roll" || room.doubleOfferPending || room.doubleValue >= 64 || room.doubleOwnerSeat !== null && room.doubleOwnerSeat !== player.seat) {
+      res.status(409).json({ error: "\u0627\u0644\u0627\u0646 \u0627\u0645\u06A9\u0627\u0646 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u062F\u0648\u0628\u0644 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.", room: serialize(room) });
+      return;
+    }
+    clearTurnTimer(room);
+    clearBotTimer(room);
+    room.doubleOfferPending = true;
+    room.doubleOfferedBySeat = player.seat;
+    room.turnPhase = "double_response";
+    const now = Date.now();
+    room.turnStartedAt = now;
+    room.turnDeadlineAt = now + 25e3;
+    armTurnTimer(room);
+    broadcast(room);
+    const bot = room.players.find((p) => isBgBotId(p.userId) && p.seat !== player.seat);
+    if (bot) {
+      room.botTimer = setTimeout(() => {
+        if (room.phase !== "playing" || !room.doubleOfferPending || room.doubleOfferedBySeat !== player.seat) return;
+        const boardState = {
+          points: room.points,
+          bar: room.bar,
+          borneOff: room.borneOff
+        };
+        const botPip = computeServerPipCount(boardState, bot.seat);
+        const oppPip = computeServerPipCount(boardState, player.seat);
+        const shouldAccept = botPip <= oppPip + 28;
+        resolveDoubleResponse(room, bot.seat, shouldAccept);
+      }, 1150);
+      if (typeof room.botTimer.unref === "function") room.botTimer.unref();
+    }
+    res.json({ ok: true, room: serialize(room) });
+  });
+  app.post("/api/backgammon/rooms/:roomId/double-respond", requireAuth2, (req, res) => {
+    const room = rooms.get(String(req.params.roomId || ""));
+    if (!room) {
+      res.status(404).json({ error: "\u0627\u062A\u0627\u0642 \u0628\u0627\u0632\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." });
+      return;
+    }
+    const acc = req.authAccount;
+    const player = room.players.find((p) => p.userId === acc.userId);
+    if (!player) {
+      res.status(403).json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." });
+      return;
+    }
+    player.lastSeen = Date.now();
+    if (room.phase !== "playing" || !room.doubleOfferPending || room.doubleOfferedBySeat === null || room.doubleOfferedBySeat === player.seat) {
+      res.status(409).json({ error: "\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u062F\u0648\u0628\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u0633\u062E \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.", room: serialize(room) });
+      return;
+    }
+    const accept = Boolean((req.body || {}).accept);
+    resolveDoubleResponse(room, player.seat, accept);
     res.json({ ok: true, room: serialize(room) });
   });
   app.post("/api/backgammon/rooms/:roomId/move", requireAuth2, (req, res) => {

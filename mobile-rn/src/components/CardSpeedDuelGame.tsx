@@ -745,10 +745,18 @@ export function CardSpeedDuelGame({
             </Text>
             <Text style={styles.waitSub}>{t('kduel_waiting_hint')}</Text>
 
-            <View style={styles.codeBox}>
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => {
+                void ShelemNative.setClipboard(room.inviteCode).then((ok) =>
+                  showToast(ok ? t('kduel_copied') : t('kduel_err_generic'))
+                );
+              }}
+              style={styles.codeBox}
+            >
               <Text style={styles.codeLabel}>{t('kduel_code_label')}</Text>
               <Text style={styles.codeValue}>{room.inviteCode}</Text>
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.waitBtnsRow}>
               <TouchableOpacity

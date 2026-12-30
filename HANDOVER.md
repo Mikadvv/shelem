@@ -313,11 +313,10 @@ When ready to scale beyond a single Node instance or move mini-games into `go-ba
 - **Client UI**:
   - `mobile-rn/src/components/BackgammonDuelGame.tsx` — replaces the "Coming Soon" (`duoPreviewGames`) card in `mobile-rn/src/screens/MiniGamesScreen.tsx`.
   - Deep link `?backgammon=BG-XXXX` and `backgammon:` notification acceptance wired in `mobile-rn/App.tsx`.
-  - Full `kbg_*` translations in `mobile-rn/src/i18n/rn-{fa,en,ar}.json`.
+  - Full `kbg_*` translations in `mobile-rn/src/i18n/rn-{fa,en,ar}.json` (including exit confirmation modal strings `kbg_exit_confirm_*`).
   - Optimized WebP assets under `public/assets/brand/` (added to `public/assets/asset-manifest.json`):
-    - `bg-board.webp` (`724x834`), `bg-checker-green.webp`, `bg-checker-green-matte.webp`, `bg-checker-gold.webp`, `bg-header.webp`, `bg-footer.webp`, `bg-btn-gold.webp`, `tjoker-backgammon.webp`.
-  - Brushed-gold 3D SVG dice rendered crisply at runtime with tumbling animation (optional custom dice sprites can be swapped later if desired).
-  - Also includes the earlier **Khayyam Rubaiyat** backend endpoints (`GET /api/khayyam/random`, `GET /api/khayyam/list`) and bundled **Nastaliq/Serif** fonts + global Android/Web non-pushing keyboard overlay (`android/app/src/main/AndroidManifest.xml`, `MainActivity.java` — requires Android APK rebuild for native `adjustNothing`).
+    - `bg-board.webp` (`724x834`), `bg-checker-green.webp`, `bg-checker-green-matte.webp`, `bg-checker-gold.webp`, `bg-header.webp`, `bg-footer.webp`, `bg-btn-gold.webp`, `tjoker-backgammon.webp`, plus `public/assets/ui-s/s-tog-blank.webp` for Mini-Games 1P/2P toggle.
+  - Latest UI/UX polish: full-width taller board (`maxHeight: 920`), capped 5-checker stack (`MAX_VISIBLE_STACK = 5`) with `+` count badge when `>5`, left-half on-board animated `GoldDie` pair with synthesized Web Audio dice rattle (`playDiceRollSound`), active-only right-half on-board Roll/Confirm action button, spine doubling cube `×N` badges above/below hinges, smart bottom-left Double (`×N`)/Undo (`↩`) slot + server/bot doubling cube (`/double`, `/double-respond`, `double_drop`, stake multiplier), **global anti-selection / Android Chrome anti-long-press popup lock** (`src/index.css` `!important` + `pointer-events: none` on `img/picture` + capture-phase blockers in `src/main.tsx`), and **MiniGames** (Solo left / Duo right default with 1P/2P icons) + **Tables** (Shelem left / Hokm right default) tab updates.
 
 ### 7.2 Deploy & Post-Deploy Checklist
 

@@ -1532,7 +1532,7 @@ export interface BackgammonPlayerState {
   micOn: boolean;
 }
 
-export type BackgammonWinType = 'normal' | 'mars' | 'black_mars' | 'forfeit' | null;
+export type BackgammonWinType = 'normal' | 'mars' | 'black_mars' | 'double_drop' | 'forfeit' | null;
 
 export interface BackgammonRoundResult {
   round: number;
@@ -1559,9 +1559,14 @@ export interface BackgammonRoomView {
   players: BackgammonPlayerState[];
   turnSeat: 0 | 1;
   turnUserId: string | null;
-  turnPhase: 'roll' | 'move' | 'blocked';
+  turnPhase: 'roll' | 'move' | 'blocked' | 'double_response';
   dice: number[];
   remainingDice: number[];
+  doubleValue: number;
+  doubleOwnerSeat: 0 | 1 | null;
+  doubleOfferPending: boolean;
+  doubleOfferedBySeat: 0 | 1 | null;
+  doubleCount: number;
   openingRoll: [number, number] | null;
   lastMoveSteps: BackgammonMoveStep[];
   lastMoveSeat: 0 | 1 | null;
@@ -1617,6 +1622,20 @@ export async function backgammonWaitRoom(
 
 export async function backgammonRoll(roomId: string): Promise<{ ok: boolean; room: BackgammonRoomView }> {
   return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/roll`, { method: 'POST' });
+}
+
+export async function backgammonOfferDouble(roomId: string): Promise<{ ok: boolean; room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/double`, { method: 'POST' });
+}
+
+export async function backgammonRespondDouble(
+  roomId: string,
+  accept: boolean
+): Promise<{ ok: boolean; room: BackgammonRoomView }> {
+  return apiRequest(`/api/backgammon/rooms/${encodeURIComponent(roomId)}/double-respond`, {
+    method: 'POST',
+    body: JSON.stringify({ accept }),
+  });
 }
 
 export async function backgammonMove(
