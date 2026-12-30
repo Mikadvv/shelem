@@ -68,6 +68,15 @@ function getInitialMode(): PreviewMode {
 export function RnPreviewShell() {
   const [mode] = useState<PreviewMode>(getInitialMode);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  /**
+   * iPhone Safari has no Fullscreen API for a regular element
+   * (`document.documentElement.requestFullscreen` is missing), so waiting for
+   * `fullscreenchange` kept the gate up forever and "ورود به بازی" never
+   * entered the app. Once the user has tapped the enter button and fullscreen
+   * is not available (or was refused), dismiss the gate and let the app run in
+   * the normal browser viewport.
+   */
+  const [gateDismissed, setGateDismissed] = useState(false);
   const boot = useBootSnapshot();
   // Default resting spot: top-right corner. Once the user drags it we keep their
   // position (still clamped) instead of re-docking them on every resize.
@@ -118,6 +127,7 @@ export function RnPreviewShell() {
     const onChange = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
+      if (fs) setGateDismissed(false);
       setBtnPos((p) => (userPlacedRef.current ? clampFsBtn(p.x, p.y) : dockFsBtnTopRight()));
       if (fs) {
         try {
@@ -142,23 +152,35 @@ export function RnPreviewShell() {
 
   const enterFullscreen = useCallback(async () => {
     try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
+      const root = document.documentElement as HTMLElement & { requestFullscreen?: () => Promise<void> };
+      if (!document.fullscreenElement && typeof root.requestFullscreen === 'function') {
+        await root.requestFullscreen();
+        return;
       }
     } catch {
       // Browser refused fullscreen (not a user gesture / unsupported)
     }
+    // No usable Fullscreen API (iPhone Safari) or the request failed: the gate
+    // is only a nicety — let the user into the app anyway.
+    setGateDismissed(true);
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
+        const root = document.documentElement as HTMLElement & { requestFullscreen?: () => Promise<void> };
+        if (typeof root.requestFullscreen === 'function') {
+          await root.requestFullscreen();
+        } else {
+          // No Fullscreen API (iPhone Safari): the button becomes "enter the app".
+          setGateDismissed(true);
+        }
       } else {
         await document.exitFullscreen();
       }
     } catch {
-      // Browser refused fullscreen
+      // Browser refused fullscreen — do not leave the user stuck on the gate.
+      if (!document.fullscreenElement) setGateDismissed(true);
     }
   }, []);
 
@@ -199,7 +221,7 @@ export function RnPreviewShell() {
     if (!wasDrag && !movedRef.current) void toggleFullscreen();
   };
 
-  const showGate = mode === 'rn' && !isFullscreen;
+  const showGate = mode === 'rn' && !isFullscreen && !gateDismissed;
 
   return (
     <div

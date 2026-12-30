@@ -18,6 +18,12 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="apple-mobile-web-app-title" content="Tjoker" />
     <meta name="application-name" content="Tjoker" />
+    <!-- iOS has no element fullscreen API: "Add to Home Screen" is the way to
+         get a chrome-less (fullscreen) window on iPhone. These tags make the
+         home-screen app open standalone instead of inside Safari. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
